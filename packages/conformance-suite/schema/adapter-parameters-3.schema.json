@@ -718,6 +718,9 @@
         },
         "lifecycle-compaction": {
           "$ref": "#/$defs/absentCapability"
+        },
+        "provider-native-source": {
+          "$ref": "#/$defs/absentCapability"
         }
       }
     },

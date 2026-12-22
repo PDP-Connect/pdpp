@@ -406,6 +406,8 @@ export interface LifecycleFixture {
    * response. `restartAfterRevocationCrash` starts it again on the same durable state.
    */
   crashDuringRevocation?: (afterMs: number) => Promise<void>;
+  /** The last timed revocation returned a response after the serving kill had started. */
+  revocationAnsweredDuringKill?: () => boolean;
   disableToken?: (token: string) => Promise<void>;
   readonly erasureEvidence?: LifecycleErasureEvidence;
   exchangeRefresh?: (token: string) => Promise<{

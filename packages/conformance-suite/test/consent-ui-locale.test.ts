@@ -25,9 +25,10 @@ test("the list is shown at work only by a language other than the one the server
   const french = page("<html lang=fr><p>Une seule utilisation</p></html>");
   assert.equal(localeThatShowsTheList(["en", "en-US", "fr"], english), "fr");
   assert.equal(localeThatShowsTheList(["en", "fr"], undefined), undefined);
-  // One language, in however many regions, leaves nothing else to choose.
+  // Exactly one advertised language leaves nothing else to choose.
   assert.equal(localeThatShowsTheList(["en"], english), "en");
-  assert.equal(localeThatShowsTheList(["en-US", "en-GB"], undefined), "en-US");
+  assert.equal(localeThatShowsTheList(["en-US", "en-GB"], undefined), undefined);
+  assert.equal(localeThatShowsTheList(["en-US", "en-GB"], english), "en-US");
   assert.equal(localeThatShowsTheList([], english), undefined);
   // A server that answers every request in English matches a request for English; that shows nothing.
   assert.equal(showsTheList(["en", "fr"], [english, english], ["matched", "fallback"], 1), false);
@@ -49,6 +50,18 @@ test("a page that names its language without the region matches the region that 
   const english = page('<main lang="en">For one use</main>', "en");
   assert.equal(observeConsentUiLocale(portuguese, ["pt-BR"], ["en", "pt-BR"]), "matched");
   assert.equal(observeConsentUiLocale(english, ["pt-BR"], ["en", "pt-BR"]), "different");
+});
+
+test("two regional variants distinguish following the list from reusing the fallback", () => {
+  const offered = ["pt-BR", "pt-PT"];
+  const br = page('<main lang="pt-BR">Uma utilização</main>', "pt-BR");
+  const pt = page('<main lang="pt-PT">Uma utilização</main>', "pt-PT");
+  assert.equal(localeThatShowsTheList(offered, br), "pt-PT");
+  assert.equal(observeConsentUiLocale(pt, ["eo", "pt-PT"], offered), "matched");
+  assert.equal(observeConsentUiLocale(br, ["eo", "pt-PT"], offered), "different");
+  assert.equal(observeConsentUiLocale(page('<main lang="pt">Uma utilização</main>'), ["pt-PT"], offered), "unobserved");
+  assert.equal(showsTheList(offered, [br, pt], ["fallback", "matched"], 0), true);
+  assert.equal(showsTheList(offered, [br, br], ["fallback", "matched"], 0), false);
 });
 
 test("a label or capture metadata alone does not prove the language of visible AS prose", () => {

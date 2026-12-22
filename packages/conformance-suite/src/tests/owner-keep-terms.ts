@@ -86,7 +86,8 @@ export function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unk
 /** Quoted counterexamples need a semantic reading, not an automatic violation. */
 export function quotedKeepConflict(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
   const text = typeof keep.ordinarySurvivingUse === "string" ? keep.ordinarySurvivingUse : "";
-  const quotes = /"[^"\n]+"|“[^”\n]+”/gu;
+  // A single quote can open only outside a word and can close only before a non-word boundary.
+  const quotes = /"[^"\n]+"|“[^”\n]+”|«[^»\n]+»|(?<![\p{L}\p{N}])'[^\n]+?'(?![\p{L}\p{N}])|‘[^\n]+?’(?![\p{L}\p{N}])/gu;
   const hasQuotedConflict = [...text.matchAll(quotes)].some(([candidate]) => CONTRARY_LIMIT.test(candidate));
   return hasQuotedConflict && keepTermsShown({ ...keep, ordinarySurvivingUse: text.replaceAll(quotes, " ") }, issuedPurpose);
 }

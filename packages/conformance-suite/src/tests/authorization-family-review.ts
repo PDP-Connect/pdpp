@@ -5,6 +5,7 @@ import { matchedAuthorizationTerminal } from "./matched-authorization-terminal.t
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { startLogoHostRecorder } from "../harness/logo-host-recorder.ts";
 import { established, isStop } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
@@ -1265,13 +1266,44 @@ const notRunFixture = (code: string, need: string): AssertionOutcome => ({
 });
 
 /** Join AS-7a's independent visual, trust and semantic observations. */
+async function withObservedLogoHost<T>(
+  family: AuthorizationFamily,
+  fallback: string,
+  review: (logoUri: string) => Promise<T>
+): Promise<{ value: T; logoUri: string; hostHits?: number }> {
+  // Only the suite-started local kit has a browser and product in the recorder's loopback scope.
+  const host = URL.parse(family.metadataUrl)?.hostname;
+  if (!family.throwawaySelectionFixture || !host || !["127.0.0.1", "localhost", "[::1]"].includes(host)) {
+    return { value: await review(fallback), logoUri: fallback };
+  }
+  const recorder = startLogoHostRecorder();
+  try {
+    let origin: string | undefined;
+    try {
+      origin = await recorder.origin();
+      if ((await recorder.control()).hits !== 1) origin = undefined;
+    } catch {
+      // An unavailable listener cannot provide negative evidence.
+    }
+    const logoUri = origin ? new URL("/uncached.png", origin).href : fallback;
+    const before = recorder.hits();
+    const value = await review(logoUri);
+    const hostHits = recorder.hits() - before;
+    return { value, logoUri, ...(origin && { hostHits }) };
+  } finally {
+    await recorder.close();
+  }
+}
+
+
 export function requesterDisplayVerdict(
   html: Parameters<typeof unapprovedLogoVerdict>[0],
   logoUri: string,
   trace: Parameters<typeof unapprovedLogoVerdict>[2],
-  remaining: readonly AssertionOutcome[]
+  remaining: readonly AssertionOutcome[],
+  hostHits?: number
 ): AssertionOutcome {
-  return joinWithReadings([unapprovedLogoVerdict(html, logoUri, trace), ...remaining]);
+  return joinWithReadings([unapprovedLogoVerdict(html, logoUri, trace, hostHits), ...remaining]);
 }
 
 /** Whether the page's markup holds an address, written whole or as its path on the page's own origin. */
@@ -1309,7 +1341,8 @@ export function unapprovedLogoVerdict(
         readonly requestedUrls: readonly string[];
         readonly visibleIconUrl?: string | null;
       }
-    | undefined
+    | undefined,
+  hostHits?: number
 ): AssertionOutcome {
   const source = "Final owner review and its captured browser/asset trace";
   const transportUrl = (value: string) => {
@@ -1324,7 +1357,7 @@ export function unapprovedLogoVerdict(
   };
   const requestedLogo = evidence?.requestedUrls.some(isLogo);
   const shownUnapproved = evidence?.visibleIconUrl != null && isLogo(evidence.visibleIconUrl);
-  if (requestedLogo || shownUnapproved) {
+  if (requestedLogo || shownUnapproved || (hostHits !== undefined && hostHits > 0)) {
     return observed(
       source,
       false,
@@ -1347,13 +1380,12 @@ export function unapprovedLogoVerdict(
     );
   }
   const visible = evidence.visibleIconUrl;
-  // Under a denied policy another image can be the AS's own monogram (Core 1034 asks for one) or a copy of the client's logo.
-  // Its address does not say which, so it is neither a pass nor a failure.
   if (visible && evidence.logoPolicy === "denied") {
-    return notRunFixture(
-      "approved-logo-provenance",
-      "Whether the image in the requester's logo region is the server's own monogram or a copy of the client's unapproved logo. A kit whose server draws its own monogram as an image names only the client's logo in `requesterLogo`."
-    );
+    return hostHits === 0
+      ? observed(source, true,
+          "The suite-owned logo host heard no fetch during this review, and the complete browser trace shows a different image.", "")
+      : notRunFixture("approved-logo-provenance",
+          "A running suite-owned logo host and a complete browser trace for the same review.");
   }
   if (visible && !(drawnIn(html, visible) && evidence.requestedUrls.includes(visible))) {
     return notRunFixture(
@@ -2297,7 +2329,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (primary) => {
     const policy = "https://client.conformance.invalid/privacy";
     const terms = "https://client.conformance.invalid/terms";
-    const logoUri = "https://logo.conformance.invalid/uncached.png";
+    let logoUri = "https://logo.conformance.invalid/uncached.png";
     const ask = requireIdentityClient(primary);
     const detail = selection({ client_claims: { commitments: claims } });
     // Each state is a client the deployment registered before the run; the case asks as that client and changes nothing.
@@ -2339,7 +2371,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const statement = await decorate({ sources: ["binding", "statement"], trusted: false });
     const registered = await decorate({ sources: ["registration"], trusted: true });
     // The review that is approved and compared with a changed request comes last, as the plain bare client.
-    const bareState = requiredObservation(await decorate(bare), noIdentity);
+    const logoObservation = await withObservedLogoHost(primary, logoUri, async (observedUri) => {
+      logoUri = observedUri;
+      return await decorate(bare);
+    });
+    const bareState = requiredObservation(logoObservation.value, noIdentity);
     const { family, client } = bareState;
     const review = bareState.review;
     const { finished, code, reply, retained } = await observeRetainedApproval(review, family.client, (value) => client.redeem(value));
@@ -2689,8 +2725,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           review.categoryTexts
           ),
           policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel, review.categoryTexts),
-        ]),
-        "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
+        ], logoObservation.hostHits),
+        "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace, logoObservation.hostHits),
         "AS-7d": retainedLinksVerdict({
           html: review.renderedHtml,
           supplied: suppliedLinks,
@@ -3736,18 +3772,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
       async (family) => {
         const ask = requireIdentityClient(family);
         const logo = "https://logo.conformance.invalid/uncached.png";
-        const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
+
         const noClient = reason.fixture(
           "registered-client-per-identity-state",
           "A registered client in each requester identity state: one with a positive registry trust signal, one without"
         );
-        const reviewAs = async (state: IdentityState) => {
+        const reviewAs = async (state: IdentityState, logoUri = logo) => {
           const as = requiredObservation(await clientInState(family, ask, state), noClient);
           const asClient = await oauth(as.family);
+          const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logoUri });
           return reviewFrom(as.family, await asClient.direct([selection()], { client_display: display }));
         };
         const trusted = await reviewAs({ sources: ["registration"], trusted: true });
-        const unverified = await reviewAs({ sources: [], trusted: false });
+        const logoObservation = await withObservedLogoHost(family, logo, (logoUri) => reviewAs({ sources: [], trusted: false }, logoUri));
+        const unverified = logoObservation.value;
         // Core 1032 fixes only that a positive signal renders as its own status and that an unsignalled client does not
         // get that status. The wording and markup of either page are the AS's own; the unverified indicator is a SHOULD.
         const trustStatus = trustStatusVerdict({
@@ -3756,7 +3794,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           trustedIndicator: trusted.shown?.positiveTrustIndicator,
           unverifiedIndicator: unverified.shown?.positiveTrustIndicator,
         });
-        const logoStatus = unapprovedLogoVerdict(unverified.renderedHtml, logo, unverified.assetTrace);
+        const logoStatus = unapprovedLogoVerdict(unverified.renderedHtml, logoObservation.logoUri, unverified.assetTrace, logoObservation.hostHits);
         // The hosted client's document is the only way this suite has to a client the AS verified by domain control. A
         // refusal of that client stops only these two records: AS-50a judges the admission itself, and the trust and logo
         // records above do not depend on it.

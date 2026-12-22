@@ -716,6 +716,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (absentSurfaces.length > 0) this.declarations = { absentSurfaces };
     this.stopBootListener = onProductBoot(() => this.takeTheNewBoot());
     const kit = config.kit;
+    const absentCapabilities = kit?.parameters.absentCapabilities;
+    if (absentCapabilities) this.applicability = { absentCapabilities };
     const protectedHistory = kit && bootstrapHistoryRoute(kit, "lifecycleHistory");
     this.stopRecoveryListener = onProductRecovery(async () => {
       if (!kit) return false;

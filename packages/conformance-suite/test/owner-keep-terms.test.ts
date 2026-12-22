@@ -8,12 +8,25 @@ import {
   expectedEffect,
   isLiveRoleObserved,
   keepTermsShown,
+  quotedKeepConflict,
   retentionLimitShown,
 } from "../src/tests/owner-keep-terms.ts";
 
 const limited = { max_duration: "P17D", on_expiry: "delete" };
 const SERVED_LIMIT =
   "The app may keep each record for at most 17 days after it first received it, then must delete it.";
+
+test("quoted contrary terms require a reading; an unquoted conflict after contractions still fails", () => {
+  const baseline = "Use is limited to the approved purpose. No independent recipient disclosure.";
+  const contrary = "not limited to the approved purpose";
+  const keep = (ordinarySurvivingUse: string) => ({ ordinarySurvivingUse, purpose: "fixture" });
+  for (const [open, close] of [["'", "'"], ["‘", "’"], ["«", "»"]]) {
+    assert.equal(quotedKeepConflict(keep(`${baseline} An example is ${open}${contrary}${close}.`), "fixture"), true);
+  }
+  const actual = keep(`${baseline} The app's use is ${contrary}. That isn't a quote.`);
+  assert.equal(keepTermsShown(actual, "fixture"), false);
+  assert.equal(quotedKeepConflict(actual, "fixture"), false);
+});
 const SERVED_NO_LIMIT =
   "The app states no retention limit, so it may keep the data until it receives a deletion request.";
 

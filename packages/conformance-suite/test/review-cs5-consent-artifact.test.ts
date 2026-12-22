@@ -9,12 +9,23 @@ import { describe, it } from "node:test";
 import type { GrantRequest, IssuedGrant, StagedApproval } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
+import { artifactStreams, CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 
 const UNTIL = /until/u;
 const CASE_ID = "AS-15/final-approval-artifact-carries-resolved-terms";
 
 type Mutate = (artifact: Record<string, unknown>) => Record<string, unknown>;
+
+it("reads resolved rows only from the root or the same approval purpose and mode", () => {
+  const valid = [{ name: "notes", required_fields: ["id"] }];
+  const unrelated = [{ name: "audit" }];
+  assert.deepEqual(artifactStreams({ resolved_streams: valid, diagnostics: { resolved_streams: unrelated } }), valid);
+  assert.deepEqual(artifactStreams({ approval: { purpose: "fixture", access_mode: "continuous", resolved_streams: valid },
+    diagnostics: { resolved_streams: unrelated } }), valid);
+  assert.equal(artifactStreams({ purpose: "fixture", access_mode: "continuous",
+    diagnostics: { resolved_streams: unrelated } }), undefined);
+  assert.deepEqual(artifactStreams({ approval: { purpose: "fixture", access_mode: "continuous", resolved_streams: unrelated } }), unrelated);
+});
 
 class Reshaped extends SelfTestAdapter {
   requests: GrantRequest[] = [];
@@ -212,12 +223,12 @@ describe("AS-3 client claims stay outside the resolved grant", () => {
   }
 });
 
-it("fails an artifact missing required_fields even when all the approved fields appear", async () => {
+it("does not judge an artifact whose stream row names no required_fields floor: Core 7.2 does not list it among the terms", async () => {
   const { result } = await run((artifact) => {
     const streams = (artifact.streams as Record<string, unknown>[]).map(({ required_fields: _floor, ...row }) => row);
     return { ...artifact, streams };
   }, false);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(result.outcome, "not-run", result.detail ?? "");
 });
 
 it("AS-15 accepts an approval artifact that binds the floor under its own field name", async () => {

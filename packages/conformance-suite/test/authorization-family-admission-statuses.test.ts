@@ -54,6 +54,9 @@ const bindingRows = [
   { label: "relabelled refusal and matched acceptance pass", replies: [201, 400, 400, 201], outcome: "pass" },
   { label: "relabelled HTTP 503 is undecided", replies: [201, 400, 503], outcome: "not-verified", reason: /relabelled identifier probe answered HTTP 503/u },
   { label: "served-resource HTTP 429 is undecided", replies: [201, 400, 400, 429], outcome: "not-verified", reason: /served resource probe answered HTTP 429/u },
+  { label: "two refusals with declared absence are not applicable", replies: [201, 400, 400, 400], outcome: "not-applicable", absent: true },
+  { label: "two refusals without declared absence do not clear the binding", replies: [201, 400, 400, 400], outcome: "not-verified", reason: /absentCapabilities\.provider-native-source/u },
+  { label: "accepting a mismatch fails even with declared absence", replies: [201, 201, 400], outcome: "fail", absent: true },
 ] as const;
 
 for (const row of bindingRows) {
@@ -74,7 +77,10 @@ for (const row of bindingRows) {
         },
       },
     };
-    const [result] = await runLegacyFamilyAssertions(found("5.R936-2"), { families: { authorization: family } });
+    const [result] = await runLegacyFamilyAssertions(found("5.R936-2"), {
+      families: { authorization: family },
+      ...("absent" in row && { applicability: { absentCapabilities: { "provider-native-source": { source: "Fixture declaration" } } } }),
+    });
     assert.equal(result?.outcome, row.outcome, JSON.stringify(result));
     if ("reason" in row) {
       assert.ok(result?.outcome === "not-verified");

@@ -46,6 +46,9 @@ test("an approved copy counts when the page draws it by its path and the browser
 test("a server's own monogram image under a denied policy is not a failure, and the client's logo with a new query is", () => {
   const monogram = { ...trace, requestedUrls: ["https://owner.invalid/monogram/A.svg"], visibleIconUrl: "https://owner.invalid/monogram/A.svg" };
   assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram).outcome, "not-run");
+  assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram, 0).outcome, "pass");
+  assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram, 1).outcome, "fail");
+  assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, { ...monogram, complete: false }, 0).outcome, "not-run");
   assert.notEqual(requesterDisplayVerdict('<img src="/monogram/A.svg">', logo, monogram, []).outcome, "fail");
   assert.equal(unapprovedLogoVerdict(page, logo, { ...trace, requestedUrls: [`${logo}?w=64`] }).outcome, "fail");
   assert.equal(unapprovedLogoVerdict(page, logo, { ...trace, visibleIconUrl: `${logo}?w=64` }).outcome, "fail");

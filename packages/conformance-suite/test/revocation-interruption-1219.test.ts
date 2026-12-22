@@ -5,6 +5,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { revocationInterruption } from "../src/harness/families/revocation-interruption.ts";
 
+test("a response received during the kill does not decide either timed sweep verdict", async () => {
+  const { judgeInRequestOrdering, judgeInRequestRetention } = await import("../src/tests/lifecycle-revocation.ts");
+  const before = { afterMs: 2, answered: false, state: "untouched" as const, detail: "fixture" };
+  const complete = { afterMs: 4, answered: false, state: "complete" as const, detail: "fixture" };
+  const overlap = { ...complete, answered: true, answeredDuringKill: true as const };
+  const split = { ...overlap, state: "ended-without-disposition" as const, retry: "lost" as const };
+  for (const judge of [judgeInRequestOrdering, judgeInRequestRetention]) {
+    assert.equal(judge([before, overlap]).outcome, "not-run");
+    assert.equal(judge([before, complete, split]).outcome, "pass");
+    assert.equal(judge([before, complete, { ...complete, state: "ended-without-disposition", retry: "lost" }]).outcome, "fail");
+  }
+});
+
 function channel() {
   const calls: string[] = [];
   return {

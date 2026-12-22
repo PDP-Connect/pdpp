@@ -1544,7 +1544,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     verdict: "per-record" as const,
   },
 
-  defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family) => {
+  defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family, context) => {
     const registry = requiredObservation(
       family.declarations,
       reason.control("declarations", "Provider-native declaration admission")
@@ -1553,8 +1553,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     // an identifier the AS has never seen in any kind, so its refusal is of the identifier, not of a changed source kind.
     // An AS that takes the connector's own identifier under this kind binds it to no protected resource either: that probe
     // can only fail the record, because its refusal may be of the changed kind.
-    // Where the AS also refuses one whose source.id is the very resource it serves, it holds no provider_native source and
-    // the binding has nothing to apply to. The recorded refusals are the evidence.
+    // Two refusals establish absence only when the product explicitly declares that it accepts no provider_native sources.
     const submit = registry.submit;
     const resource = submit && (await registry.servedResource?.());
     if (submit && resource) {
@@ -1602,14 +1601,23 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         };
       }
       if (refused(mismatched) && refused(matched)) {
+        const absent = context?.applicability?.absentCapabilities?.["provider-native-source"];
+        if (!absent?.source.trim()) {
+          return {
+            outcome: "inconclusive",
+            reason: reason.rerun("Both provider_native admissions were refused. A kit statement at absentCapabilities.provider-native-source is needed to establish that no provider_native source is accepted."),
+            ...(wire.length > 0 ? { exchanges: wire } : {}),
+          };
+        }
         return {
           outcome: "not-applicable",
           condition: { coreLine: 936, condition: "For a `provider_native` source" },
           evidence: [
             {
               source: "Declaration admission",
-              observation: `The connector declaration was accepted. The same declaration as a provider_native source under an identifier the server had not accepted was ${said(mismatched)}, and one whose source.id is the served protected resource was ${said(matched)}, so the server holds no provider_native source.`,
+              observation: `The connector declaration was accepted. The same declaration as a provider_native source under an identifier the server had not accepted was ${said(mismatched)}, and one whose source.id is the served protected resource was ${said(matched)}, and the kit states that the product accepts none.`,
             },
+            { source: absent.source, observation: "The product declares that it accepts no provider_native source." },
           ],
           ...(wire.length > 0 ? { exchanges: wire } : {}),
         };

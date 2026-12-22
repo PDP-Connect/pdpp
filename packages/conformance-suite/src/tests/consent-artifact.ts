@@ -666,9 +666,29 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
     .map((fact) => fact.label);
 }
 
-/** The artifact's stream rows. Core names no member for them, so both spellings a server uses are read. */
-const artifactStreams = (artifact: unknown): unknown =>
-  (findKey(artifact, "streams") ?? findKey(artifact, "resolved_streams"))?.value;
+/** The resolved alias belongs to the approval root or to the same object as the approval's purpose and access mode. */
+export function artifactStreams(artifact: unknown, root = artifact): unknown {
+  const streams = findKey(artifact, "streams");
+  if (streams) return streams.value;
+  const top = reviewObject(artifact);
+  if (artifact === root && top && Object.hasOwn(top, "resolved_streams")) return top.resolved_streams;
+  const candidates: unknown[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const child of value) visit(child);
+      return;
+    }
+    const member = reviewObject(value);
+    if (!member) return;
+    const purpose = member.purpose_code ?? member.purposeCode ?? member.purpose;
+    const mode = member.access_mode ?? member.accessMode;
+    if (typeof purpose === "string" && purpose !== "" && (mode === "single_use" || mode === "continuous") &&
+        Object.hasOwn(member, "resolved_streams")) candidates.push(member.resolved_streams);
+    for (const [key, child] of Object.entries(member)) if (key !== "resolved_streams") visit(child);
+  };
+  visit(artifact);
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
 
 function reviewObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -730,7 +750,7 @@ function reviewLifecycleTerms(
   const heldRetention = reviewObject(model ? reviewObject(review.policy)?.retention : review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
   const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
-  const rows = model ? reviewObject(review.data)?.streams : (review.streams ?? review.resolved_streams);
+  const rows = model ? reviewObject(review.data)?.streams : artifactStreams(review, root);
   const row = Array.isArray(rows)
     ? rows.map(reviewObject).find((candidate) => candidate?.name === streamName)
     : undefined;

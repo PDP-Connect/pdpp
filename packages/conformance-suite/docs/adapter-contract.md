@@ -781,8 +781,10 @@ offers `history-loss` and `database-copy` with `database-restore` gives the life
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
-`lifecycle-compaction`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
+`lifecycle-compaction`, `provider-native-source`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
 applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `revocationEndpoint` is the RFC 7009 address the kit states on its own (`url`, which may use the run's `{as}` base, and `source`): the AS-25 cases compare the discovery document's `revocation_endpoint` with it, and with none declared they end not-run naming it. `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
+
+For `provider-native-source`, a matched and mismatched admission refusal is Not applicable only with that explicit absence statement; without it, the binding is Inconclusive.
 
 ## 5. The run, in order
 
@@ -1017,6 +1019,10 @@ adds authorization request parameters, only from this closed list of OpenID Conn
 `display`, `login_hint`, `max_age`, `nonce`, `prompt`, `ui_locales`. Every other name, and every name Core or OAuth
 defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, `authorization_details`,
 `resource`), is refused, because the suite sets those itself.
+
+For the 6.5-4 consent UI language case, the test owner must have no saved language preference at the authorization
+server. A saved preference precedes the request's `ui_locales` (Core 1079), so a fixture with one would make the
+request-only comparison invalid. Advertise distinct supported language tags separately, including supported regional variants.
 
 ### 6.4 Launcher
 

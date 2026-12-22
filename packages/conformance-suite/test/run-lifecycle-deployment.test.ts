@@ -456,7 +456,7 @@ test("the kit's stated RFC 7009 endpoint is the fixture's revocation address, an
   assert.equal((await none.open(Date.now()))?.revocationUrl, undefined);
 });
 
-test("an answer that reaches the suite after the in-request kill began is not delivered", async () => {
+test("a timed response that reaches the suite during the kill is retained and marked", async () => {
   const { calls, channel } = recordingChannel();
   const deployment = runLifecycleDeployment({
     abilities: ALL,
@@ -469,7 +469,8 @@ test("an answer that reaches the suite after the in-request kill began is not de
   assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation);
   calls.length = 0;
   await fixture.crashDuringRevocation(0);
-  assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), null, "the kill began first: the late answer is dropped");
+  assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), 200, "a successful answer reached the caller");
+  assert.equal(fixture.revocationAnsweredDuringKill?.(), true);
   assert.deepEqual(calls, ["prepare", "crash serving"]);
 });
 
@@ -492,6 +493,7 @@ test("a revocation whose connection the in-request kill cut reads as interrupted
   calls.length = 0;
   await fixture.crashDuringRevocation(0);
   assert.equal(await revoke("t", "refresh_token"), null, "the kill cut the connection");
+  assert.equal(fixture.revocationAnsweredDuringKill?.(), false);
   assert.deepEqual(calls, ["prepare", "crash serving"]);
   await fixture.restartAfterRevocationCrash();
 

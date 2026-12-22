@@ -193,6 +193,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
       let revocationCrash: { readonly afterMs?: number } | undefined;
       let revocationCrashed = false;
+      let answeredDuringRevocationKill = false;
       let recoveryArmed = false;
       const armRecovery = () => {
         if (recoveryArmed) return;
@@ -425,6 +426,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         }),
         ...(abilities.crash && {
           // Core 1816, 1822: a kill of the product from outside, in the middle of a revocation or right after it was acknowledged.
+          revocationAnsweredDuringKill: () => answeredDuringRevocationKill,
           crashDuringRevocation: async (afterMs: number) => {
             armRecovery();
             // Only the server the request goes to is killed, and it is found before the request, so the kill lands within
@@ -503,6 +505,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         fixture.revokeToken = async (...request) => {
           const plan = revocationCrash;
           revocationCrash = undefined;
+          answeredDuringRevocationKill = false;
           if (plan === undefined) {
             return await send(...request);
           }
@@ -514,11 +517,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             revocationCrashed = true;
             return null;
           }
-          // The kill comes `afterMs` after the request was sent, whether or not the product has answered; an answer that came
-          // first reaches the caller, one that did not is a cut connection (null). A request that was never sent is not followed by a kill.
+          // A timed kill and the response can overlap. Only an actual connection break is an unanswered interruption.
           let sent = true;
-          // The kill is under way once its time came: an answer that reaches the suite after that is the product's last
-          // word before the kill, and is not delivered (the connection was cut).
           let killBegan = false;
           const timer = new Promise<void>((resume) => setTimeout(resume, plan.afterMs));
           const answered = send(...request).then((status) => ({ status }), (error: unknown) => ({ error }));
@@ -541,8 +541,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             throw result.error;
           }
           await killing;
-          // A refusal that reached the suite is relayed even when the kill began first: it retained nothing, so nothing was cut.
-          return cut && !(result.status !== null && (result.status < 200 || result.status >= 300)) ? null : result.status;
+          answeredDuringRevocationKill = cut && result.status !== null;
+          return result.status;
         };
       }
       if (abilities.fault) {

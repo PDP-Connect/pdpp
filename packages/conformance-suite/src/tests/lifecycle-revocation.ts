@@ -613,6 +613,7 @@ export interface InRequestSample {
   readonly afterMs: number;
   /** The caller received the product's answer before the kill. */
   readonly answered: boolean;
+  readonly answeredDuringKill?: true;
   /** The kill was placed at the product's own acknowledgement, which it kept from the caller: past the commit, never inside it. */
   readonly atAcknowledgement?: true;
   /** untouched: the family still reads; complete: ended with the request's disposition and receipt time. */
@@ -645,7 +646,7 @@ export function killSampleSummary(samples: readonly InRequestSample[]): string {
 }
 
 const sampleEnd = (sample: InRequestSample): string =>
-  sample.atAcknowledgement ? "cut at the acknowledgement" : sample.answered ? "answered" : "cut";
+  sample.atAcknowledgement ? "cut at the acknowledgement" : sample.answeredDuringKill ? "answered during the kill" : sample.answered ? "answered" : "cut";
 
 /** A kill that landed while the request was still being worked on, as far as its caller can tell. */
 const insideRequest = (sample: InRequestSample): boolean => !(sample.answered || sample.atAcknowledgement);
@@ -669,7 +670,8 @@ function sweepRemainder(samples: readonly InRequestSample[], remainder: string):
  * request. Where a kill found the request complete and none found it split, but they fell on one side only or out of
  * order, the order is the implementer's statement. A kill at the acknowledgement lands on neither side.
  */
-export function judgeInRequestOrdering(samples: readonly InRequestSample[]): CaseVerdict {
+export function judgeInRequestOrdering(allSamples: readonly InRequestSample[]): CaseVerdict {
+  const samples = allSamples.filter((sample) => !sample.answeredDuringKill);
   const split = samples.find((sample) => sample.state === "ended-without-disposition");
   if (split) {
     return fail(
@@ -717,7 +719,8 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
  * with the request's own, or the AS did not retain them before that effect. Where only a kill after the answer, or at the
  * acknowledgement, found the family complete, retention before the effect is the implementer's statement.
  */
-export function judgeInRequestRetention(samples: readonly InRequestSample[]): CaseVerdict {
+export function judgeInRequestRetention(allSamples: readonly InRequestSample[]): CaseVerdict {
+  const samples = allSamples.filter((sample) => !sample.answeredDuringKill);
   const wrong = samples.find((sample) => sample.state === "ended-with-other-values");
   if (wrong) {
     return fail(
@@ -782,7 +785,7 @@ export function pointsAfterCoarse(
 /** Once a timed kill came after the answer and found the request complete, the later coarse points could only repeat it. */
 function dropPointsPastTheAnswer(points: KillPoint[], index: number, samples: readonly InRequestSample[]): void {
   const last = samples.at(-1);
-  if (index < IN_REQUEST_KILL_MS.length && last?.answered && last.state === "complete") points.length = index + 1;
+  if (index < IN_REQUEST_KILL_MS.length && last?.answered && !last.answeredDuringKill && last.state === "complete") points.length = index + 1;
 }
 
 async function armKill(fixture: LifecycleFixture, point: KillPoint): Promise<void> {
@@ -839,6 +842,7 @@ async function inRequestSweep(
     );
     const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
     const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
+    const timing = { ...atAcknowledgement, ...(fixture.revocationAnsweredDuringKill?.() && { answeredDuringKill: true as const }) };
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -847,16 +851,16 @@ async function inRequestSweep(
     const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
     const endedAt = time(found.ended_at);
     if (!decodedLifecycle(found)) {
-      samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state: "undecoded", detail });
+      samples.push({ afterMs, answered: status !== null, ...timing, state: "undecoded", detail });
     } else if (matches(found, "active", "permitted")) {
-      samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state: "untouched", detail });
+      samples.push({ afterMs, answered: status !== null, ...timing, state: "untouched", detail });
     } else if (matches(found, "revoked", "permitted", endedAt)) {
       const retry = await retryAfterSplit(fixture, query, grant, request, choseAt);
       group.push(...retry.exchanges);
       samples.push({
         afterMs,
         answered: status !== null,
-        ...atAcknowledgement,
+        ...timing,
         state: "ended-without-disposition",
         detail,
         retry: retry.outcome,
@@ -866,7 +870,7 @@ async function inRequestSweep(
       samples.push({
         afterMs,
         answered: status !== null,
-        ...atAcknowledgement,
+        ...timing,
         state: erased ? endedState(await recordedReceipt(fixture, grant, choseAt, group)) : "ended-with-other-values",
         detail,
       });
@@ -1081,6 +1085,7 @@ async function inRequestEndedSweep(
     );
     const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
     const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
+    const timing = { ...atAcknowledgement, ...(fixture.revocationAnsweredDuringKill?.() && { answeredDuringKill: true as const }) };
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -1097,7 +1102,7 @@ async function inRequestEndedSweep(
         ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
         : "ended-with-other-values";
     }
-    samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state, detail });
+    samples.push({ afterMs, answered: status !== null, ...timing, state, detail });
     dropPointsPastTheAnswer(points, index, samples);
     lastPointMs = Date.now() - pointStartedAt;
     sweepCost.maxMs = Math.max(sweepCost.maxMs, lastPointMs);
@@ -1295,6 +1300,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           sent.push(...revoking);
           const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
           const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
+          const timing = { ...atAcknowledgement, ...(fixture.revocationAnsweredDuringKill?.() && { answeredDuringKill: true as const }) };
           await restartAfterRevocationCrash();
           const { value: read, exchanges } = await withExchangeLog(() => query(grant));
           const group = sampleGroup(exchanges, deciding);
@@ -1313,7 +1319,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
               ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
               : "ended-with-other-values";
           }
-          samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state, detail });
+          samples.push({ afterMs, answered: status !== null, ...timing, state, detail });
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);

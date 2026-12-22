@@ -72,13 +72,17 @@ export function observeConsentUiLocale(
   // A page may name its language more or less exactly than the list does ("pt" for "pt-BR"); neither is another language.
   const matches = (tag: string) => tag === preference || tag.startsWith(`${preference}-`) || preference.startsWith(`${tag}-`);
   const visibleTextLanguage = languageTag(review.displayedAccessMode.language);
+  const variantContrast = [...supported].filter((tag) => tag.split("-")[0] === preference.split("-")[0] && tag.includes("-")).length > 1;
+  // A base-only label cannot decide which of two separately advertised regional versions was shown.
+  if (variantContrast && preference.includes("-") && preference.startsWith(`${rendered}-`) &&
+      (visibleTextLanguage === undefined || preference.startsWith(`${visibleTextLanguage}-`))) return "unobserved";
   return matches(rendered) && (visibleTextLanguage === undefined || matches(visibleTextLanguage))
     ? "matched"
     : "different";
 }
 
 const primaryLanguage = (tag: unknown): string | undefined => languageTag(tag)?.split("-")[0];
-const primaryLanguages = (offered: readonly string[]) => new Set(offered.map(primaryLanguage).filter((tag) => tag !== undefined));
+const distinctLanguages = (offered: readonly string[]) => new Set(offered.flatMap((tag) => languageTag(tag) ?? []));
 
 type RenderedPage = Pick<AuthorizationReview, "renderedHtml">;
 
@@ -87,9 +91,11 @@ type RenderedPage = Pick<AuthorizationReview, "renderedHtml">;
  * request it could not meet. A server that advertises one language has only that one to choose, so it is asked for that one.
  */
 export function localeThatShowsTheList(offered: readonly string[], fallback: RenderedPage | undefined): string | undefined {
-  const shown = primaryLanguage(screenLanguage(fallback?.renderedHtml));
-  if (primaryLanguages(offered).size === 1) return offered[0];
-  return shown === undefined ? undefined : offered.find((tag) => primaryLanguage(tag) !== undefined && primaryLanguage(tag) !== shown);
+  const shown = screenLanguage(fallback?.renderedHtml);
+  if (distinctLanguages(offered).size === 1) return offered.find((tag) => languageTag(tag) !== undefined);
+  if (shown === undefined) return undefined;
+  const differentPrimary = offered.find((tag) => primaryLanguage(tag) !== undefined && primaryLanguage(tag) !== primaryLanguage(shown));
+  return differentPrimary ?? offered.find((tag) => languageTag(tag) !== undefined && languageTag(tag) !== shown);
 }
 
 /** Whether a matched page is evidence of the list: it differs from the fallback page, or the server has one language to choose. */
@@ -99,11 +105,11 @@ export function showsTheList(
   observations: readonly UiLocaleObservation[],
   fallbackAt: number
 ): boolean {
-  if (primaryLanguages(offered).size === 1) return true;
-  const shown = primaryLanguage(screenLanguage(pages[fallbackAt]?.renderedHtml));
+  if (distinctLanguages(offered).size === 1) return true;
+  const shown = screenLanguage(pages[fallbackAt]?.renderedHtml);
   return (
     shown !== undefined &&
-    pages.some((page, index) => observations[index] === "matched" && primaryLanguage(screenLanguage(page.renderedHtml)) !== shown)
+    pages.some((page, index) => observations[index] === "matched" && screenLanguage(page.renderedHtml) !== shown)
   );
 }
 
