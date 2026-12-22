@@ -20,7 +20,7 @@ function membersTheRecordKeeps(evidence: Json): Partial<AuthorizationReviewTerms
   const claims = object(evidence.client_claims);
   const displayed = object(evidence.displayed);
   const client = object(displayed.client);
-  const labels = rows(displayed.display_values)
+  const labels = rows(displayed.display_values ?? evidence.display_values)
     .map(object)
     .flatMap((entry) => (text(entry.id) && text(entry.value) ? [{ member: String(entry.id), language: text(entry.language) ?? null, text: String(entry.value) }] : []));
   const name = labels.find((label) => label.member === "display.name");

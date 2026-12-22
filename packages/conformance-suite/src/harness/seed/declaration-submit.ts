@@ -155,7 +155,8 @@ export function declarationDocumentMember(input: {
   if (route === undefined) return undefined;
   return async (document) => {
     const sourceId = text(plainObject(document.source).id);
-    const sourceAlias = sourceId === undefined ? undefined : run.parameters.sourceAliases?.[sourceId];
+    // As for every other route: the kit's name for the source, else the source's own id.
+    const sourceAlias = sourceId === undefined ? undefined : (run.parameters.sourceAliases?.[sourceId] ?? sourceId);
     const bodyRoute = { ...route, body: optionalDeclarationCompanions(route.body) };
     const sent = await callRoute(bodyRoute, { ...baseValues(run), document, sourceAlias }, routeContext(run, await input.session?.()));
     const { status, json } = sent.reply;
