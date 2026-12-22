@@ -135,6 +135,23 @@ describe("AS-15 final approval artifact: empty facts and a dropped until bound a
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
 
+  it("judges the approval's resolved rows, not unrelated streams carrying the opposite time result", async () => {
+    const judge = (broken: boolean) => run(({ streams, ...approval }) => {
+      const rows = streams as Record<string, unknown>[];
+      const changed = rows.map((stream) => ({ ...stream, until: null }));
+      return {
+        ...approval,
+        diagnostics: { streams: broken ? rows : changed },
+        resolved_streams: broken ? changed : rows,
+      };
+    }, false);
+    const good = (await judge(false)).result;
+    assert.equal(good.outcome, "pass", good.detail ?? "");
+    const bad = (await judge(true)).result;
+    assert.equal(bad.outcome, "fail", bad.detail ?? "");
+    assert.match(bad.detail ?? "", UNTIL);
+  });
+
   it("requests an until bound and fails an artifact that drops it", async () => {
     const { result, adapter } = await run((artifact) => {
       const streams = (artifact.streams as Record<string, unknown>[]).map((stream) => ({ ...stream, until: null }));

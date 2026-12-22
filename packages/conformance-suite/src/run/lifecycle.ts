@@ -19,6 +19,8 @@ import {
   crashProduct,
   finishServingKill,
   killServing,
+  foregroundLauncherStart,
+  localLauncherListener,
   FENCE_PREFIX,
   HAS_PROC,
   keyFileOf,
@@ -497,7 +499,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
   // Version 3 (contract section 4.1): `up` stays in the foreground in its own group and writes $PDPP_ENV_FILE once when
   // ready. The suite stops, crashes, backs up and restores the instance itself; there is no env, reset or restart verb.
   const foreground = contract.contractVersion === 3;
-  const running = new Map<number, { readonly up: ForegroundVerb; readonly window: { from: number; to?: number } }>();
+  const running = new Map<number, { readonly up: ForegroundVerb; readonly launcherStart: number | undefined; readonly window: { from: number; to?: number } }>();
   /** Version 3: the instances started as the disposable second instance (PDPP_INSTANCE=2, section 4.1); every other is 1. */
   const seconds = new Set<number>();
   const stopClean = new Map<number, boolean>();
@@ -641,7 +643,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
         signal: abort.signal,
         verb: "up",
       });
-      running.set(n, { up, window });
+      running.set(n, { up, window, launcherStart: foregroundLauncherStart(up.pid) });
       sequence += 1;
       const step = sequence;
       void up.exited.then((ended) => {
@@ -903,6 +905,18 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     phase = "executor";
     result = await options.executor.run({
       caseTimeoutMs: options.caseTimeoutMs,
+      localAuthorizationListener: (origin) => {
+        if (!foreground || !current || !currentLedger) return undefined;
+        const launcher = running.get(currentLedger.n);
+        const launcherPid = launcher?.up.pid;
+        const as = current.values.as;
+        const endpoint = typeof as === "string" ? URL.parse(as) : null;
+        if (!endpoint || endpoint.origin !== origin || launcherPid === undefined ||
+            !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) return undefined;
+        return launcher?.launcherStart === undefined
+          ? undefined
+          : localLauncherListener(healthPort(endpoint.href), launcherPid, launcher.launcherStart);
+      },
       prepareServingCrash: () => {
         persist();
         servingFound = { n: live().entry.n, serving: servingProcesses(ledgerPath, key, healthPort(live().view.health)) };

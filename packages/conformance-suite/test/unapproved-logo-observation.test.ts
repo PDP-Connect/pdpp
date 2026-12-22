@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requesterDisplayVerdict, unapprovedLogoVerdict } from "../src/tests/authorization-family-review.ts";
+import { witnessedLogoHostHits } from "../src/harness/logo-host-recorder.ts";
 
 const logo = "https://fixture.invalid/logo.png";
 const page = "<p>Application name</p>";
@@ -47,6 +48,17 @@ test("a server's own monogram image under a denied policy is not a failure, and 
   const monogram = { ...trace, requestedUrls: ["https://owner.invalid/monogram/A.svg"], visibleIconUrl: "https://owner.invalid/monogram/A.svg" };
   assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram).outcome, "not-run");
   assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram, 0).outcome, "pass");
+  assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram,
+    witnessedLogoHostHits("same", "same", 0)).outcome, "pass");
+  assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram,
+    witnessedLogoHostHits("same", "changed", 0)).outcome, "not-run");
+  assert.equal(unapprovedLogoVerdict(page, logo, trace,
+    witnessedLogoHostHits(undefined, undefined, 0)).outcome, "pass", "no image shown: the browser trace settles it");
+  assert.equal(unapprovedLogoVerdict(page, logo, trace,
+    witnessedLogoHostHits("same", "same", 1)).outcome, "fail");
+  assert.equal(unapprovedLogoVerdict(page, logo, { ...trace, requestedUrls: [logo] },
+    witnessedLogoHostHits(undefined, undefined, 0)).outcome, "fail");
+  assert.equal(requesterDisplayVerdict(page, logo, trace, []).outcome, "pass");
   assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, monogram, 1).outcome, "fail");
   assert.equal(unapprovedLogoVerdict('<img src="/monogram/A.svg">', logo, { ...monogram, complete: false }, 0).outcome, "not-run");
   assert.notEqual(requesterDisplayVerdict('<img src="/monogram/A.svg">', logo, monogram, []).outcome, "fail");

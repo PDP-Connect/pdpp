@@ -35,6 +35,7 @@ export interface ExecContext {
   readonly crash: (scope?: "serving") => Promise<number>;
   /** Find the serving processes now, so that the next `crash("serving")` only has to send its signals. */
   readonly prepareServingCrash?: () => void;
+  readonly localAuthorizationListener?: (origin: string) => string | undefined;
   readonly caseTimeoutMs?: number | undefined;
   readonly execDir: string;
   /** A folder of the private fence (0700, outside the result folder) for what an executor's child writes before it is checked. */

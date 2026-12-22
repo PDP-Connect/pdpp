@@ -97,6 +97,8 @@ export interface CaseChannelClient {
   readonly crash: (scope?: "serving") => Promise<{ readonly killed: number }>;
   /** Find the serving processes before a request, so that `crash("serving")` can land inside it. */
   readonly prepareServingCrash?: () => Promise<void>;
+  /** Opaque identity of the current runner-owned AS listener, when independently observable. */
+  readonly localAuthorizationListener?: (origin: string) => Promise<string | undefined>;
   /** The run starts the same state folder and ports again and confirms the health address answers. */
   readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<void>;
   /** As `startAgain`, for a product that may not come up: a start that ends before the product is ready answers `started: false` with the launcher's own output. */
@@ -376,6 +378,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     },
     crash: async (scope) => ({ killed: Number((await call("crash", scope === undefined ? {} : { scope })).killed) }),
     prepareServingCrash: async () => void (await call("prepare-serving-crash")),
+    localAuthorizationListener: async (origin) => {
+      const { witness } = await call("local-authorization-listener", { origin });
+      return typeof witness === "string" && witness !== "" ? witness : undefined;
+    },
     startAgain: async (configuration) => {
       await restoreStage("start", () => call("start-again", configuration === undefined ? {} : { configuration }));
       await booted();

@@ -49,7 +49,7 @@ export type ChannelContext = Pick<
   ExecContext,
   "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startAgainMayRefuse" | "startSecond" | "stopProduct" | "token"
 > &
-  Partial<Pick<ExecContext, "fault" | "prepareServingCrash">>;
+  Partial<Pick<ExecContext, "fault" | "prepareServingCrash" | "localAuthorizationListener">>;
 
 export interface CaseChannel {
   /** `unix:<path>` or `http://127.0.0.1:<port>`: the value of {@link CASE_CHANNEL_VARIABLE}. */
@@ -172,6 +172,11 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
     abilities: async () => ({ ...channelAbilities(context) }),
+    "local-authorization-listener": async (body) => {
+      if (typeof body.origin !== "string") return {};
+      const witness = context.localAuthorizationListener?.(body.origin);
+      return witness === undefined ? {} : { witness };
+    },
     "prepare-serving-crash": async () => {
       await expectUp("the suite was asked to prepare a crash of the serving process");
       context.prepareServingCrash?.();

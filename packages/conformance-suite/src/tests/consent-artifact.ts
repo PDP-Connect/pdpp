@@ -668,10 +668,10 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
 
 /** The resolved alias belongs to the approval root or to the same object as the approval's purpose and access mode. */
 export function artifactStreams(artifact: unknown, root = artifact): unknown {
-  const streams = findKey(artifact, "streams");
-  if (streams) return streams.value;
-  const top = reviewObject(artifact);
-  if (artifact === root && top && Object.hasOwn(top, "resolved_streams")) return top.resolved_streams;
+  const selected = reviewObject(artifact);
+  if (selected && Object.hasOwn(selected, "streams")) return selected.streams;
+  const top = reviewObject(root);
+  if (top && Object.hasOwn(top, "resolved_streams")) return top.resolved_streams;
   const candidates: unknown[] = [];
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -688,6 +688,16 @@ export function artifactStreams(artifact: unknown, root = artifact): unknown {
   };
   visit(artifact);
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+function selectedArtifactStreams(artifact: unknown, format: StagedApproval["approvalArtifactFormat"]): unknown {
+  const root = reviewObject(artifact);
+  if (format === "consent-review-model-v1") {
+    const data = reviewObject(root?.data);
+    return data && Object.hasOwn(data, "streams") ? data.streams : artifactStreams(artifact);
+  }
+  if (format === "reference-approval-review-v1") return artifactStreams(root?.approval_review, root);
+  return artifactStreams(artifact);
 }
 
 function reviewObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -750,7 +760,7 @@ function reviewLifecycleTerms(
   const heldRetention = reviewObject(model ? reviewObject(review.policy)?.retention : review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
   const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
-  const rows = model ? reviewObject(review.data)?.streams : artifactStreams(review, root);
+  const rows = selectedArtifactStreams(artifact, staged.approvalArtifactFormat);
   const row = Array.isArray(rows)
     ? rows.map(reviewObject).find((candidate) => candidate?.name === streamName)
     : undefined;
@@ -1077,7 +1087,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return staged.verdict;
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
-      const rows = artifactStreams(staged.artifact);
+      const rows = selectedArtifactStreams(staged.artifact, staged.staged.approvalArtifactFormat);
       const row = Array.isArray(rows)
         ? (rows as unknown[]).find((entry) => (entry as { name?: unknown } | null)?.name === wanted.stream)
         : undefined;
@@ -1176,7 +1186,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const artifactRow = artifactStreams(staged.artifact);
+      const artifactRow = selectedArtifactStreams(staged.artifact, staged.staged.approvalArtifactFormat);
       const approvalStream = Array.isArray(artifactRow)
         ? artifactRow.find((row) => row?.name === seeded.name)
         : undefined;

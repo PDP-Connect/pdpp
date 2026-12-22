@@ -29,6 +29,11 @@ export interface LogoHostRecorder {
   close(): Promise<void>;
 }
 
+/** A recorder count is attributable only across a stable observation window. */
+export function witnessedLogoHostHits(before: string | undefined, after: string | undefined, count: number): number | undefined {
+  return before !== undefined && before === after ? count : undefined;
+}
+
 export function startLogoHostRecorder(): LogoHostRecorder {
   let hits = 0;
   const log: LogoHostConnection[] = [];

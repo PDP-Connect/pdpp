@@ -204,6 +204,7 @@ interface Found {
 interface Proc {
   readonly ppid: number;
   readonly pid: number;
+  readonly group: number;
   readonly session: number;
   readonly start: number;
   readonly state: string;
@@ -213,7 +214,7 @@ function readProc(pid: number): Proc | undefined {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return { pid, state: fields[0] ?? "", ppid: Number(fields[1]), session: Number(fields[3]), start: Number(fields[19]) };
+    return { pid, state: fields[0] ?? "", ppid: Number(fields[1]), group: Number(fields[2]), session: Number(fields[3]), start: Number(fields[19]) };
   } catch {
     return undefined;
   }
@@ -296,6 +297,32 @@ export function processListeningOnAll(ports: readonly number[]): { readonly pid:
   }
   const proc = only === undefined ? undefined : readProc(only);
   return proc && proc.state !== "Z" && proc.state !== "X" ? { pid: proc.pid, start: proc.start } : undefined;
+}
+
+export function foregroundLauncherStart(pid: number | undefined): number | undefined {
+  const leader = pid === undefined ? undefined : readProc(pid);
+  return leader && leader.group === pid && leader.session === pid &&
+    leader.state !== "Z" && leader.state !== "X" ? leader.start : undefined;
+}
+
+/** A stable local listener belonging to the current foreground launcher, not a port match alone. */
+export function localLauncherListener(port: number, launcherPid: number, launcherStart: number): string | undefined {
+  try {
+    const leader = readProc(launcherPid);
+    const listener = processListeningOnAll([port]);
+    if (!leader || leader.start !== launcherStart || leader.group !== launcherPid || leader.session !== launcherPid ||
+        leader.state === "Z" || leader.state === "X" || !listener) return undefined;
+    const actual = readProc(listener.pid);
+    if (!actual || actual.group !== launcherPid || actual.session !== launcherPid ||
+        actual.start !== listener.start || actual.start < leader.start ||
+        readlinkSync(`/proc/${actual.pid}/ns/net`) !== readlinkSync("/proc/self/ns/net")) return undefined;
+    const again = processListeningOnAll([port]);
+    if (!again || again.pid !== actual.pid || again.start !== actual.start ||
+        readProc(launcherPid)?.start !== leader.start) return undefined;
+    return `${launcherPid}:${leader.start}:${actual.pid}:${actual.start}`;
+  } catch {
+    return undefined;
+  }
 }
 
 interface Ties {
