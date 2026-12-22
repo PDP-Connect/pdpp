@@ -837,7 +837,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
-| `ownerOffer`, `ownerClientOffer`, `ownerDecommission` | `owner` | GET |
+| `ownerOffer`, `ownerNarrowOffer`, `ownerClientOffer`, `ownerDecommission` | `owner` | GET |
 | `lifecycleHistory` | `owner` | GET |
 | `lifecycleReestablish` | `owner` | POST |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
@@ -873,6 +873,8 @@ the decoded body; a refusal is an answer. A client's own question is not this ro
 `introspection_endpoint` of the product's authorization server metadata, as the client.
 `ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
 review of the grants a decommission would end; each is read through an `ownerLifecycleView` decoder for its own address.
+`ownerNarrowOffer` is that review when the owner ends the grant to replace it with a narrower one (Core 1530). Declare it when the
+product serves it at another address than `ownerOffer`; the suite reads `ownerOffer` when it is absent.
 
 `lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
 it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`

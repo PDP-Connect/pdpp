@@ -127,9 +127,9 @@ const FLOW_ROUTES = new Set([
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantsEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerClientOffer", "ownerDecommission", "ownerRevoke", "ownerRevokeNoChoice", "decommissionConfirm", "accountEnd", "sourceAcceptance", "instanceList", "ownerSources", "lifecycleHistory", "lifecycleReestablish", "lookupTrace",
+  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerNarrowOffer", "ownerClientOffer", "ownerDecommission", "ownerRevoke", "ownerRevokeNoChoice", "decommissionConfirm", "accountEnd", "sourceAcceptance", "instanceList", "ownerSources", "lifecycleHistory", "lifecycleReestablish", "lookupTrace",
 ]);
-const LIFECYCLE_GRANT = new Set(["ownerRevoke", "ownerRevokeNoChoice", "grantEnd", "grantsEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
+const LIFECYCLE_GRANT = new Set(["ownerRevoke", "ownerRevokeNoChoice", "grantEnd", "grantsEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer", "ownerNarrowOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
 const SCOPE = new Set(["source", "sourceAlias", "sourceMethod", "stream", "streams", "instance", "instanceId"]);
 /** The routes that send a whole declaration: its submission, its withdrawal and a view change are each that result. */

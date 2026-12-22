@@ -329,6 +329,10 @@ describe("the owner's narrowing review through the kit's routes", () => {
       await review?.finish("keep");
       assert.deepEqual(JSON.parse(seen.at(-1)?.body ?? ""), { grantId: "grt_1", disposition: "keep" });
       assert.equal(await narrowing("grt_missing"), null);
+      const routes = { ...run.parameters.routes, ownerNarrowOffer: { method: "GET", url: "{as}/grants/{grantId}/offer?for=narrowing", as: "owner" } } as const;
+      const own = narrowingFromKit({ ...run, parameters: { ...run.parameters, routes } });
+      assert.equal((await own?.("grt_1"))?.readState, "active");
+      assert.ok(seen.at(-1)?.url?.endsWith("/grants/grt_1/offer?for=narrowing"));
       const without: KitRun = { ...run, parameters: { ...run.parameters, routes: { grantsEnd: run.parameters.routes?.grantsEnd as never } } };
       assert.equal(narrowingFromKit(without), undefined);
     } finally {

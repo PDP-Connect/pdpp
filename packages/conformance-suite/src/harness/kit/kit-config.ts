@@ -59,6 +59,7 @@ export const KIT_ROUTE_NAMES = [
   "ownerClientEnd",
   "introspect",
   "ownerOffer",
+  "ownerNarrowOffer",
   "ownerClientOffer",
   "sourceAcceptance",
   "instanceList",

@@ -65,6 +65,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   introspect: { actors: ["owner", "none"], requires: [["token"]] },
   // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
   ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
+  ownerNarrowOffer: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientOffer: { actors: ["owner"], requires: [["client.id"]] },
   // Whether the product holds an accepted declaration for the source the suite names: any answer but 404 says it does.
   // The instances the owner may read for a source now: the suite reads them to compare with the entry a signed-out client sees.

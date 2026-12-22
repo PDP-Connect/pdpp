@@ -265,6 +265,8 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     accepted(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "owner" }));
     refused(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "operator" }));
     refused(withRoute("ownerOffer", { method: "POST", url: "{as}/api/owner/affected?grant_id={grantId}", as: "owner" }));
+    accepted(withRoute("ownerNarrowOffer", { method: "GET", url: "{as}/api/owner/affected?for=narrowing&grant_id={grantId}", as: "owner" }));
+    refused(withRoute("ownerNarrowOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "operator" }));
     accepted(withRoute("ownerDecommission", { method: "GET", url: "{as}/api/owner/decommission", as: "owner" }));
     refused(withRoute("ownerDecommission", { method: "GET", url: "{as}/api/owner/decommission", as: "operator" }));
   });

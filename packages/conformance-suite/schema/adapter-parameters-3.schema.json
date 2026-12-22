@@ -1775,6 +1775,28 @@
             }
           ]
         },
+        "ownerNarrowOffer": {
+          "description": "The same review when the owner ends one grant to replace it with a narrower one, for a product that serves it at an address of its own. ownerOffer is read when it is absent. {grantId} is in the URL or query.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "GET"
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "ownerClientOffer": {
           "description": "The owner's review of ending every grant they gave one client: the grants it affects and the choice each is offered. {client.id} is in the URL or query.",
           "allOf": [

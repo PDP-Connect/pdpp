@@ -174,16 +174,17 @@ function dispositionText(value: unknown): string {
 }
 
 /**
- * The owner's narrowing review of one grant on the kit path (7.12-1, 7.15-10): the `ownerOffer` route's row for the
- * grant, read through the kit's decoder, with `finish` sending the chosen disposition on the ending route the kit
+ * The owner's narrowing review of one grant on the kit path (7.12-1, 7.15-10): the row for the grant on the
+ * `ownerNarrowOffer` route, else `ownerOffer`, read through the kit's decoder, with `finish` sending the chosen disposition on the ending route the kit
  * declares (`grantsEnd`, else `grantEnd`/`grantErase`). No offer route or no ending route: no member, so the case
  * stops naming `family.narrowing` instead of judging a review the suite made up.
  */
 export function narrowingFromKit(run: KitRun): AuthorizationFamily["narrowing"] {
   const routes = run.parameters.routes;
-  const endings = ownerEndingsFromKit(run);
+  const offered = routes?.ownerNarrowOffer ?? routes?.ownerOffer;
+  const endings = ownerEndingsFromKit(offered ? { ...run, parameters: { ...run.parameters, routes: { ...routes, ownerOffer: offered } } } : run);
   const submit = endings.interactive?.submit ?? endings.programmatic?.submit;
-  if (!routes?.ownerOffer || !endings.view || !submit) return undefined;
+  if (!offered || !endings.view || !submit) return undefined;
   const offer = endings.view;
   return async (grantId: string) => {
     const reply = await offer("offer", grantId);
