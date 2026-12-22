@@ -43,6 +43,8 @@ export interface SelectionMemberParts {
 /** What the seed of the selection source gives its fixture: the owner's one instance, and the owner's count of one stream's records. */
 export interface SelectionSourceRead {
   readonly instanceId: string;
+  /** The handle the suite wrote the fixture's records under, when the product's owner reads name the instance otherwise. */
+  readonly writtenAs?: string;
   readonly countRecords?: NonNullable<SelectionFixture["countRecords"]>;
   /** The members the declared streams give, each present only when the product's own metadata showed it (seed/declaration-facts.ts). */
   readonly declarationFacts?: () => Promise<Partial<SelectionFixture>>;
@@ -53,13 +55,16 @@ export interface SelectionSourceRead {
 /**
  * The product's own answer to which stored connection each of the client's instance handles names: the token just issued is
  * put to the product's introspection, which lists its instance bindings. Nothing is mapped by position or by what the
- * request said; a product that answers no binding gives none.
+ * request said; a product that answers no binding gives none. A product may state the stored connection by the handle the
+ * suite wrote the records under, and show the owner another one: the seed read those records back, so both are the fixture's
+ * instance. Any other stored connection stays as the product stated it.
  */
 export async function instanceBindingsOf(
   introspect: SelectionMemberParts["introspectToken"],
   tokenBody: unknown,
   grant: unknown,
-  clientId: string
+  clientId: string,
+  seeded?: Pick<SelectionSourceRead, "instanceId" | "writtenAs">
 ): Promise<NonNullable<SelectionDecision["instanceBindings"]>> {
   const token = text(plainObject(tokenBody).access_token);
   const grantId = text(plainObject(grant).grant_id);
@@ -69,7 +74,7 @@ export async function instanceBindingsOf(
   return (Array.isArray(rows) ? rows : []).flatMap((row) => {
     const { stream, instance_id: handle, rs_instance: stored } = plainObject(row);
     return typeof stream === "string" && typeof handle === "string" && typeof stored === "string"
-      ? [{ authority: "rs-enforcement" as const, clientHandle: handle, clientId, grantId, ownerInstanceId: stored, sourceId: SELECTION_FIXTURE.source, stream }]
+      ? [{ authority: "rs-enforcement" as const, clientHandle: handle, clientId, grantId, ownerInstanceId: stored === seeded?.writtenAs ? seeded.instanceId : stored, sourceId: SELECTION_FIXTURE.source, stream }]
       : [];
   });
 }
@@ -183,7 +188,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
             const redeemed = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
             const details = plainObject(redeemed.reply.json).authorization_details;
             const grant = (Array.isArray(details) ? details : []).map((detail) => plainObject(detail).grant).find((value) => Object.keys(plainObject(value)).length > 0);
-            const bindings = await instanceBindingsOf(parts.introspectToken, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id);
+            const bindings = await instanceBindingsOf(parts.introspectToken, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id, await parts.selectionSource());
             const issuedAfter = issuedBefore && (await ownerGrantsListing(run, await parts.session(), productSourceId(run, SELECTION_FIXTURE.source)));
             const retainedDisplay = await retainedDisplayFromKit(
               run,

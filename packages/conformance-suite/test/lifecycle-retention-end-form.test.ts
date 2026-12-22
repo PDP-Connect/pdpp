@@ -15,6 +15,10 @@ test("the retained end cannot change its instant, reported event, or form", () =
   assert.equal(sameRetainedEnd("2026-12-22T09:04:05", "2026-12-22T09:04:05Z"), false);
   assert.equal(sameRetainedEnd("event: audit closes", "event: audit closes"), true);
   assert.equal(sameRetainedEnd("event: audit starts", "event: audit closes"), false);
+  assert.equal(sameRetainedEnd("event:audit closes", "event: audit closes"), true);
+  assert.equal(sameRetainedEnd("event:audit starts", "event: audit closes"), false);
+  assert.equal(sameRetainedEnd("audit closes", "event: audit closes"), false);
+  assert.equal(sameRetainedEnd("event:", "event: audit closes"), false);
   assert.equal(sameRetainedEnd("event: unknown", "unknown"), false);
   assert.equal(sameRetainedEnd("unknown", "unknown"), true);
 });

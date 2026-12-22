@@ -416,7 +416,7 @@ describe("the selection seed's connection setup order", () => {
   }
 });
 
-function membersOf(run: KitRun, seeded: { instanceId: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }, introspect?: (token: string) => Promise<{ status: number; body: unknown }>) {
+function membersOf(run: KitRun, seeded: { instanceId: string; writtenAs?: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }, introspect?: (token: string) => Promise<{ status: number; body: unknown }>) {
   return selectionMembers({
     ...(introspect && { introspectToken: introspect }),
     run,
@@ -519,8 +519,8 @@ describe("selection requests and the selection fixture on the product's own rout
           asked.push(token);
           return Promise.resolve({ status: 200, body: { active: true, pdpp_instance_bindings: rows } });
         };
-        const approved = async (introspect: ReturnType<typeof answer>) => {
-          const members = membersOf(runFor(live.origin, {}), { instanceId: "inst-1" }, introspect);
+        const approved = async (introspect: ReturnType<typeof answer>, writtenAs?: string) => {
+          const members = membersOf(runFor(live.origin, {}), { instanceId: "inst-1", ...(writtenAs && { writtenAs }) }, introspect);
           const fixture = await members?.selectionFixture();
           const staged = await fixture?.submit([detailOf(["id", "title"])]);
           const chosen = await staged?.choose?.();
@@ -533,6 +533,10 @@ describe("selection requests and the selection fixture on the product's own rout
           { authority: "rs-enforcement", clientHandle: "handle-1", clientId: "client-1", ownerInstanceId: "inst-1", stream: "notes" },
         ]);
         assert.equal((await approved(answer(undefined)))?.instanceBindings, undefined);
+        // The product states the stored connection by the handle the suite wrote the records under; any other one stays as stated.
+        const states = async (stored: string) => (await approved(answer([{ stream: "notes", instance_id: "handle-1", rs_instance: stored }]), "written-1"))?.instanceBindings?.map(({ ownerInstanceId }) => ownerInstanceId);
+        assert.deepEqual(await states("written-1"), ["inst-1"]);
+        assert.deepEqual(await states("written-2"), ["written-2"]);
       } finally {
         await live.close();
       }

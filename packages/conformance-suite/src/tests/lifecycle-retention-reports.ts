@@ -19,9 +19,14 @@ const SECOND = 1000;
 const REPORT_GAP_MS = 1100;
 const EVENT = "event: synthetic tax audit closes";
 
-/** An RFC 3339 end can be rendered at a different offset or precision without changing its form or instant. */
+/** The event an end names, without the space that may follow the `event:` prefix; undefined for any other form. */
+const eventOf = (end: unknown): string | undefined => (typeof end === "string" ? /^event:\s*(\S.*)$/su.exec(end)?.[1] : undefined);
+
+/** An RFC 3339 end can be rendered at a different offset or precision, and an event with or without the space after its prefix. */
 export function sameRetainedEnd(shown: unknown, reported: unknown): boolean {
-  return typeof reported === "string" && (shown === reported || compareConsentTimes(shown, reported, "date-time") === 0);
+  if (typeof reported !== "string") return false;
+  const event = eventOf(reported);
+  return shown === reported || (event !== undefined && eventOf(shown) === event) || compareConsentTimes(shown, reported, "date-time") === 0;
 }
 
 interface RetentionFixture {

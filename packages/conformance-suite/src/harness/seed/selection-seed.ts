@@ -39,6 +39,11 @@ function object(value: unknown): Record<string, unknown> {
 export interface SeededSelection {
   /** The product's own handle for the owner's one instance of the source. */
   readonly instanceId: string;
+  /**
+   * The handle the suite wrote the records under. The owner's read under this handle returned them as `instanceId`, so the
+   * two name one instance, whichever of them the product's introspection states.
+   */
+  readonly writtenAs: string;
   /** The Core declaration document the suite built: its own copy, the input for the requests it builds, never the product's answer. */
   readonly declaration: Readonly<Record<string, unknown>>;
   readonly readRetainedDeclaration?: () => Promise<Readonly<Record<string, unknown>> | null>;
@@ -313,7 +318,7 @@ export async function seedSelectionSource(options: {
   const readRetainedDeclaration = await bindRetainedSelectionRead({
     run, sourceId, sourceAlias: alias, session: options.sessionForRead ?? (() => Promise.resolve(session)),
   });
-  return { instanceId, declaration: document, sourceId, countRecords, streamMetadata,
+  return { instanceId, writtenAs: handle, declaration: document, sourceId, countRecords, streamMetadata,
     ...(readRetainedDeclaration && { readRetainedDeclaration }),
   };
 }

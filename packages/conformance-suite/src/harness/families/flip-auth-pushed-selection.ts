@@ -446,7 +446,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const refreshToken = text(plainObject(outcome.body).refresh_token);
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
               const issuedAfter = issuedBefore && (await listing());
-              const bindings = await instanceBindingsOf(parts.introspectToken, outcome.body, grant, values.clientId);
+              const bindings = await instanceBindingsOf(parts.introspectToken, outcome.body, grant, values.clientId, await parts.selectionSource());
               const retainedDisplay = await retainedDisplayFromKit(run, text(plainObject(outcome.body).grant_id), review.sourceAlias, await owner.ownerSession());
               return {
                 ...(retainedDisplay && { retainedDisplay }),

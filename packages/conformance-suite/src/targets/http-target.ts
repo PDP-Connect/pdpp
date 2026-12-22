@@ -760,8 +760,8 @@ export class HttpTargetAdapter implements TargetAdapter {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
             if (seeded && "failure" in seeded) throw seeded.failure;
             if (seeded === undefined) return undefined;
-            const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
-            return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
+            const { instanceId, writtenAs, countRecords, declaration, streamMetadata } = seeded.seeded;
+            return { instanceId, writtenAs, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           revisionHooks: () => (this.revisions === undefined ? { declarationSnapshot: () => this.seededDeclarationIdentity } : { setDeclarationLabel: this.revisions.controls.setDeclarationLabel, setLocalizedDeclarationName: this.revisions.controls.setLocalizedDeclarationName, setLocalizedStreamLabel: this.revisions.controls.setLocalizedStreamLabel, setStreamDescription: this.revisions.controls.setStreamDescription, ...this.revisions.selectionHooks, restore: this.revisions.restore }),
@@ -1282,7 +1282,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
-      const referenceSourceId = kit.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE;
+      // A stored reference names its source as a grant does: the wire identity, never the kit's local storage key.
+      const referenceSourceId = productSourceId(kit, DEFAULT_SOURCE);
       const cast = await seedResourceCast({ queryBase, run: kit, session, extra: legacySeedExtra(referenceSourceId) });
       const { instances, records, streams } = cast.fixture.cast;
       const store = kitResourceControls({
@@ -1329,7 +1330,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ownerScope: () => scopes?.current().scope,
         queryBase,
         seeded: cast,
-        sourceAlias,
+        referenceSourceId,
         withdrawStream: cast.declarationControls.withdrawStream,
         ...(store?.controls.write && { write: store.controls.write }),
       });

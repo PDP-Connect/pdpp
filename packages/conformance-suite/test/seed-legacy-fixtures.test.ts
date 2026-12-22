@@ -73,7 +73,7 @@ async function built(product: StandIn, run: KitRun, options: { sourceAlias?: str
     queryBase,
     seeded,
     ...(options.wholeStore && { wholeStore: options.wholeStore as never }),
-    ...(options.sourceAlias && { sourceAlias: options.sourceAlias }),
+    ...(options.sourceAlias && { referenceSourceId: options.sourceAlias }),
     withdrawStream: seeded.declarationControls.withdrawStream,
     ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
   });
