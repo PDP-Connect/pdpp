@@ -38,6 +38,8 @@ export interface ResourceKitParts {
   readonly controls?: ResourcesFamily["controls"];
   /** The controls the suite built from the product's declaration routes (resources-from-routes.ts). */
   readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "publishPreset" | "withdrawStream">;
+  /** The kit's whole-document declaration submission (`declarationDocumentSubmit`), for the cases that read a refused admission. */
+  readonly submitDeclarationDocument?: ResourcesFamily["submitDeclarationDocument"];
   /** The issuers the deployment is configured with, as the product's own kit states them (never the metadata under test). */
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
   /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
@@ -192,6 +194,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.grantFromPreset && { grantFromPreset: kit.grantFromPreset }),
     ...(kit?.declarationControls?.withdrawStream && { withdrawStream: kit.declarationControls.withdrawStream }),
     ...(kit?.submitRecord && { submitRecord: kit.submitRecord }),
+    ...(kit?.submitDeclarationDocument && { submitDeclarationDocument: kit.submitDeclarationDocument }),
     // The suite's own records are the disposable ones: a case that may change them starts from the seeded cast and leaves
     // the store as it found it, so the same family serves as the isolated one.
     ...(kit?.beforeCase && {

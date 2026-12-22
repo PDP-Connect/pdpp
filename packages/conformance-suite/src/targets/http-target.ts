@@ -913,6 +913,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             seeded && {
               ...(seeded.controls && { controls: seeded.controls }),
               ...(seeded.declarationControls && { declarationControls: seeded.declarationControls }),
+              ...(this.submitDeclarationDocument && { submitDeclarationDocument: this.submitDeclarationDocument }),
               ...(seeded.restore && { beforeCase: seeded.restore }),
               ...(seeded.putBack && { afterCase: seeded.putBack }),
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),

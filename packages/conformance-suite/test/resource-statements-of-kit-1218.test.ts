@@ -42,6 +42,20 @@ describe("what a kit states about the resource's issuers and token kinds", () =>
     assert.deepEqual(family.profileTokenKindProbes, []);
   });
 
+  it("carries the kit's declaration route, so an unknown source kind or stream semantics is judged by its refusal", async () => {
+    const submitDeclarationDocument = async () => ({ accepted: false, status: 400 });
+    const family = await resourceFamilyFromReads({ resource: "https://p.example", queryBase: "https://p.example/v1" }, undefined, {
+      submitDeclarationDocument,
+      fixture: () => {
+        throw new Error("not read");
+      },
+      grant: () => {
+        throw new Error("not read");
+      },
+    });
+    assert.equal(family.submitDeclarationDocument, submitDeclarationDocument);
+  });
+
   it("is Core-only when the declaration answers extension-profiles false and lists no profile", async () => {
     const parts = (declaration: Record<string, unknown> | undefined) => ({
       ...resourceStatementsOfKit({}, declaration),
