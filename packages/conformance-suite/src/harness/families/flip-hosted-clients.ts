@@ -20,7 +20,8 @@ import { stop } from "../case-stop.ts";
 import { ownerPageNotice, ownerPageNoticeText } from "../owner-page-notice.ts";
 import { matchingOwnerCallback, type OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import type { TargetAdapter } from "../adapter.ts";
-import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, declaredOrigins, holdSignedClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { createSignedClient } from "../kit/signed-client.ts";
 import { callRoute, declaredAddress, expandAddress } from "../kit/route-template.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { productSourceId } from "../journey/api-approval.ts";
@@ -36,12 +37,13 @@ const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
 const object = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
 
 /** The document a hosted client publishes: its id is its own address, and it lists the redirect addresses it uses. */
-export function clientMetadataDocument(clientId: string, redirectUris: readonly string[], name?: string, sectorIdentifierUri?: string): string {
+export function clientMetadataDocument(clientId: string, redirectUris: readonly string[], name?: string, sectorIdentifierUri?: string, signed?: ReturnType<typeof createSignedClient>["metadata"]): string {
   return JSON.stringify({
     client_id: clientId,
     redirect_uris: [...redirectUris],
     ...(name === undefined ? {} : { client_name: name }),
     ...(sectorIdentifierUri === undefined ? {} : { sector_identifier_uri: sectorIdentifierUri }),
+    ...signed,
   });
 }
 
@@ -93,6 +95,9 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
   const byName = new Map<string, { readonly clientId: string; readonly redirectUri: string }>();
   for (const client of wanted) {
     const document = host.publish("");
+    const signed = client.name === "confidential" && client.type === "confidential"
+      ? createSignedClient(document.url)
+      : undefined;
     // The second client sits in another sector, so identifiers the product gives each client can be told apart. Its
     // redirect host alone (localhost against the first client's 127.0.0.1) is two names for one loopback listener,
     // which a product may canonicalize into one sector; the signed run's second client sat on a genuinely
@@ -106,9 +111,16 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
       sectorIdentifierUri = sector.url;
     }
     document.set(
-      clientMetadataDocument(document.url, [redirect], client.name === "client2" ? "Conformance second client" : undefined, sectorIdentifierUri)
+      clientMetadataDocument(document.url, [redirect], client.name === "client2" ? "Conformance second client" : signed ? "Conformance signed client" : undefined, sectorIdentifierUri, signed?.metadata)
     );
     byName.set(client.name, { clientId: document.url, redirectUri: redirect });
+    if (signed) {
+      holdSignedClient(run, {
+        clientId: document.url,
+        authenticate: () => signed.authenticate(run.bases.as ?? ""),
+        misauthenticate: () => signed.misauthenticate(run.bases.as ?? ""),
+      });
+    }
   }
   const valid = host.publish("");
   const invalid = host.publish("");

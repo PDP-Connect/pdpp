@@ -16,7 +16,7 @@ import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import { productSourceId } from "../journey/api-approval.ts";
-import { confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
@@ -235,14 +235,14 @@ async function introspectAsClient(
 
 const confidentialDeclared = (run: KitRun): boolean => run.parameters.clients?.some(({ name }) => name === "confidential") === true;
 
-/** The kit's confidential client, presented with its secret as HTTP Basic at the token endpoint, once the product holds it. */
+/** The kit's confidential client, presented with a proof of its own on each request, once the product holds it. */
 function confidentialClientOf(run: KitRun, redirectUri: string, hold: () => Promise<void>): () => Promise<TokenLifecycleFamily["client"]> {
   return async () => {
     await hold();
-    const held = confidentialClientAuthorization(run);
+    const held = heldConfidentialClient(run);
     if (held === undefined) {
       throw stop.control("clients.confidential", "The kit's confidential client and its secret (parameters.clients[confidential]), which the product registers when it starts with the confidentialClient configuration");
     }
-    return { id: held.clientId, redirectUri, authentication: "confidential", headers: { Authorization: held.authorization } };
+    return { id: held.clientId, redirectUri, authentication: "confidential", authenticate: held.authenticate, misauthenticate: held.misauthenticate };
   };
 }

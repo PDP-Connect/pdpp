@@ -3,6 +3,7 @@
 
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import { reason } from "../../report/verdict.ts";
+import type { ClientProof } from "../kit/client-proof.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
@@ -386,6 +387,10 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
     readonly id: string;
     readonly redirectUri: string;
     readonly authentication: "public" | "confidential";
+    /** What this client adds to one request to prove itself; asked again for every request. `headers` is a fixed form of it. */
+    readonly authenticate?: () => ClientProof;
+    /** A proof made with a secret or key the product does not hold for this client. Absent, a case sends a wrong HTTP Basic secret. */
+    readonly misauthenticate?: () => ClientProof;
     readonly headers?: Readonly<Record<string, string>>;
   };
   /**

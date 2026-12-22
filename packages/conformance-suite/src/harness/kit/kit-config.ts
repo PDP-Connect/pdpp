@@ -5,6 +5,7 @@
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
+import { randomBytes } from "node:crypto";
 import { productBoots } from "../case-channel-client.ts";
 import { textClass } from "../published-failure.ts";
 import { refreshRunSecrets } from "./run-secrets-refresh.ts";
@@ -17,6 +18,7 @@ import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
 import type { OwnerViewDeclaration } from "../owner-view-decoder.ts";
 import type { SeedExtra } from "../seed/cast-seed.ts";
+import { basicCredentials, type ClientProof } from "./client-proof.ts";
 import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
 
@@ -338,19 +340,42 @@ export interface KitRun {
 export const REFERENCE_NAME = "[A-Z][A-Z0-9_]*";
 const REFERENCE = new RegExp(`^\\$\\{(${REFERENCE_NAME})\\}$`, "u");
 
+/** The kit's confidential client. Each request takes a proof of its own: a signed one is used once. */
+export interface ConfidentialClient {
+  readonly authenticate: () => ClientProof;
+  readonly clientId: string;
+  /** The same kind of proof made with a secret or key the product never registered for this client. */
+  readonly misauthenticate: () => ClientProof;
+}
+
+/** The signed clients the suite published for a run. Their keys exist in this process only. */
+const signedClients = new WeakMap<KitParameters, ConfidentialClient>();
+
+/** Hold the client the run published with a signing key (`clients` entry `confidential`, registration `metadata-document`). */
+export function holdSignedClient(run: KitRun, client: ConfidentialClient): void {
+  signedClients.set(run.parameters, client);
+}
+
 /**
- * RFC 6749 section 2.3.1: the `Authorization` header a confidential client sends, both parts form-urlencoded. Undefined
+ * The kit's confidential client: one that signs its requests when the run published it by metadata document (RFC 7523), else
+ * the one the product registered with a secret, sent as RFC 6749 section 2.3.1 has it, both parts form-urlencoded. Undefined
  * when the kit declares no `confidential` client, or the run holds no secret for it yet (the product that registers it
  * has not started with it).
  */
-export function confidentialClientAuthorization(run: KitRun): { readonly clientId: string; readonly authorization: string } | undefined {
+export function heldConfidentialClient(run: KitRun): ConfidentialClient | undefined {
+  const signed = signedClients.get(run.parameters);
+  if (signed !== undefined) return signed;
   const client = run.parameters.clients?.find(({ name }) => name === "confidential");
   const secret = secretOf(client?.secret, run.secrets);
   if (client?.clientId === undefined || secret === undefined) {
     return undefined;
   }
-  const basic = Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(secret)}`).toString("base64");
-  return { clientId: client.clientId, authorization: `Basic ${basic}` };
+  const { clientId } = client;
+  return {
+    clientId,
+    authenticate: () => ({ headers: { authorization: basicCredentials(clientId, secret) } }),
+    misauthenticate: () => ({ headers: { authorization: basicCredentials(clientId, randomBytes(24).toString("base64url")) } }),
+  };
 }
 
 /** Resolve a credential reference against the run's private values. */

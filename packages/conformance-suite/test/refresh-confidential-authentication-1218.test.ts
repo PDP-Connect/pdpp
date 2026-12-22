@@ -34,7 +34,7 @@ describe("clientRefresh", () => {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const run = runFor(base);
       const metadataUrl = `${base}/.well-known/oauth-authorization-server`;
-      await clientRefresh(run, metadataUrl, "r1", "confidential_probe", "Basic abc");
+      await clientRefresh(run, metadataUrl, "r1", "confidential_probe", () => ({ headers: { authorization: "Basic abc" } }));
       await clientRefresh(run, metadataUrl, "r2", "public_client");
       assert.deepEqual(seen, ["Basic abc", undefined]);
     } finally {

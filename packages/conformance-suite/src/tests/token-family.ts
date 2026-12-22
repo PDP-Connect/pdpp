@@ -18,6 +18,7 @@ import type {
 } from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { basicCredentials, type ClientProof, provenForm } from "../harness/kit/client-proof.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import { publishedCode } from "../harness/published-failure.ts";
@@ -296,15 +297,17 @@ export async function oauth(
     name: keyof typeof routes,
     fields: FormFields,
     replay = false,
-    headers: Readonly<Record<string, string>> = client.headers ?? {}
+    prove: () => ClientProof = client.authenticate ?? (() => ({ headers: client.headers ?? {} }))
   ) => {
-    const send = () =>
-      request(family.metadataUrl, endpoint(name), {
-        body: new URLSearchParams(fields).toString(),
-        headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
+    const send = () => {
+      const proof = prove();
+      return request(family.metadataUrl, endpoint(name), {
+        body: provenForm(new URLSearchParams(fields as Record<string, string>), proof).toString(),
+        headers: { ...proof.headers, "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
         redirect: "manual",
       });
+    };
     const response = name === "revocation_endpoint" && family.aroundRevocation ? await family.aroundRevocation(send) : await send();
     const grantType = Array.isArray(fields) ? undefined : fields.grant_type;
     const route = name === "token_endpoint" ? tokenRoute(grantType, replay) : routes[name];
@@ -444,13 +447,13 @@ export async function oauth(
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
     revoke: (token: string, fields: Record<string, string> = {}) =>
       post("revocation_endpoint", { client_id: client.id, token, token_type_hint: "refresh_token", ...fields }),
-    /** The same revocation with the given request headers in place of the client's own authentication. */
-    revokeWithHeaders: (headers: Readonly<Record<string, string>>, token: string, fields: Record<string, string> = {}) =>
+    /** The same revocation with the given proof in place of the client's own authentication. */
+    revokeWithProof: (proof: ClientProof, token: string, fields: Record<string, string> = {}) =>
       post(
         "revocation_endpoint",
         { client_id: client.id, token, token_type_hint: "refresh_token", ...fields },
         false,
-        headers
+        () => proof
       ),
     /** The same revocation with no client authentication headers: only the client_id and token are sent. */
     revokeUnauthenticated: (token: string, fields: Record<string, string> = {}) =>
@@ -458,15 +461,19 @@ export async function oauth(
         "revocation_endpoint",
         { client_id: client.id, token, token_type_hint: "refresh_token", ...fields },
         false,
-        {}
+        () => ({})
       ),
     lifecycle: (id: string, token?: string, fields: Record<string, string> = {}) =>
       post("pdpp_grant_lifecycle_endpoint", { grant_id: id, ...(token && { token }), ...fields }),
-    /** A lifecycle form exactly as given, with optional request headers in place of the client's own. */
-    lifecycleForm: (fields: FormFields, headers?: Readonly<Record<string, string>>) =>
-      post("pdpp_grant_lifecycle_endpoint", fields, false, headers),
+    /** A lifecycle form exactly as given, with an optional proof in place of the client's own. */
+    lifecycleForm: (fields: FormFields, proof?: ClientProof) =>
+      post("pdpp_grant_lifecycle_endpoint", fields, false, proof && (() => proof)),
   };
 }
+
+/** Client authentication the product must refuse: this client's own kind of proof made with a wrong key, else a wrong secret. */
+const wrongProof = (client: TokenLifecycleFamily["client"]): ClientProof =>
+  client.misauthenticate?.() ?? { headers: { Authorization: basicCredentials(client.id, randomBytes(24).toString("base64url")) } };
 
 /** A form body: a map for single-valued fields, or ordered pairs when a field repeats (grant_id). */
 type FormFields = Readonly<Record<string, string>> | [string, string][];
@@ -3566,9 +3573,7 @@ const currentWriteAuthentication = defineCase(
             ["grant_id", target.id],
             ["pdpp_disposition", "delete"],
           ],
-          {
-            Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:synthetic-wrong-fixture-secret`).toString("base64")}`,
-          }
+          wrongProof(family.client)
         );
     const refusal = isPublic
       ? lifecycleWriteOutcome(lifecycleObservation(write, target.id))
@@ -3628,9 +3633,7 @@ const requestErrors = defineCase(
     // know; it is judged only when the AS answers that as failed client authentication (401 invalid_client).
     const confidential = family.client.authentication === "confidential";
     const probeClientId = confidential ? family.client.id : "conformance-unknown-client";
-    const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], {
-      Authorization: `Basic ${Buffer.from(`${encodeURIComponent(probeClientId)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
-    });
+    const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], wrongProof({ ...family.client, id: probeClientId }));
     const authLegApplies = confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
     await disable(granted.token);
     const disabled = await as.lifecycleForm([
@@ -5599,16 +5602,14 @@ const changedRetry = defineCase(
       // A confidential client's retry is judged only when the AS answered it. A reply that was not received, or that is
       // a server fault, shows no refusal; the valid-credential keep revocation above is the control that this endpoint
       // answers at all.
-      const wrongSecret = {
-        Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent(randomBytes(24).toString("base64url"))}`).toString("base64")}`,
-      };
+      const wrongSecret = wrongProof(family.client);
       const attempts = [
-        ["a wrong client secret", wrongSecret, true],
+        ["a wrong client secret", wrongSecret, wrongSecret.headers !== undefined],
         ["no client authentication", {}, false],
       ] as const;
-      for (const [label, headers, attempted] of attempts) {
+      for (const [label, proof, attempted] of attempts) {
         // biome-ignore lint/performance/noAwaitInLoops: the second retry follows the first so the order is the one reported.
-        const reply = await as.revokeWithHeaders(headers, refresh, retry).then(
+        const reply = await as.revokeWithProof(proof, refresh, retry).then(
           (answered) => answered,
           () => undefined
         );

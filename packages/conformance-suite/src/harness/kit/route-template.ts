@@ -18,6 +18,7 @@
 import { stop } from "../case-stop.ts";
 import type { CaseStop } from "../case-stop.ts";
 import type { PdppResponse } from "../http.ts";
+import { type ClientProof, provenForm } from "./client-proof.ts";
 import { request } from "../http.ts";
 
 export type Actor = "none" | "owner" | "secondOwner" | "grantor" | "appUser" | "operator" | "client" | "ownerNarrow" | "ownerForeign";
@@ -360,16 +361,21 @@ export async function callRoute(
   const octets = route.bodyBytes ? blobOctets(route, values) : undefined;
   const body = route.body === undefined ? undefined : expandTemplate(route.body, values, context.secrets, dropped);
   const headers = checkedHeaders(route.headers ?? {}, values, context.secrets, dropped);
-  const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+  // A confidential client authenticates itself (RFC 6749 section 2.3.1, RFC 7523). A kit may not set `Authorization` or a client
+  // assertion: the suite adds the proof it holds for the client the request is made as, on a client-side route that carries no
+  // actor credential.
+  const proof = route.as === "none" && typeof values.clientAuthentication === "function" ? (values.clientAuthentication as () => ClientProof)() : undefined;
+  const text =
+    body === undefined
+      ? undefined
+      : typeof body === "string"
+        ? proof?.fields ? provenForm(new URLSearchParams(body), proof).toString() : body
+        : JSON.stringify(proof?.fields ? { ...(body as Record<string, unknown>), ...proof.fields } : body);
   const actorCookie = context.cookies?.[route.as] ?? (route.as === "owner" ? context.session : undefined);
   if (actorCookie && new URL(url).origin === actorCookie.origin) {
     headers.cookie = actorCookie.cookie;
   }
-  // A confidential client authenticates itself (RFC 6749 section 2.3.1). A kit may not set `Authorization`: the suite adds
-  // the header it holds for the client the request is made as, on a client-side route that carries no actor credential.
-  if (route.as === "none" && typeof values.clientAuthorization === "string") {
-    headers.authorization = values.clientAuthorization;
-  }
+  Object.assign(headers, proof?.headers);
   if (octets !== undefined) {
     // flip:res. The blob's own media type, unless the route names a Content-Type header itself.
     if (!Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {

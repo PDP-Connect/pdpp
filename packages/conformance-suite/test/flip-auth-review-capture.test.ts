@@ -21,6 +21,7 @@ const owner: PushedOwner = {
   authorizationEndpoint: unexpected,
   ownerSession: unexpected,
   openReview: unexpected,
+  stageFinalReview: unexpected,
   decideOpenReview: unexpected,
   lastArrival: unexpected,
   shownRefusal: unexpected,

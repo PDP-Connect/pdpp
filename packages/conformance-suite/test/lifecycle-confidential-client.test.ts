@@ -17,7 +17,7 @@ import type { GrantRequest, IssuedGrant } from "../src/harness/adapter.ts";
 import { clientByName } from "../src/harness/families/flip-auth-pushed-approval.ts";
 import { lifecycleMembersFromRoutes } from "../src/harness/families/flip-life-members.ts";
 import { callRoute } from "../src/harness/kit/route-template.ts";
-import { confidentialClientAuthorization, type KitRun, routeContext } from "../src/harness/kit/kit-config.ts";
+import { heldConfidentialClient, holdSignedClient, type KitRun, routeContext } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const BASIC = `Basic ${Buffer.from("confidential_probe:s3cret%2Bvalue").toString("base64")}`;
@@ -38,14 +38,19 @@ const withConfidential = (run: KitRun, secrets: Readonly<Record<string, string>>
 describe("the kit's confidential client", () => {
   it("presents client_secret_basic with both parts form-urlencoded, and is absent until the run holds its secret", () => {
     const base = runFor("http://127.0.0.1:1");
-    assert.equal(confidentialClientAuthorization(withConfidential(base, {}))?.authorization, undefined);
-    assert.deepEqual(confidentialClientAuthorization(withConfidential(base, { CONFIDENTIAL_CLIENT_SECRET: "s3cret+value" })), { clientId: "confidential_probe", authorization: BASIC });
+    assert.equal(heldConfidentialClient(withConfidential(base, {})), undefined);
+    const held = heldConfidentialClient(withConfidential(base, { CONFIDENTIAL_CLIENT_SECRET: "s3cret+value" }));
+    assert.equal(held?.clientId, "confidential_probe");
+    assert.deepEqual(held?.authenticate(), { headers: { authorization: BASIC } });
+    assert.notDeepEqual(held?.misauthenticate(), { headers: { authorization: BASIC } });
   });
 
   it("is the client a pushed request names as `confidential`, with the suite's own return address", () => {
     const run = withConfidential(runFor("http://127.0.0.1:1"), { CONFIDENTIAL_CLIENT_SECRET: "s3cret+value" });
     const first = { id: "https://docs.example/first.json", redirectUri: "http://127.0.0.1:1/callback" };
-    assert.deepEqual(clientByName({ client: () => first }, "confidential", run), { id: "confidential_probe", redirectUri: first.redirectUri, authorization: BASIC });
+    const { authenticate, ...named } = clientByName({ client: () => first }, "confidential", run);
+    assert.deepEqual(named, { id: "confidential_probe", redirectUri: first.redirectUri });
+    assert.deepEqual(authenticate?.(), { headers: { authorization: BASIC } });
   });
 
   it("stops naming it while the run holds no secret for it (broken twin)", () => {
@@ -68,8 +73,42 @@ describe("the kit's confidential client", () => {
       const run = withConfidential(runFor(origin), { CONFIDENTIAL_CLIENT_SECRET: "s3cret+value" });
       const exchange = { as: "none" as const, method: "POST" as const, url: `${origin}/token`, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "client_id={clientId}" };
       await callRoute(exchange, { clientId: "public" }, routeContext(run));
-      await callRoute(exchange, { clientId: "confidential_probe", clientAuthorization: BASIC }, routeContext(run));
+      await callRoute(exchange, { clientId: "confidential_probe", clientAuthentication: () => ({ headers: { authorization: BASIC } }) }, routeContext(run));
       assert.deepEqual(seen, [undefined, BASIC]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("a client that signs its requests", () => {
+  it("puts a new proof in every form and JSON request, and no Authorization header", async () => {
+    const seen: { readonly type: string | undefined; readonly body: string; readonly authorization: string | undefined }[] = [];
+    const server = createServer((incoming, outgoing) => {
+      let body = "";
+      incoming.on("data", (chunk) => (body += chunk));
+      incoming.on("end", () => {
+        seen.push({ type: incoming.headers["content-type"], body, authorization: incoming.headers.authorization });
+        outgoing.writeHead(200, { "content-type": "application/json" }).end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const base = runFor(origin);
+      const run = { ...base, parameters: { ...base.parameters } };
+      let serial = 0;
+      const proof = () => ({ fields: { client_id: "https://client.example/doc", client_assertion: `proof-${++serial}` } });
+      holdSignedClient(run, { clientId: "https://client.example/doc", authenticate: proof, misauthenticate: proof });
+      const clientAuthentication = heldConfidentialClient(run)?.authenticate;
+      const form = { as: "none" as const, method: "POST" as const, url: `${origin}/token`, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "client_id={clientId}&code=a%2Bb" };
+      const json = { as: "none" as const, method: "POST" as const, url: `${origin}/par`, body: { client_id: "{clientId}", state: "s" } };
+      for (const route of [form, form, json]) await callRoute(route, { clientId: "x", clientAuthentication }, routeContext(run));
+      assert.deepEqual(seen.map(({ authorization }) => authorization), [undefined, undefined, undefined]);
+      assert.deepEqual(seen.slice(0, 2).map(({ body }) => new URLSearchParams(body).get("client_assertion")), ["proof-1", "proof-2"]);
+      assert.equal(new URLSearchParams(seen[0]?.body).get("code"), "a+b");
+      assert.deepEqual(JSON.parse(seen[2]?.body ?? ""), { client_id: "https://client.example/doc", state: "s", client_assertion: "proof-3" });
+      assert.equal(heldConfidentialClient(base), undefined);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

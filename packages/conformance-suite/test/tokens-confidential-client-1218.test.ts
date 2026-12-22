@@ -36,7 +36,11 @@ describe("the token family's confidential client", () => {
     let held = 0;
     const offered = await family(declared(true), async () => { held += 1; }).confidentialClient?.();
     assert.equal(held, 1);
-    assert.deepEqual(offered, { id: "confidential_probe", redirectUri: "http://127.0.0.1/callback", authentication: "confidential", headers: { Authorization: `Basic ${Buffer.from("confidential_probe:s3cret").toString("base64")}` } });
+    assert.ok(offered);
+    const { authenticate, misauthenticate, ...client } = offered;
+    assert.deepEqual(client, { id: "confidential_probe", redirectUri: "http://127.0.0.1/callback", authentication: "confidential" });
+    assert.deepEqual(authenticate?.(), { headers: { authorization: `Basic ${Buffer.from("confidential_probe:s3cret").toString("base64")}` } });
+    assert.notDeepEqual(misauthenticate?.(), authenticate?.());
   });
 
   it("is not offered when the target cannot start the product with it, or the kit declares none", () => {

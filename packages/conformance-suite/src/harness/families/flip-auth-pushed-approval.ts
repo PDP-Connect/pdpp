@@ -22,7 +22,8 @@ import { CaseStop, stop } from "../case-stop.ts";
 import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
 import { publishedBody, publishedFailure, textClass } from "../published-failure.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
-import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
+import type { ClientProof } from "../kit/client-proof.ts";
+import { baseValues, heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
@@ -48,6 +49,8 @@ export interface PushedOwner {
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview>;
+  /** Make the choice on the open review and stop at the final review, when the kit's page task marks one. */
+  stageFinalReview(opened: OpenedReview, task: PageDecision, choice: OwnerPageChoice): Promise<OpenedReview>;
   decideOpenReview(
     decision: OwnerDecision | PageDecision,
     opened: OpenedReview,
@@ -90,9 +93,9 @@ export interface PushStageOptions {
 /** A client name that asks for a client no other case holds grants on. */
 export const PRIVATE_CLIENT_PREFIX = "private:";
 
-/** The client that asks. A confidential client also holds the `Authorization` header it presents at the token address. */
+/** The client that asks. A confidential client also proves itself, afresh on each request it sends for itself. */
 export interface RequestingClient {
-  readonly authorization?: string;
+  readonly authenticate?: () => ClientProof;
   readonly id: string;
   readonly redirectUri: string;
 }
@@ -114,12 +117,12 @@ export function clientByName(
   }
   if (name === "confidential") {
     // The kit's confidential client is registered by the product that started with its secret: until then the run holds none.
-    const held = run && confidentialClientAuthorization(run);
+    const held = run && heldConfidentialClient(run);
     if (held === undefined) {
       throw stop.control("clients.confidential", "The kit's confidential client (parameters.clients[confidential] and its secret), which the product registers when it starts with the confidentialClient configuration");
     }
     // The owner's browser returns to the suite's one listener, whose address every client of the kit registers.
-    return { id: held.clientId, redirectUri: owner.client().redirectUri, authorization: held.authorization };
+    return { id: held.clientId, redirectUri: owner.client().redirectUri, authenticate: held.authenticate };
   }
   const other = name === "client2" ? owner.otherClient?.() : undefined;
   // Any other client the kit registered before the run (parameters.clients, `preregistered`) returns to the suite's one listener, like the confidential one.
@@ -134,7 +137,7 @@ export function clientByName(
 }
 
 /** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
-export async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string, patientMs = 0): Promise<string | undefined> {
+export async function sessionOfPage(run: KitRun, owner: Pick<PushedOwner, "pageAddresses">, location: string, patientMs = 0): Promise<string | undefined> {
   // A page shows its first screen before it reads its review, so a caller that has just seen the screen may ask again for a while.
   const until = Date.now() + patientMs;
   for (;;) {
@@ -209,7 +212,7 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
     ...options.values,
     ...baseValues(run),
     clientId: client.id,
-    ...(client.authorization !== undefined && { clientAuthorization: client.authorization }),
+    ...(client.authenticate !== undefined && { clientAuthentication: client.authenticate }),
     redirectUri: client.redirectUri,
     state,
     sourceId,

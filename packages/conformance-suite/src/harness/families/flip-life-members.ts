@@ -18,7 +18,8 @@ import { PRIVATE_CLIENT_PREFIX } from "./flip-auth-pushed-approval.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
-import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, defaultOwnerSourceValues, heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { type ClientProof, provenForm } from "../kit/client-proof.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { bootstrapHistoryRoute, historyNotCurrent, reestablishHistory, sendBootstrapHistory } from "../kit/history-recovery.ts";
 import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
@@ -311,11 +312,11 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       ...(confidential && {
         // The client's own authentication at every lifecycle endpoint it calls (Core: confidential clients authenticate).
         lifecycleAuthentication: async () => {
-          const held = confidentialClientAuthorization(run);
+          const held = heldConfidentialClient(run);
           if (held === undefined) {
             throw stop.control("clients.confidential", "The kit's confidential client secret, held after the product started with it");
           }
-          return { headers: { authorization: held.authorization } };
+          return held.authenticate();
         },
       }),
       ...(issued.tokenRequest && { tokenRequest: issued.tokenRequest }),
@@ -438,7 +439,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     ? { narrowingFixture: { wider: [...cast.fields], narrower: cast.fields.slice(0, -1) }, ownerNarrow }
     : {};
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, confidentialClientAuthorization, parts.introspect);
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, heldConfidentialClient, parts.introspect);
 
   return {
     ...protocol,
@@ -464,7 +465,7 @@ function protocolMembers(
   where: { readonly metadataUrl: string; readonly queryBase: string },
   clientOfToken: Map<string, string>,
   grantOfToken: Map<string, string>,
-  confidentialHeld: typeof confidentialClientAuthorization,
+  confidentialHeld: typeof heldConfidentialClient,
   introspect?: LifecycleRouteParts["introspect"]
 ): ProductLifecycleMembers {
   const stream = castStream().name;
@@ -539,7 +540,7 @@ function protocolMembers(
       fields[extension.reportedAt] = new Date(options.reportedAt).toISOString();
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authorization, fields)).status;
+      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authenticate, fields)).status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
@@ -553,8 +554,8 @@ function protocolMembers(
     // A grant the confidential client holds is refreshed with that client's own authentication.
     const refreshClient = clientOfToken.get(token);
     const held = confidentialHeld(run);
-    const authorization = held !== undefined && held.clientId === refreshClient ? held.authorization : undefined;
-    const reply = await clientRefresh(run, where.metadataUrl, token, refreshClient, authorization);
+    const authenticate = held !== undefined && held.clientId === refreshClient ? held.authenticate : undefined;
+    const reply = await clientRefresh(run, where.metadataUrl, token, refreshClient, authenticate);
     const body = plainObject(reply.json);
     const access = text(body.access_token);
     const refresh = text(body.refresh_token);
@@ -581,7 +582,7 @@ function protocolMembers(
  * The grant's own public client presents a refresh token at the `token_endpoint` of the AS's discovery document (RFC 6749
  * section 6), naming itself as `clientRevocation` does. The product's reply is returned as it came.
  */
-export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string, authorization?: string): Promise<PdppResponse> {
+export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string, authenticate?: () => ClientProof): Promise<PdppResponse> {
   const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
     throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a refresh names");
@@ -595,10 +596,11 @@ export async function clientRefresh(run: KitRun, metadataUrl: string, refreshTok
   if (endpoint === undefined) {
     throw stop.control("lifecycleDeployment.open.exchangeRefresh", "A token_endpoint in the authorization server's discovery document");
   }
+  const proof = authenticate?.();
   return await request(endpoint, "", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", ...(authorization !== undefined && { authorization }) },
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.clientId }).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", ...proof?.headers },
+    body: provenForm(new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.clientId }), proof).toString(),
   });
 }
 
@@ -630,7 +632,7 @@ export async function clientRevocation(
   token: string,
   hint: "access_token" | "refresh_token",
   clientId?: string,
-  authorization?: string,
+  authenticate?: () => ClientProof,
   /** Form fields beyond RFC 7009, under the names the kit declared (`revocationExtension`). */
   extra: Readonly<Record<string, string>> = {}
 ): Promise<PdppResponse> {
@@ -656,10 +658,11 @@ export async function clientRevocation(
     }
     discoveredRevocationEndpoints.set(discoveryKey, endpoint);
   }
+  const proof = authenticate?.();
   return await request(endpoint, "", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", ...(authorization !== undefined && { authorization }) },
-    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId, ...extra }).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", ...proof?.headers },
+    body: provenForm(new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId, ...extra }), proof).toString(),
   });
 }
 

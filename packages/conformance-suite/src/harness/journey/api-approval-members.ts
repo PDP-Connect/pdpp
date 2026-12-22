@@ -14,6 +14,7 @@ import { stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../adapter.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { ResourceStreamSelection } from "../families/resources.ts";
+import type { RequestingClient } from "../families/flip-auth-pushed-approval.ts";
 import { returnedGrantStreams } from "../grant-readback.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -28,7 +29,7 @@ import { grantedHandles } from "./authorization-journey.ts";
 export interface ApiApprovalMemberParts {
   readonly run: KitRun;
   /** The client that asks: the kit's `client`, or the one a case names (`GrantRequest.client`). */
-  readonly client: (name?: string) => Promise<{ readonly authorization?: string; readonly id: string; readonly redirectUri: string }>;
+  readonly client: (name?: string) => Promise<RequestingClient>;
   readonly session: () => Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   readonly sourceId: () => Promise<string>;
   /**
@@ -187,7 +188,7 @@ export function approvalMembersOver(parts: {
   };
 
   /** RFC 6749 section 6: the client's refresh request, sent to the token address the kit names, as the actor it names. */
-  const refreshWith = async (client: { readonly authorization?: string; readonly id: string }, refreshToken: string): Promise<RefreshableGrant | RefreshRefusal | null> => {
+  const refreshWith = async (client: Pick<RequestingClient, "authenticate" | "id">, refreshToken: string): Promise<RefreshableGrant | RefreshRefusal | null> => {
     const refresh: RouteTemplate = {
       as: tokenExchange.as,
       method: "POST",
@@ -198,7 +199,7 @@ export function approvalMembersOver(parts: {
     };
     const sent = await callRoute(
       refresh,
-      { ...baseValues(run), clientId: encodeURIComponent(client.id), ...(client.authorization !== undefined && { clientAuthorization: client.authorization }), refreshToken: encodeURIComponent(refreshToken) },
+      { ...baseValues(run), clientId: encodeURIComponent(client.id), ...(client.authenticate !== undefined && { clientAuthentication: client.authenticate }), refreshToken: encodeURIComponent(refreshToken) },
       routeContext(run)
     );
     const body = plainObject(sent.reply.json);
@@ -209,7 +210,7 @@ export function approvalMembersOver(parts: {
     return refreshableOf(client, sent, sent.reply.status);
   };
 
-  const refreshableOf = (client: { readonly authorization?: string; readonly id: string }, exchanged: RouteReply, status: number): RefreshableGrant | null => {
+  const refreshableOf = (client: Pick<RequestingClient, "authenticate" | "id">, exchanged: RouteReply, status: number): RefreshableGrant | null => {
     const body = plainObject(exchanged.reply.json);
     const accessToken = text(body.access_token);
     const refreshToken = text(body.refresh_token);
