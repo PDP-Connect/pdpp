@@ -1135,8 +1135,11 @@ async function inRequestEndedSweep(
   return onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
 }
 
-/** The access-token lifetime the consumed-grant sweep asks for: its single-use windows close within a real wait. */
-const CONSUMED_TOKEN_SECONDS = 120;
+/**
+ * The access-token lifetime the consumed-grant sweep asks for. The case waits for the last token's end in real time, so the
+ * lifetime stays under the harness's longest real wait (120 s) with room for the margin the case adds.
+ */
+export const CONSUMED_TOKEN_SECONDS = 100;
 
 /**
  * Grants the consumed-grant sweep issues: one per kill point of the in-request sweep, and the rest for kills between the

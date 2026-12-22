@@ -251,6 +251,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
+  // The callback a review entry ended in, by the answer that reports it.
+  const returnedArrivals = new WeakMap<object, URLSearchParams>();
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
   const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
     serialized(reviewChain, () => reviewOnce(entered, choice, expected));
@@ -280,12 +282,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       const arrival = opened.arrival;
       if (arrival === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
       // The product sent this request back to its registered client before any owner decision.
-      throw new ProductAnswer("authorization.review", {
+      const answer = new ProductAnswer("authorization.review", {
         status: 302,
         // A callback that also carries a code is not a refusal, whatever else it says.
         body: Object.fromEntries([...arrival].filter(([name]) => name !== "error" || !arrival.has("code"))),
         request: { method: "GET", url: location },
       });
+      returnedArrivals.set(answer, arrival);
+      throw answer;
     }
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
@@ -573,7 +577,17 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       observeReviewEntry: async (entered: string, expected?: OwnerCallbackExpectation) => {
         const location = pageToReturnTo(entered);
         const refused = refusedReviews.get(location);
-        if (refused === undefined || kit0 === undefined) return review(location, undefined, expected);
+        if (refused === undefined || kit0 === undefined) {
+          try {
+            return await review(location, undefined, expected);
+          } catch (error) {
+            // Core 1222 keeps invalid_authorization_details for details that are invalid in public, and Core 1218 lets the
+            // server say so after sign-in: the callback is the final answer to the request, judged like one sent before sign-in.
+            const arrival = error instanceof ProductAnswer ? returnedArrivals.get(error) : undefined;
+            if (arrival === undefined || arrival.has("code") || arrival.getAll("error").join() !== "invalid_authorization_details") throw error;
+            return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
+          }
+        }
         refusedReviews.delete(location);
         const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
         // The route's address may leave the client's state off; it is the one the client's request carried (arrivalFromRoute).

@@ -662,6 +662,10 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
     .map((fact) => fact.label);
 }
 
+/** The artifact's stream rows. Core names no member for them, so both spellings a server uses are read. */
+const artifactStreams = (artifact: unknown): unknown =>
+  (findKey(artifact, "streams") ?? findKey(artifact, "resolved_streams"))?.value;
+
 function reviewObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)
@@ -713,7 +717,7 @@ function reviewLifecycleTerms(
   const heldRetention = reviewObject(model ? reviewObject(review.policy)?.retention : review.retention);
   const heldDuration = heldRetention?.max_duration ?? heldRetention?.maxDuration;
   const heldExpiry = heldRetention?.on_expiry ?? heldRetention?.onExpiry;
-  const rows = model ? reviewObject(review.data)?.streams : review.streams;
+  const rows = model ? reviewObject(review.data)?.streams : (review.streams ?? review.resolved_streams);
   const row = Array.isArray(rows)
     ? rows.map(reviewObject).find((candidate) => candidate?.name === streamName)
     : undefined;
@@ -1040,7 +1044,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return staged.verdict;
       }
       const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
-      const rows = findKey(staged.artifact, "streams")?.value;
+      const rows = artifactStreams(staged.artifact);
       const row = Array.isArray(rows)
         ? (rows as unknown[]).find((entry) => (entry as { name?: unknown } | null)?.name === wanted.stream)
         : undefined;
@@ -1151,7 +1155,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const artifactRow = findKey(staged.artifact, "streams")?.value;
+      const artifactRow = artifactStreams(staged.artifact);
       const approvalStream = Array.isArray(artifactRow)
         ? artifactRow.find((row) => row?.name === seeded.name)
         : undefined;

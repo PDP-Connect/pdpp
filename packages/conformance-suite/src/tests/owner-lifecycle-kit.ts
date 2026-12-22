@@ -704,13 +704,15 @@ export function ownerFixtureCase(
   slug: string,
   records: readonly [string, ...string[]],
   run: (fixture: OwnerLifecycleFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>,
-  lifetimes?: DeploymentLifetimes
+  lifetimes?: DeploymentLifetimes,
+  timeLimitMs?: number
 ): FamilyCase<"tokens"> {
   return {
     caseId: `${records[0]}/${slug}`,
     family: "tokens",
     requirements: requirementRecords(records),
     verdict: "per-record",
+    ...(timeLimitMs !== undefined && { timeLimitMs }),
     async run(family) {
       const open = needOwnerEvidence(
         family.openOwnerLifecycle,

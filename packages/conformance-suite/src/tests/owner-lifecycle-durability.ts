@@ -196,6 +196,12 @@ async function firstAnswer(query: Query, grant: OwnerLifecycleGrant) {
   }
 }
 
+/**
+ * These cases' own time limit. Each kills or stops the server up to six times, and each start is a whole start of the
+ * product (over 90 s on one that starts several processes); the generic limit has room for about four.
+ */
+const RESTART_CASE_LIMIT_MS = 900_000;
+
 const unavailableHistory = disruptiveCase(ownerFixtureCase(
   "token-family-history-unavailable-owner-requests",
   ["AS-44g", "7.23-22b", "7.23-23b", "7.23-23", "D4-4"],
@@ -337,7 +343,9 @@ const unavailableHistory = disruptiveCase(ownerFixtureCase(
       "7.23-23": worst(durable, applied),
       "AS-44g": worst(accepted, shown, durable, applied),
     };
-  }
+  },
+  undefined,
+  RESTART_CASE_LIMIT_MS
 ));
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -457,7 +465,9 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     legs.push({ name: "single-use window", outcome: await restoreStage("evidence-finalize", () => singleUseSurvivesCrash(fixture, restart)) });
 
     return finish();
-  }
+  },
+  undefined,
+  RESTART_CASE_LIMIT_MS
 ));
 
 async function singleUseSurvivesCrash(fixture: OwnerLifecycleFixture, restart: () => Promise<boolean>): Promise<AssertionOutcome> {

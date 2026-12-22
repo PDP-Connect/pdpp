@@ -1565,8 +1565,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       const refused = (outcome: typeof control) =>
         outcome?.accepted === false && outcome.status !== undefined && outcome.status >= 400 && outcome.status < 500;
       const unknown = control?.accepted ? await native(`${source.id}:unaccepted-${randomUUID()}`) : null;
-      const relabelled = refused(unknown) && source.id !== resource ? await native(source.id) : null;
-      const mismatched = relabelled?.accepted ? relabelled : unknown;
+      const relabels = refused(unknown) && source.id !== resource;
+      const relabelled = relabels ? await native(source.id) : null;
+      // A relabelled probe the server neither took nor refused (a 5xx or 429) leaves the binding undecided.
+      const mismatched = !relabels || refused(relabelled) ? unknown : relabelled?.accepted ? relabelled : null;
       const matched = mismatched ? await native(resource) : null;
       const said = (outcome: typeof control) =>
         `${outcome?.accepted ? "accepted" : "refused"} with HTTP ${outcome?.status}${outcome?.errorCode ? ` (${outcome.errorCode})` : ""}`;

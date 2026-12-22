@@ -13,7 +13,7 @@ import test from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { Sent } from "../src/tests/authorization-family-support.ts";
-import { observeDeferral } from "../src/tests/authorization-family-support.ts";
+import { finalAnswerOf, observeDeferral } from "../src/tests/authorization-family-support.ts";
 
 const PAGE = "https://as.fixture.invalid/authorize?client_id=c&request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3Ax";
 
@@ -60,7 +60,7 @@ test("a refusal at the owner's review of a direct request's inline page stays th
   assert.ok(lacks.includes("the owner review's refusal"), "the refusal is kept as the review's, to be attributed");
 });
 
-test("a review that sends the browser back to the client with an OAuth error is a refusal; the server's own trouble is not", async () => {
+test("a review that sends the browser back to the client with access_denied is a refusal; any other error is not", async () => {
   const lacksOf = async (error: string) => {
     const family = {
       client: { id: "c", redirectUri: "https://client.fixture.invalid/callback" },
@@ -69,8 +69,26 @@ test("a review that sends the browser back to the client with an OAuth error is 
     const { deferral } = await observeDeferral(family, [sentOn(false)], [], "fixture");
     return deferral.outcome === "undecided" ? deferral.undecided.map((item) => item.lacks).join() : "";
   };
-  assert.ok((await lacksOf("invalid_authorization_details")).includes("the owner review's refusal"));
-  assert.ok((await lacksOf("server_error")).includes("no observed owner review"));
+  assert.ok((await lacksOf("access_denied")).includes("the owner review's refusal"));
+  // Core 1222: an error that rests on the source's declaration must not reach the client, so it is no correct refusal.
+  for (const error of ["invalid_authorization_details", "login_required", "server_error", "temporarily_unavailable"]) {
+    assert.ok((await lacksOf(error)).includes("no observed owner review"), error);
+  }
+});
+
+test("an error the callback carries after sign-in is the final answer to the request, judged by its code", async () => {
+  const familyOf = (error: string) =>
+    ({
+      client: { id: "c", redirectUri: "https://client.fixture.invalid/callback" },
+      observeReviewEntry: () =>
+        Promise.resolve(new Response(null, { status: 302, headers: { location: `https://client.fixture.invalid/callback?error=${error}&state=inert-fixture` } })),
+    }) as unknown as AuthorizationFamily;
+  // Core 1218 and 1222: details that are invalid in public are refused with this code, before or after sign-in.
+  assert.equal((await finalAnswerOf(familyOf("invalid_authorization_details"), sentOn(false))).decision.kind, "refused");
+  assert.equal((await finalAnswerOf(familyOf("invalid_request"), sentOn(false))).decision.kind, "wrong-refusal");
+  // For a request only the declaration makes invalid, the same code is not the owner's decline that Core 1228 asks for.
+  const { deferral } = await observeDeferral(familyOf("invalid_authorization_details"), [sentOn(false)], [], "fixture", undefined, { requireNeutralClientRefusal: true });
+  assert.equal(deferral.outcome, "fail");
 });
 
 test("a review the owner's pages opened counts as reached, though it carries no revision to send back", async () => {

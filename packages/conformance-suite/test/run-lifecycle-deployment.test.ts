@@ -10,6 +10,7 @@ import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient } f
 import { request } from "../src/harness/http.ts";
 import { REAL_WAIT_CAP_MS, runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { CONSUMED_TOKEN_SECONDS } from "../src/tests/lifecycle-revocation.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 import type { InstanceView } from "../src/run/executor.ts";
 import { Root } from "../src/run/safe-remove.ts";
@@ -114,6 +115,22 @@ test("an instant that must hold across a restart is reached by a real wait, sinc
   await fixture.advanceTo(at, { acrossRestarts: true });
   assert.ok(Date.now() >= at);
   assert.deepEqual(calls, []);
+});
+
+test("the consumed-grant case's token ends within the longest real wait, so its wait across restarts is one the harness makes", async (t) => {
+  const { channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now(), {
+    accessTokenSeconds: CONSUMED_TOKEN_SECONDS,
+  });
+  assert.ok(fixture);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  // A token issued now, with the second the case adds after its end.
+  const reached = notRunCode(() => fixture.advanceTo(Date.now() + CONSUMED_TOKEN_SECONDS * 1000 + 1000, { acrossRestarts: true }));
+  const tooFar = notRunCode(() => fixture.advanceTo(Date.now() + REAL_WAIT_CAP_MS + 1000, { acrossRestarts: true }));
+  assert.equal(await tooFar, "control:lifecycleDeployment.open.advanceTo");
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  t.mock.timers.tick(REAL_WAIT_CAP_MS);
+  assert.equal(await reached, "no stop");
 });
 
 test("with no lifetime control (no lifetimes build, no clock verb) every expiry case is not-run for that one reason, and nothing is restarted", async () => {
