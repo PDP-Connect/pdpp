@@ -41,7 +41,7 @@ import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
 import { ownerSignerEntry } from "../browser/flip-pages-owner-browser.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
-import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
+import { clientReturnOf, decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
 import { endPairedReview, type PageEnding } from "./paired-review-ending.ts";
 import { promptProbesOf } from "./prompt-probes.ts";
 import { clientHandleOf, successfulOf } from "./privacy-successful.ts";
@@ -275,8 +275,8 @@ async function denyOnOwnerDecision(
     values,
     { ...routeContext(run, await owner.ownerSession()), scopedOwnerFirst: true }
   );
-  const redirect = text(reply.returned.redirectUri);
-  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
+  const redirect = clientReturnOf(reply);
+  return { reply, ...(redirect !== undefined && { arrival: new URL(redirect).searchParams }) };
 }
 
 /**

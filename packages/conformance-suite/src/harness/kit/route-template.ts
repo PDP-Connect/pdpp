@@ -246,6 +246,17 @@ export interface RouteReply {
 }
 
 /**
+ * The authorization response a product answers as a browser redirect: a 302 or 303 whose absolute `Location` carries
+ * `code` or `error` (RFC 6749 sections 4.1.2 and 4.1.2.1). Any other redirect (a sign-in, a next page) is not one.
+ */
+export function authorizationResponseIn(reply: Pick<PdppResponse, "headers" | "status">): string | undefined {
+  if (reply.status !== 302 && reply.status !== 303) return undefined;
+  const location = reply.headers.get("location") ?? "";
+  const sent = URL.parse(location)?.searchParams;
+  return sent?.has("code") === true || sent?.has("error") === true ? location : undefined;
+}
+
+/**
  * An endpoint the product's discovery document names: on a declared origin, and bare. A query would duplicate the
  * parameters the suite sets; a fragment would take them out of the request.
  */
@@ -404,5 +415,6 @@ export async function callRoute(
   const returned = Object.fromEntries(
     Object.entries(route.returns ?? {}).map(([name, where]) => [name, jsonPath(reply.json, where)])
   );
-  return { dropped, reply, returned, url };
+  const sentTo = returned.redirectUri === undefined ? authorizationResponseIn(reply) : undefined;
+  return { dropped, reply, returned: sentTo === undefined ? returned : { ...returned, redirectUri: sentTo }, url };
 }

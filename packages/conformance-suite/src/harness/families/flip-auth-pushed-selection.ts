@@ -43,7 +43,7 @@ import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -225,9 +225,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(retention !== undefined && routeCarries(route, "ownerConditions") && { ownerConditions: { retention } }), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
       routeContext(run, await (await parts.owner()).ownerSession())
     );
-    const redirect = text(reply.returned.redirectUri);
-    const ok = redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300;
-    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }), routeReply: reply.reply } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] };
+    const redirect = clientReturnOf(reply);
+    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(redirect !== undefined && { arrival: new URL(redirect).searchParams }), routeReply: reply.reply } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] };
   };
 
   /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
