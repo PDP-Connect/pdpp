@@ -159,6 +159,14 @@ test("with no deployment claim the PAR recommendation is Not verified and names 
   assert.match(JSON.stringify(result), PRODUCTION_DEPLOYMENT);
 });
 
+test("with no deployment claim a server that accepts pushed requests meets the PAR recommendation", async () => {
+  const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+  assert.ok(recommendation);
+  const authorization = createAuthorizationStandIn(undefined, { deploymentPurpose: null });
+  const [result] = await runLegacyFamilyAssertions(recommendation, { families: { authorization } });
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
+});
+
 const hostedCase = () => {
   const found = AUTHORIZATION_CASES.find((testCase) => testCase.caseId.includes("hosted-identity-and-policy"));
   assert.ok(found);
