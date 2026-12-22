@@ -1186,6 +1186,7 @@ const killAt = (afterMs: number, answered: boolean, state: InRequestSample["stat
 it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of the commit decide, a split fails", () => {
   const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete"), killAt(160, true, "complete")];
   assert.equal(judgeInRequestOrdering(straddled).outcome, "pass");
+  assert.match(judgeInRequestOrdering(straddled).observation?.provenanceNote ?? "", /Sampled: \d+ kills landed inside the request\..*would not have been seen/u);
   assert.equal(judgeInRequestRetention(straddled).outcome, "pass");
   // Every kill before the request took effect, or every answer already sent: no kill landed inside, nothing decided.
   const early = [killAt(0, false, "untouched"), killAt(5, false, "untouched")];

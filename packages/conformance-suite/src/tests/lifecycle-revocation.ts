@@ -494,7 +494,7 @@ export function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVe
     return {
       ...verdict,
       evidence: [...(verdict.evidence ?? []), ...health],
-      observation: { kind: "adapter-observed", provenanceNote: note },
+      observation: { kind: "adapter-observed", provenanceNote: [verdict.observation?.provenanceNote, note].filter(Boolean).join(" ") },
     };
   }
   return notRun(
@@ -707,8 +707,16 @@ export function judgeInRequestOrdering(allSamples: readonly InRequestSample[]): 
   if (Math.max(...before) > Math.min(...after)) {
     return sweepRemainder(samples, SWEEP_ORDER_STATEMENT);
   }
-  // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies.
-  return pass();
+  // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies. A sweep
+  // samples, so the published pass says how finely: a reader sees the gap in which a split would not have been seen.
+  const [last, first] = [Math.max(...before), Math.min(...after)];
+  return {
+    outcome: "pass",
+    observation: {
+      kind: "adapter-observed",
+      provenanceNote: `Sampled: ${inside.length} kills landed inside the request. It was untouched up to ${last} ms and complete from ${first} ms, and no kill found the family ended without its disposition. A split that began and ended between two kills would not have been seen.`,
+    },
+  };
 }
 
 /**
