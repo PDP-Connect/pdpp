@@ -40,7 +40,7 @@ import {
   servedHandle,
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
-import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
+import { observedConditionAbsent, oneProcessEvidence, topologyEvidence } from "./resource-topology-evidence.ts";
 import { localEquivalentUse, localOwnerBindings, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
 import { whenNoExtensionValue } from "./unknown-extension-absence.ts";
 
@@ -858,9 +858,9 @@ const bindings = defineCase(
   ["RS-24a", "RS-24b", "RS-24c"],
   async (family, context) => {
     const local = !family.openSeparatedResources && family.resourceTopology !== "separated";
-    // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only
-    // by the connect-trace measurement in resource-family-introspection.ts (measuredCoLocation).
-    const measured = local ? await measuredCoLocation(family) : undefined;
+    // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only by
+    // the suite's own observation, one process on both listeners or the connect trace (measuredCoLocation).
+    const measured = local ? (oneProcessEvidence(context) ?? (await measuredCoLocation(family))) : undefined;
     if (local && (topologyEvidence(context, "co-located") || measured)) {
       const ownerLocal = takesLocalRoute(family) ? await localOwnerBindings(family) : undefined;
       return {

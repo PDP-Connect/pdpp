@@ -38,7 +38,7 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
-import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
+import { observedConditionAbsent, oneProcessEvidence, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const TRAILING_SLASH = /\/$/u;
 const FORM = "application/x-www-form-urlencoded";
@@ -977,10 +977,16 @@ const GRANT_CONTEXT_RECORDS = [
 const grantContextFromAnswer = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   SEPARATED_GRANT_CONTEXT_RECORDS,
-  async (family) => {
+  async (family, context) => {
+    const local = !family.openSeparatedResources && family.resourceTopology !== "separated";
+    const oneProcess = local ? oneProcessEvidence(context) : undefined;
+    if (oneProcess) {
+      return {
+        byRecord: Object.fromEntries(SEPARATED_GRANT_CONTEXT_RECORDS.map((id) => [id, observedConditionAbsent(id, oneProcess)])),
+      };
+    }
     // Measured, not declared: the server's outbound connections were traced while it decided client reads.
-    const measured =
-      family.openSeparatedResources || family.resourceTopology === "separated" ? undefined : await measuredCoLocation(family);
+    const measured = local ? await measuredCoLocation(family) : undefined;
     const facet = facetOf(family);
     // A co-located server whose outbound connections were measured absent asked no authorization server about any bearer,
     // so the separated RS's duty to enforce only from that answer has no answer to bind it. Without the measurement the
@@ -1244,7 +1250,9 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
     const measured =
-      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
+      !family.openSeparatedResources && family.resourceTopology !== "separated"
+        ? (oneProcessEvidence(context) ?? (await measuredCoLocation(family)))
+        : undefined;
     if (measured) {
       return {
         byRecord: {

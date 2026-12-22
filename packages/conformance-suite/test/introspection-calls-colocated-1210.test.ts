@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { CACHED_INTROSPECTION_RESTORE_CASE, SEPARATED_HANDLE_CASE } from "../src/tests/resource-family-introspection.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 
 const MANIFEST = {
@@ -58,6 +59,38 @@ for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
           `${id}: ${JSON.stringify(row)}`
         );
       }
+    } finally {
+      await standIn.close();
+    }
+  });
+}
+
+// One process on both listeners is the suite's own reading of a co-located deployment, so the separated-only duties do not
+// bind it. The cached-result duty has another condition, which that reading does not show absent.
+const ONE_PROCESS = {
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": "not-applicable",
+  "8.3-17a/separated-reads-need-introspected-bindings": "not-applicable",
+  "D1a-6/restore-keeps-cached-introspection-limits": "not-run",
+} as const;
+
+for (const [caseId, expected] of Object.entries(ONE_PROCESS)) {
+  test(`${caseId}: one observed process answers ${expected}, and a separated target is not excused by it`, async () => {
+    const probe = [...RESOURCE_CASES, SEPARATED_HANDLE_CASE, CACHED_INTROSPECTION_RESTORE_CASE].find((item) => item.caseId === caseId);
+    assert.ok(probe);
+    const standIn = await startResourceStandIn();
+    const topology = { state: "co-located", evidence: [{ ...MANIFEST, kind: "observed-process" }] } as const;
+    const outcomes = async (resourceTopology: "separated" | undefined) => {
+      const resources = {
+        ...standIn,
+        introspection: undefined,
+        openSeparatedResources: undefined,
+        resourceTopology,
+      } as unknown as typeof standIn;
+      return (await runFamilyAssertions(probe, { families: { resources }, applicability: { topology } })).map(({ outcome }) => outcome);
+    };
+    try {
+      assert.deepEqual([...new Set(await outcomes(undefined))], [expected]);
+      assert.ok(!(await outcomes("separated")).includes("not-applicable"));
     } finally {
       await standIn.close();
     }
