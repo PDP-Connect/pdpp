@@ -151,6 +151,12 @@ export interface KitIdentityClient {
 /** A connection handle, or the handles of the two connections the suite writes for a source of a multi-instance product. */
 export type ConnectionAlias = string | { readonly first: string; readonly second: string };
 
+/** For each access mode, how the wording of a page that states it can start (the kit's `accessModeWords`). */
+export interface AccessModeWords {
+  readonly continuous?: readonly string[];
+  readonly single_use?: readonly string[];
+}
+
 export interface KitParameters {
   readonly introspectionCaller?: { readonly clientId: string; readonly secret: string };
   readonly addresses?: Readonly<Partial<Record<KitAddressName, string>>>;
@@ -242,6 +248,8 @@ export interface KitParameters {
   readonly refusalStatusAttribute?: string;
   /** The words the owner pages use for the requesting client in place of its name ("the app"). */
   readonly requesterWords?: readonly string[];
+  /** How the owner pages' wording for each access mode starts, when it is not "Ongoing access" or "One-time access". */
+  readonly accessModeWords?: AccessModeWords;
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
   /**

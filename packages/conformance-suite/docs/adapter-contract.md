@@ -1106,6 +1106,11 @@ the sentence holds exactly the value that `reviewRead` returns (`requesterLabel`
 A final review attributes the client's claims with the client's name, or with the words your pages use for it: list those in
 `requesterWords` (for example `["the app", "this app"]`). The heading is the `claimsAttribution` capture of the `show` task.
 
+The `accessMode` capture of the `show` task holds the words that tell the owner whether access is ongoing or one-time. The suite
+knows "Ongoing access" and "One-time access". If your page says it another way, give how the wording of each mode starts in
+`accessModeWords` (for example `{"continuous": ["Until you remove it"]}`). Words that fit both modes state neither, so a page
+that says the same for both has not shown the mode.
+
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
 what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`
 captures of the `show` task called `category.requester`, `category.policy`, `category.data` and `category.client-claims`;

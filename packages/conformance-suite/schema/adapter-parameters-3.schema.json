@@ -1037,6 +1037,42 @@
         "pattern": "\\$\\{"
       }
     },
+    "accessModeWords": {
+      "description": "How the wording of the owner pages' `accessMode` region starts for each access mode, for a page that does not say \"Ongoing access\" or \"One-time access\" (for example {\"continuous\": [\"Until you remove it\"]}). Words that fit both modes state neither.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "continuous": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "not": {
+              "pattern": "\\$\\{"
+            }
+          }
+        },
+        "single_use": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "not": {
+              "pattern": "\\$\\{"
+            }
+          }
+        }
+      }
+    },
     "requesterWords": {
       "description": "The words the product's owner pages use for the requesting client when they do not print its name, for example [\"the app\", \"this app\"]. A claims attribution that is one of these words attributes the claims to the client.",
       "type": "array",

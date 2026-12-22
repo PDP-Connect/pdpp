@@ -58,3 +58,14 @@ it("final owner access mode requires a visibly laid-out named region, not an art
   assert.equal(displayedAccessModeOf(pageWith("Ongoing access", ["Ongoing access"], false)("text")), undefined);
   assert.equal(displayedAccessModeOf(pageWith("Offer pending", ["Offer pending"], true)("text")), undefined);
 });
+
+it("reads an access mode from the words a kit declares, and none from words that fit both modes", () => {
+  const read = (words: string, declared: Parameters<typeof displayedAccessModeOf>[1]) => displayedAccessModeOf(pageWith(words, [words], true)("text"), declared)?.mode;
+  const declared = { continuous: ["Until "], single_use: ["Once"] };
+  assert.equal(read("Until you remove it.", declared), "continuous");
+  assert.equal(read("Once, until 2 January.", declared), "single_use");
+  assert.equal(read("One-time access: until 2 January.", declared), "single_use");
+  assert.equal(read("Access ends on 2 January.", declared), undefined);
+  assert.equal(read("Until 2 January.", { continuous: ["Until "], single_use: ["Until "] }), undefined);
+  assert.equal(read("Until you remove it.", undefined), undefined);
+});

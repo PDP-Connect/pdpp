@@ -8,7 +8,7 @@ import { routeCarries } from "../journey/api-approval-members.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { type AccessModeWords, baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
@@ -31,18 +31,26 @@ export function requesterLinkObservations(regions: Readonly<Record<string, Captu
   };
 }
 
-function accessModeOf(words: string | undefined): "continuous" | "single_use" | undefined {
+/**
+ * The access mode a page's wording states. The suite knows "Ongoing access" and "One-time access"; a page with other words
+ * gives the ones it uses, and how each mode's wording starts, in the kit's `accessModeWords`.
+ */
+function accessModeOf(words: string | undefined, declared?: AccessModeWords): "continuous" | "single_use" | undefined {
   const access = words?.trim().toLowerCase();
   if (access === "continuous" || /^ongoing access\b/u.test(access ?? "")) return "continuous";
   if (access === "single_use" || /^one-time access\b/u.test(access ?? "")) return "single_use";
+  const starts = (mode: keyof AccessModeWords): boolean => access !== undefined && (declared?.[mode] ?? []).some((start) => access.startsWith(start.trim().toLowerCase()));
+  // Words that fit both modes state neither.
+  if (starts("continuous") !== starts("single_use")) return starts("continuous") ? "continuous" : "single_use";
   return undefined;
 }
 
 export function displayedAccessModeOf(
-  region: CapturedRegion | undefined
+  region: CapturedRegion | undefined,
+  declared?: AccessModeWords
 ): AuthorizationReview["displayedAccessMode"] {
   if (region?.found !== true || region.visible !== true) return undefined;
-  const mode = accessModeOf(region.text);
+  const mode = accessModeOf(region.text, declared);
   return mode === undefined ? undefined : { mode, language: region.lang ?? region.pageLang ?? null };
 }
 
@@ -188,8 +196,8 @@ export async function readOpenReview(
   const said = (key: "purposeDescription" | "requesterLabel"): string | undefined => get(key) ?? saidIn(get(`${key}.sentence`), returned[key]);
   const purpose = said("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
-  const accessMode = accessModeOf(get("accessMode"));
-  const displayedAccessMode = displayedAccessModeOf(regions?.accessMode);
+  const accessMode = accessModeOf(get("accessMode"), run.parameters.accessModeWords);
+  const displayedAccessMode = displayedAccessModeOf(regions?.accessMode, run.parameters.accessModeWords);
   const timeExplanation = get("timeExplanation");
   // The language the explanation is written in, as the page marks it (its own mark, else the document's).
   const timeExplanationLanguage = regions?.timeExplanation?.found === true ? regions.timeExplanation.lang ?? regions.timeExplanation.pageLang : undefined;
