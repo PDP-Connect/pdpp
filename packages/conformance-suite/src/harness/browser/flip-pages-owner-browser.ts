@@ -186,7 +186,20 @@ export function pageWriteExchange(
   };
 }
 
-/** Every write a page sends to a declared origin while the watch is on, with the product's answer kept whole. */
+/** A body as the browser's protocol hands it over. */
+const protocolBody = (reply: unknown): string | undefined => {
+  const { body, base64Encoded } = (reply ?? {}) as { body?: string; base64Encoded?: boolean };
+  return body !== undefined && base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body;
+};
+
+const isWrite = (method: string | undefined): method is string =>
+  method !== undefined && method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+
+/**
+ * Every write a page sends to a declared origin while the watch is on, with the product's answer kept whole. The browser
+ * holds each answer until its body is read: a page that leaves for the client as soon as it has the answer takes the body
+ * with it, and the case would then have no recorded answer that sent the owner back.
+ */
 export function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
   const record = bindExchangeRecorder();
   const sent = new Map<string, { method: string; url: string; body?: string }>();
@@ -194,20 +207,42 @@ export function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
   const pending = new Set<string>();
   const done: Promise<void>[] = [];
   const writes: PageWrite[] = [];
+  /** The held answers' bodies, by network request id. */
+  const held = new Map<string, Promise<string | undefined>>();
   let last = Date.now();
+  const hold = async (params: Record<string, unknown>) => {
+    const requestId = String(params.requestId ?? "");
+    const { method } = (params.request ?? {}) as { method?: string };
+    const status = Number(params.responseStatusCode ?? 0);
+    // A redirect answer has no body to read; its Location is kept below.
+    if (isWrite(method) && typeof params.networkId === "string" && status !== 0 && (status < 300 || status > 399)) {
+      const body = page.send("Fetch.getResponseBody", { requestId }).then(protocolBody, () => undefined);
+      held.set(params.networkId, body);
+      await body;
+    }
+    await page.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+  };
+  if (origins.size > 0) {
+    const patterns = [...origins].map((origin) => ({ urlPattern: `${origin}/*`, requestStage: "Response" }));
+    page.send("Fetch.enable", { patterns }).catch(() => undefined);
+  }
   const finish = async (id: string) => {
     const request = sent.get(id);
     const answer = answers.get(id);
     if (request === undefined || answer === undefined) return;
     sent.delete(id);
     answers.delete(id);
-    const reply = (await page.send("Network.getResponseBody", { requestId: id }).catch(() => undefined)) as { body?: string; base64Encoded?: boolean } | undefined;
-    const text = reply?.body === undefined ? "" : reply.base64Encoded ? Buffer.from(reply.body, "base64").toString("utf8") : reply.body;
+    const text = (await held.get(id)) ?? (await page.send("Network.getResponseBody", { requestId: id }).then(protocolBody, () => undefined)) ?? "";
+    held.delete(id);
     const { write, exchange } = pageWriteExchange(request, answer.status, answer.headers, text);
     writes.push(write);
     record(exchange);
   };
-  const stop = page.onEvent((method, params) => {
+  const stopListening = page.onEvent((method, params) => {
+    if (method === "Fetch.requestPaused") {
+      void hold(params);
+      return;
+    }
     const id = String(params.requestId ?? "");
     if (method === "Network.requestWillBeSent") {
       // A redirect answer arrives as the next request's redirectResponse: keep it (its Location sent the page on)
@@ -230,7 +265,7 @@ export function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
       } catch {
         return;
       }
-      if (request.method === undefined || request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS" || !origins.has(origin)) return;
+      if (!(isWrite(request.method) && origins.has(origin))) return;
       sent.set(id, { method: request.method, url: request.url as string, ...(request.postData !== undefined && { body: request.postData }) });
       pending.add(id);
       last = Date.now();
@@ -253,7 +288,11 @@ export function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
       }
       await Promise.all(done);
     },
-    stop,
+    stop(): void {
+      // Ends the holding first: the browser lets every held answer go when it stops.
+      if (origins.size > 0) page.send("Fetch.disable").catch(() => undefined);
+      stopListening();
+    },
   };
 }
 

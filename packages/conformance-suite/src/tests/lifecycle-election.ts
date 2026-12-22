@@ -415,8 +415,8 @@ const endingFields = (answer: WireObject) => {
 
 /**
  * Core 1558: limits are enforced "using conservative time bounds that include clock uncertainty. ... Clock rollback,
- * restart, restored state ... MUST NOT extend a deadline." The owner erases a grant now; the machine's system clock is
- * then set back two days from outside the product, so the product's own clock reads a time before the grant was even
+ * restart, restored state ... MUST NOT extend a deadline." The owner erases a grant now; the wall clock the machine
+ * shows the AS is then set back two days from outside the product, so the product's own clock reads a time before the grant was even
  * issued. The ending, effective time and stop-use deadline the AS recorded must not move, the grant must stay revoked
  * with erasure due, and the client's reads must stay refused, both at once and after the server restarts on its own
  * state under the set-back clock. A server that judged the ending against its current clock would answer the grant
@@ -504,7 +504,9 @@ const holdsWhenClockGoesBack = disruptiveCase(lifecycleCase(
       (await judge("after the system clock was set back")) ??
       (await restart().then(() => judge("after the server restarted under the set-back clock"))) ??
       pass();
-    return labelHistoryLossVerdict(verdict, SYSTEM_CLOCK_SET_BACK);
+    // A clock that could not be set right now is set right by the hand-back; it never replaces the verdict.
+    await clock.setRight?.().catch(() => undefined);
+    return labelHistoryLossVerdict(verdict, clock.control ? `${SYSTEM_CLOCK_SET_BACK} (${clock.control})` : SYSTEM_CLOCK_SET_BACK);
   }
 ));
 

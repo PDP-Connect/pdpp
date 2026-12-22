@@ -18,6 +18,9 @@ export interface MultiInstanceOwnerScope {
   readonly token: string;
 }
 
+/** An owner scope arranged by itself, with the stream its records are in (`TargetAdapter.multiInstanceOwnerScope`). */
+export type OwnerScopeOverStream = MultiInstanceOwnerScope & { readonly stream: string };
+
 export type MultiInstanceFixtureWithOwnerScope = MultiInstanceFixture & {
   readonly ownerScope?: MultiInstanceOwnerScope;
 };

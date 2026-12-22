@@ -18,6 +18,7 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
+import type { OwnerScopeOverStream } from "./multi-instance-owner-scope.ts";
 import type { ControlBindingV1 } from "../controls/v1.ts";
 import type { AbsenceProbeRow } from "./absence-probes.ts";
 import type { Evidence } from "../report/result.ts";
@@ -1672,6 +1673,12 @@ export interface TargetAdapter {
    * cannot try returns null. The fan-in single-record case uses it only when no grant lists two handles.
    */
   fanInSelectionAttempt?: () => Promise<FanInSelectionAttempt | null>;
+
+  /**
+   * An owner scope over two instances of one stream, arranged without a client grant. Optional: without it the owner
+   * single-record case reads the scope `issueMultiInstanceGrant` carries, or the fan-in grant's own lists.
+   */
+  multiInstanceOwnerScope?: () => Promise<OwnerScopeOverStream | null>;
 
   /**
    * Issue a grant that carries a refresh token, for the AS-20 family oracle.

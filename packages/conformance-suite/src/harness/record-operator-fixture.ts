@@ -201,4 +201,6 @@ export interface ProjectionMeaningFixture {
   readonly restricted: { readonly accessToken: string; readonly instanceId: string };
   readonly stream: string;
   readonly whole: { readonly accessToken: string; readonly instanceId: string };
+  /** Publish a revision of the source's declaration that leaves the unit out (false), or declares it again (true). */
+  readonly stageUnit?: (declared: boolean) => Promise<void>;
 }

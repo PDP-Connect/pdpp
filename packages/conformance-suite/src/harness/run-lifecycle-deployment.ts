@@ -202,8 +202,23 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         });
         recoveryArmed = true;
       };
+      // The wall clock the machine shows the product, set back by `systemClock`: it stays at every start until set right.
+      let wallSetBack = false;
+      const setWallRight = async () => {
+        if (!wallSetBack) return;
+        await stopOrCrash();
+        await channelAction("fault", () => channel.fault("wall-clock-offset", "0"));
+        wallSetBack = false;
+        offsetMs = 0;
+      };
       // The product was started again for a clock move while it was killed (see advanceTo).
       let restartedForClock = false;
+      const sampleWallClock = async () => {
+        const reply = await fetch(options.metadataUrl);
+        await reply.arrayBuffer();
+        const wallTimeMs = Date.parse(reply.headers.get("date") ?? "");
+        return Number.isFinite(wallTimeMs) ? { wallTimeMs, elapsedMs: performance.now() } : null;
+      };
       const restart = async () => await channelAction("start-again", () => channel.startAgain(configuration));
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -227,12 +242,29 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               await channelAction("clock", () => channel.moveClock({ setBack: move }));
               offsetMs -= move * 1000;
             },
-            sample: async () => {
-              const reply = await fetch(options.metadataUrl);
-              await reply.arrayBuffer();
-              const wallTimeMs = Date.parse(reply.headers.get("date") ?? "");
-              return Number.isFinite(wallTimeMs) ? { wallTimeMs, elapsedMs: performance.now() } : null;
+            sample: sampleWallClock,
+          },
+        }),
+        // Section 4.12 `wall-clock-offset`: the wall clock the machine shows the product, set on the stopped instance, so
+        // it also holds at every later start (a `clock` move ends with the process it was made in).
+        ...(abilities.fault && {
+          systemClock: {
+            control: "the launcher's wall-clock-offset fault",
+            rewindWallBy: async (milliseconds: number) => {
+              const move = Math.ceil(milliseconds / 1000);
+              requireProductRepair(async () => {
+                if (!wallSetBack) return;
+                await setWallRight();
+                await restart();
+              });
+              await stopOrCrash();
+              await channelAction("fault", () => channel.fault("wall-clock-offset", String(-move)));
+              wallSetBack = true;
+              offsetMs -= move * 1000;
+              await restart();
             },
+            setRight: setWallRight,
+            sample: sampleWallClock,
           },
         }),
         advanceTo: async (at) => {

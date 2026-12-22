@@ -666,16 +666,19 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     assertion:
       "Under an owner scope covering several instances, single-record reads and deletes need instance_id for a present or absent key and leave the record in place.",
     async run({ adapter, path }) {
-      const arranged: MultiInstanceFixtureWithOwnerScope | null | undefined = await adapter.issueMultiInstanceGrant?.();
+      const own = await adapter.multiInstanceOwnerScope?.();
+      const arranged: MultiInstanceFixtureWithOwnerScope | null | undefined = own ? undefined : await adapter.issueMultiInstanceGrant?.();
       // A target whose client grants cannot list two instances still has owner scopes that cover two: the adapter's
       // owner scope then names the token, handles and records. Otherwise the grant fixture's own lists are used.
-      const scope = arranged?.ownerScope;
+      const scope = own ?? arranged?.ownerScope;
       const owner = scope?.token ?? (await adapter.ownerToken());
-      const fixture = arranged && {
-        instanceIds: scope?.instanceIds ?? arranged.instanceIds,
-        records: scope?.records ?? arranged.records,
-        stream: arranged.stream,
-      };
+      const fixture =
+        own ??
+        (arranged && {
+          instanceIds: scope?.instanceIds ?? arranged.instanceIds,
+          records: scope?.records ?? arranged.records,
+          stream: arranged.stream,
+        });
       if (
         !(fixture && owner) ||
         new Set(fixture.instanceIds).size < 2 ||

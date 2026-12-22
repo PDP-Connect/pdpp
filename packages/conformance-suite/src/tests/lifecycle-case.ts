@@ -362,6 +362,8 @@ export function lifecycleCase(
     /** This scenario registers verified repair with the shared case runner. */
     readonly verifiedHandback?: true;
     readonly lifetimes?: DeploymentLifetimes;
+    /** A time limit for a case whose honest work is longer than the runner's generic one, with the reason in the case. */
+    readonly timeLimitMs?: number;
     /**
      * A verdict the scenario can reach without the lifecycle endpoint (a declared absent path checked
      * against discovery itself). Consulted when discovery provides no endpoint, before the generic
@@ -432,6 +434,7 @@ export function lifecycleCase(
       : verdict;
   }, {
     ...(options?.lifetimes && { lifetimes: options.lifetimes }),
+    ...(options?.timeLimitMs !== undefined && { timeLimitMs: options.timeLimitMs }),
     ...((options?.restores || options?.verifiedHandback) && { disruptive: true }),
   });
 }
@@ -526,7 +529,7 @@ export function deploymentCase(
    * fixture started with these short lifetimes so the wait it needs is a few minutes, not the product's ordinary hour.
    * A deployment that moves a virtual clock keeps the ordinary fixture.
    */
-  options?: { readonly lifetimes?: DeploymentLifetimes; readonly disruptive?: true }
+  options?: { readonly lifetimes?: DeploymentLifetimes; readonly disruptive?: true; readonly timeLimitMs?: number }
 ): ConformanceCase {
   const caseId = `${requirementId}/${suffix}`;
   return {
@@ -535,6 +538,7 @@ export function deploymentCase(
     assertion,
     observation: { kind },
     ...(options?.disruptive && { disruptive: true }),
+    ...(options?.timeLimitMs !== undefined && { timeLimitMs: options.timeLimitMs }),
     async run({ adapter }) {
       const deployment = adapter.lifecycleDeployment;
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {

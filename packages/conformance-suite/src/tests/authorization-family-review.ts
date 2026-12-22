@@ -69,7 +69,7 @@ import {
 import { retainedViewName } from "./retained-selection-names.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import type { PageReadingKind } from "./reading-statement.ts";
-import { joinWithReadings, maskedText, PAGE_READING_SECTIONS, pageReadingText, readingPending, visibleText as readableText } from "./reading-statement.ts";
+import { joinWithReadings, maskedRequesterHost, maskedText, PAGE_READING_SECTIONS, pageReadingText, readingPending, visibleText as readableText } from "./reading-statement.ts";
 import {
   BOUND_THEN_DELETE,
   BOUND_THEN_OTHER,
@@ -2128,11 +2128,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
     ...defineAuthorizationCase(["6.R1057-1", "6.5-4", "6.5-1"], "server-access-mode-prose-and-language", async (family) => {
       const client = await oauth(family);
       const advertised = (await discovery(family)).ui_locales_supported;
+      const supported = Array.isArray(advertised) ? advertised.find((tag): tag is string => typeof tag === "string" && tag !== "") : undefined;
       const vectors = [
         { accessMode: "single_use" as const, requested: ["fr"] },
         { accessMode: "continuous" as const, requested: ["eo", "es-MX", "fr"] },
         // Core 1073: a request whose only requested language is unsupported must still open a session and reach review.
         { accessMode: "single_use" as const, requested: ["eo"] },
+        // Core 1083: a list naming a language the server says it supports, second to one it does not, shows the priority list at
+        // work; without it a server that supports none of the languages above is only ever seen to fall back.
+        ...(supported === undefined ? [] : [{ accessMode: "single_use" as const, requested: ["eo", supported] }]),
       ];
       let unsupportedResponse: Response | undefined;
       const reviews: AuthorizationReview[] = [];
@@ -2779,7 +2783,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             const unresolved = accepting.filter(({ declarationText }) => declarationText !== "name-only");
             if (unresolved.length === 0) return binding;
             const pages = unresolved.map(({ renderedHtml, requesterLabel }) =>
-              renderedHtml ? maskedText(readableText(renderedHtml), requesterLabel) : "");
+              renderedHtml ? maskedRequesterHost(maskedText(readableText(renderedHtml), requesterLabel), family.client.id) : "");
             if (pages.some((page) => page === "")) {
               return {
                 outcome: "not-run" as const,

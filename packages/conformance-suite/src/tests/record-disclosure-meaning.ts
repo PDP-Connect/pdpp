@@ -226,6 +226,22 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
         | { including: typeof probe; outside: typeof probe; metadata: typeof probe }
         | undefined;
       if (decided) {
+        const { stageUnit: stage } = fixture;
+        const stageUnit = {
+          adapter,
+          declared: adapter.controls,
+          ...(stage && {
+            bindings: {
+              declare: {
+                kind: "binding" as const,
+                run: async ({ source, revision }: { readonly source: string; readonly revision?: string }) => {
+                  await stage(revision === "granted-member-declared");
+                  return { source, ...(revision === undefined ? {} : { revision }) };
+                },
+              },
+            },
+          }),
+        };
         const staged = await performControl(
           "declare",
           {
@@ -234,7 +250,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
             revision: "granted-member-undeclared",
             declaration: { stream: fixture.stream, field: "unit", declared: false },
           },
-          { adapter, declared: adapter.controls }
+          stageUnit
         );
         if (staged.outcome !== "observed") {
           stagedNeed =
@@ -257,7 +273,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
                 revision: "granted-member-declared",
                 declaration: { stream: fixture.stream, field: "unit", declared: true },
               },
-              { adapter, declared: adapter.controls }
+              stageUnit
             );
           }
           if (readings) {

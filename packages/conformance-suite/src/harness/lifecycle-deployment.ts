@@ -309,6 +309,11 @@ export interface LifecycleRsClock {
   rewindWallBy: (milliseconds: number) => Promise<void>;
   /** Observe the RS wall clock and an independent elapsed clock that advanceTo drives forward. */
   sample: () => Promise<{ readonly wallTimeMs: number; readonly elapsedMs: number } | null>;
+  /**
+   * Set the clock right again on a stopped product, where the move outlives the process. The case calls it after its last
+   * observation and the runner's hand-back starts the product, so the next case does not run on the moved clock.
+   */
+  setRight?: () => Promise<void>;
 }
 
 export interface PersistedAuthorizationInput {
@@ -609,9 +614,10 @@ export interface LifecycleFixture {
   ) => Promise<number | null>;
   readonly rsClock?: LifecycleRsClock;
   /**
-   * The system clock of the whole machine the disposable service runs on, set from outside the product (the operating
-   * system's own clock, as an operator or a faulty time source would set it), never a timer inside the product process.
-   * Same shape as rsClock; `elapsedMs` is a monotonic clock the step does not move. Offered only on a throwaway machine.
+   * The wall clock the machine shows the product, set from outside the product, as an operator or a faulty time source
+   * would set it, and still set when the product starts again: the machine's own clock, or the launcher's
+   * `wall-clock-offset` fault, which shifts what the server process reads (`control` then names it on the verdict).
+   * Same shape as rsClock; `elapsedMs` is a monotonic clock the step does not move. Offered only on a throwaway instance.
    */
   readonly systemClock?: LifecycleRsClock;
   securityRevoke?: (grantId: string, reason: string) => Promise<void>;

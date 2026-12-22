@@ -26,6 +26,7 @@ async function decide(
     url: async () => prepared ? options.finalUrl ?? url : url,
     html: async () => html,
     onEvent: () => () => undefined,
+    send: async () => undefined,
     waitForLoad: async () => undefined,
     evaluate: async (script: string) => {
       if (script.endsWith(" !== null")) return true;

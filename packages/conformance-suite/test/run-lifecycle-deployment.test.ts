@@ -320,6 +320,23 @@ test("the product's wall clock is movable through the launcher's clock verb: a r
   }
 });
 
+test("the system clock is the launcher's fault on a stopped instance: it is still set back after a later restart, is set right on a stopped instance, and a kit with no fault verb has none", async () => {
+  const { calls, channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({ abilities: { ...ALL, fault: true }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.ok(fixture?.systemClock?.setRight && fixture.now);
+  calls.length = 0;
+  const start = 'start {"durable":true}';
+  await fixture.systemClock.rewindWallBy(172_800_000);
+  assert.ok(Math.abs(fixture.now() - (Date.now() - 172_800_000)) < 5000);
+  await fixture.restartFromDurableHistory?.();
+  await fixture.systemClock.setRight();
+  await fixture.systemClock.setRight();
+  assert.ok(Math.abs(fixture.now() - Date.now()) < 5000);
+  assert.deepEqual(calls, ["stop", "fault wall-clock-offset -172800", start, "stop", start, "stop", "fault wall-clock-offset 0"]);
+  const without = await runLifecycleDeployment({ abilities: { ...ALL, fault: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.equal(without?.systemClock, undefined);
+});
+
 test("a revocation crash is the run's own kill: in the request a kill follows the send, after the acknowledgement the answer is dropped, a refusal is relayed without a kill, and a restart with no kill is a missing input", async () => {
   const { calls, channel } = recordingChannel();
   let answer: number | null = 200;

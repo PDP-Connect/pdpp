@@ -28,6 +28,15 @@ export function maskedText(text: string, requesterLabel?: string | null, keepTim
     .replace(/\bconn_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gu, "{connection}");
 }
 
+/**
+ * `text` with the host of the requester's own address named for what it is. An identifier document served for one run
+ * has a new host every time, and a page that shows the verified domain repeats it.
+ */
+export function maskedRequesterHost(text: string, clientId: string): string {
+  const host = URL.canParse(clientId) ? new URL(clientId).host : "";
+  return host ? text.split(host).join("{requester-host}") : text;
+}
+
 /** The words a person would see in a page: no markup, one space between words. */
 export function visibleText(html: string): string {
   return html

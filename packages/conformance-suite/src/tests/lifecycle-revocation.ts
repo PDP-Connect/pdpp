@@ -1006,6 +1006,12 @@ const CONSUMED_TOKEN_SECONDS = 120;
  */
 export const CONSUMED_GRANTS = 16;
 
+/**
+ * The consumed-grant sweep's own time limit. Each of its nine kills costs a whole start of the server (over 90 s on a
+ * product that starts several processes), after one real wait for the windows to close; the generic limit has room for one.
+ */
+const CONSUMED_SWEEP_LIMIT_MS = 1_200_000;
+
 /** Kill points strictly between the latest untouched kill and the earliest answered complete kill, 1 ms apart. */
 export function refineKillPoints(samples: readonly InRequestSample[], room: number): number[] {
   if (samples.some((sample) => !sample.answered && sample.state === "complete")) return [];
@@ -1053,7 +1059,7 @@ export function nextKillPoints(samples: readonly InRequestSample[], round: numbe
  * has no refresh family, so the revocation that carries its disposition is its access token's, sent once its window has
  * closed. Only current client authentication records a disposition, and only a confidential client still has it for a
  * consumed grant (Core 2785), so the grants are that client's. Each grant is revoked with delete under one kill of the
- * in-request sweep. Before any retry the grant must read as it did (untouched) or carry the request's delete, its
+ * in-request sweep, and one more under a kill at the acknowledgement when no timed kill found the delete. Before any retry the grant must read as it did (untouched) or carry the request's delete, its
  * instruction and the request's receipt time (complete); a grant whose state changed without them fails.
  */
 const consumedScopeInRequest = disruptiveCase(lifecycleCase(
@@ -1064,14 +1070,16 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
   async (fixture, query, deployment) =>
     asRetentionRecord(
       await (async () => {
-        const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
+        const { crashDuringRevocation, crashAfterRetainingRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
         if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken && fixture.ownerReview)) {
           return notRun(reason.control("lifecycleDeployment.open.crashDuringRevocation", IN_REQUEST_SEAM));
         }
         // Every grant is issued first, so one real wait closes every window.
+        // With a kill placed at the acknowledgement, that one kill lands after the commit, so no refined point is needed.
+        const wanted = crashAfterRetainingRevocation ? IN_REQUEST_KILL_MS.length + 1 : CONSUMED_GRANTS;
         const grants: LifecycleGrantFixture[] = [];
         let issuanceMs = 0;
-        for (let issued = 0; issued < CONSUMED_GRANTS; issued += 1) {
+        for (let issued = 0; issued < wanted; issued += 1) {
           // Hold a real expiry wait and a whole boot in reserve during setup, before a kill is armed.
           if (!restartStepFits(CONSUMED_TOKEN_SECONDS * 1000 + issuanceMs)) break;
           const began = Date.now();
@@ -1110,7 +1118,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
         const samples: InRequestSample[] = [];
         const deciding: Evidence[][] = [];
         const sent: Evidence[] = [];
-        const points: number[] = [...IN_REQUEST_KILL_MS];
+        const points: (number | "acknowledged")[] = [...IN_REQUEST_KILL_MS];
         let round = 0;
         let lastPointMs: number | undefined;
         for (let index = 0; index < grants.length; index += 1) {
@@ -1132,13 +1140,20 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           }
           const pointStartedAt = Date.now();
           if (index === points.length) {
-            // The coarse points are spent: add points where the commit lies, then the boundary again, until an
-            // unanswered kill found the delete or the grants are used.
-            points.push(...nextKillPoints(samples, round, grants.length - index));
-            round += 1;
-            if (index === points.length) break;
+            if (samples.some((sample) => !sample.answered && sample.state === "complete")) break;
+            // The coarse points are spent. A server killed as it acknowledges, its answer kept from the caller, is past
+            // the commit by its own word. Without that seam: add points where the commit lies, then the boundary again,
+            // until an unanswered kill found the delete or the grants are used.
+            if (crashAfterRetainingRevocation) {
+              if (points.includes("acknowledged")) break;
+              points.push("acknowledged");
+            } else {
+              points.push(...nextKillPoints(samples, round, grants.length - index));
+              round += 1;
+              if (index === points.length) break;
+            }
           }
-          const afterMs = points[index] as number;
+          const point = points[index] as number | "acknowledged";
           const grant = grants[index] as LifecycleGrantFixture;
           const consumed = entry(await query(grant), grant);
           if (!matches(consumed, "window_closed", "permitted")) {
@@ -1157,11 +1172,14 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
               )
             );
           }
-          await crashDuringRevocation(afterMs);
+          if (point === "acknowledged") await crashAfterRetainingRevocation?.();
+          else await crashDuringRevocation(point);
+          const sentAt = Date.now();
           const { value: status, exchanges: revoking } = await withExchangeLog(() =>
             revokeToken(grant.accessToken, "access_token", request)
           );
           sent.push(...revoking);
+          const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
           await restartAfterRevocationCrash();
           const { value: read, exchanges } = await withExchangeLog(() => query(grant));
           const group = sampleGroup(exchanges, deciding);
@@ -1184,14 +1202,14 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
-        const verdict = grants.length < CONSUMED_GRANTS && samples.length < IN_REQUEST_KILL_MS.length
+        const verdict = grants.length < wanted && samples.length < IN_REQUEST_KILL_MS.length
           ? shortSweep(samples, deciding, sent, judgeInRequestEndedScope,
               notRun(reason.fixture("kill-points-within-case-time", `The budget left ${samples.length} sampled kill points; the remaining coarse points were not run.`)))
           : onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
         return isolatedControl(boundToBuild(verdict, build));
       })()
     ),
-  { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS } }
+  { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS }, timeLimitMs: CONSUMED_SWEEP_LIMIT_MS }
 ));
 
 /** The consumed-grant case decides only S10-revocation-16, so its verdict is that record's, as crashRecords names it. */

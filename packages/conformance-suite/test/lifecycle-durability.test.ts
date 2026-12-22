@@ -563,6 +563,42 @@ it("the consumed-grant case decides S10-revocation-16 by in-request kills on a s
   assert.equal(legacyOutcomeName(ignored.outcome), "fail", legacyDetail(ignored));
 });
 
+it("the consumed-grant sweep is decided by a kill at the acknowledgement when the product answers before every timed kill", async () => {
+  const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === "AS-44/P4-consumed-grant-delete-survives-in-request-kill");
+  assert.ok(scenario);
+  const answersFirst = (defect: Parameters<typeof createTarget>[0], armed: (string | number)[]): TargetAdapter => {
+    const target = createTarget(defect);
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    return {
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        async open(time, lifetimes) {
+          const fixture = await deployment.open(time, lifetimes);
+          const cut = fixture?.crashDuringRevocation;
+          return fixture && cut
+            ? {
+                ...fixture,
+                crashDuringRevocation: async (afterMs) => void armed.push(afterMs),
+                crashAfterRetainingRevocation: async () => {
+                  armed.push("acknowledged");
+                  await cut(5);
+                },
+              }
+            : fixture;
+        },
+      },
+    };
+  };
+  const armed: (string | number)[] = [];
+  const kept = await withBuild(answersFirst(undefined, armed), SAME, (adapter) => runCase(scenario, makeContext(adapter, [])));
+  assert.equal(legacyOutcomeName(kept.outcome), "pass", legacyDetail(kept));
+  assert.deepEqual(armed, [0, 2, 5, 10, 20, 40, 80, 160, "acknowledged"]);
+  const ignored = await withBuild(answersFirst("confidential-superseded-ignores-delete", []), SAME, (adapter) => runCase(scenario, makeContext(adapter, [])));
+  assert.equal(legacyOutcomeName(ignored.outcome), "fail", legacyDetail(ignored));
+});
+
 for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
   for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`))) {
     it(`${scenario.caseId} fails the ${defect} behavior`, async () => {

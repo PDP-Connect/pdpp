@@ -61,6 +61,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   lifecycleWireTrace: "drop: white-box",
   limits: "deployment",
   multiInstanceOwnerNamespaceDisposable: "deployment",
+  multiInstanceOwnerScope: "suite fixture",
   offerUrlHostedClientIdentity: "clients",
   openProviderAction: "suite fixture",
   openUrlHostedClientDocument: "suite fixture",

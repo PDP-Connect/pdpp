@@ -26,7 +26,7 @@ import { reason as typedReason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { judgeProseReading, proseDigest } from "../src/tests/prose-reading.ts";
-import { caseReading, maskedText, readingPending } from "../src/tests/reading-statement.ts";
+import { caseReading, maskedRequesterHost, maskedText, readingPending } from "../src/tests/reading-statement.ts";
 
 const SIGNATURE_WORD = /signature/iu;
 const MAX_AGE_WORD = /maxAgeDays/u;
@@ -206,6 +206,14 @@ it("binds owner wording to the exact normalized reading and never scores it as o
   }
   assert.notEqual(maskedText("Before 2026-01-01T00:00:00Z", undefined, true),
     maskedText("Before 2026-01-02T00:00:00Z", undefined, true));
+});
+
+it("reads one page text for an app whose document is served from a new address in every run", () => {
+  const page = (id: string) =>
+    maskedRequesterHost(maskedText(`${new URL(id).host} wants to read your data. Its identifier is ${id}`, id), id);
+  assert.equal(page("https://one.example/client.json"), "{requester-host} wants to read your data. Its identifier is {requester}");
+  assert.equal(page("https://one.example/client.json"), page("https://two.example/client.json"));
+  assert.equal(maskedRequesterHost("client-a reads your data", "client-a"), "client-a reads your data");
 });
 
 it("keeps the words a one-verdict case captured, so a statement about other words leaves its record open", () => {

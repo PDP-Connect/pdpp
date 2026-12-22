@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RecordOperatorFixture } from "../src/harness/record-operator-fixture.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { kitMultiInstance } from "../src/harness/seed/multi-instance.ts";
 import { OPERATOR_SOURCE } from "../src/harness/seed/operator-fixture.ts";
 
@@ -109,6 +110,43 @@ describe("fan-in fixtures from a kit's routes", () => {
       assert.equal(new Set(attempt?.instanceIds).size, 2);
       const detail = (sent[0] as { streams: { instance_ids: string[] }[] }[])[0];
       assert.deepEqual(detail?.streams[0]?.instance_ids, attempt?.instanceIds);
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("reports the answer at the owner's review when the product takes a two-instance request and refuses it there", async () => {
+    const live = await product();
+    const url = `${live.origin}/review/s1`;
+    const attemptWith = (grant: Parameters<typeof kitMultiInstance>[0]["grant"]) =>
+      kitMultiInstance({
+        run: run(live.origin),
+        session: async () => undefined,
+        open,
+        grant,
+        submit: async () => async () => ({ outcome: { status: 201, body: { request_uri: "urn:x" }, request: { method: "POST", url: `${live.origin}/par` } } }),
+      })?.fanInSelectionAttempt?.();
+    try {
+      const attempt = await attemptWith(async () => {
+        throw new ProductAnswer("issueGrant", { status: 400, body: { error: "unsupported_instance_fan_in" }, request: { method: "GET", url } });
+      });
+      assert.equal(attempt?.refusal.response.status, 400);
+      assert.equal(attempt?.refusal.request.method, "GET");
+      // A product that issues the grant refused nothing, and an answer that is no refusal is not one.
+      assert.equal(await attemptWith(async () => ({ grantId: "g", token: "t" })), null);
+      await assert.rejects(async () => attemptWith(async () => { throw new ProductAnswer("issueGrant", { status: 302, body: { error: "access_denied" } }); }));
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("arranges the owner's scope over both instances without asking for a client grant", async () => {
+    const live = await product();
+    try {
+      const scope = await kitMultiInstance({ run: run(live.origin), session: async () => undefined, open, submit: async () => undefined, grant: async () => { throw new Error("no grant is needed"); } })?.multiInstanceOwnerScope();
+      assert.equal(scope?.token, "source-wide");
+      assert.equal(scope?.stream, OPERATOR_SOURCE.streams.mutable_state);
+      assert.equal(new Set(scope?.records.map(({ instanceId }) => instanceId)).size, 2);
     } finally {
       await live.close();
     }

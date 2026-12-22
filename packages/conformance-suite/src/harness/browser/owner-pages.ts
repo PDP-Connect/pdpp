@@ -325,6 +325,8 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long the control a task presses is given to show: a server that compiles or loads the page late is slow, not silent. */
+const CONTROL_WAIT_MS = 30_000;
 /** How long a control pressed until its target shows is given: the page may not have taken over yet. */
 const OPEN_MS = 90_000;
 /** How many times the page's own "Try again" is pressed in its failed state. */
@@ -536,7 +538,7 @@ async function runCommand(
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
   const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
-  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : WAIT_MS;
+  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : CONTROL_WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
   while (!(await exists())) {

@@ -64,6 +64,7 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
     cookieHeader: async () => "",
     evaluate: async () => MARKERS[0],
     onEvent: () => () => undefined,
+    send: async () => undefined,
     url: async () => `${origin}/owner-review`,
   } as unknown as BrowserPage;
 
@@ -156,6 +157,7 @@ test("a failed repeated page control does not publish its expanded runtime selec
     },
     html: async () => "",
     onEvent: () => () => undefined,
+    send: async () => undefined,
     url: async () => BROWSER_URL,
   } as unknown as BrowserPage;
   const result = await playOwner({
@@ -184,6 +186,7 @@ test("an unmatched owner page reports cookie presence without reflecting its nam
     cookieHeader: async () => `${marker}=fixture`,
     evaluate: async () => "",
     onEvent: () => () => undefined,
+    send: async () => undefined,
     url: async () => BROWSER_URL,
   } as unknown as BrowserPage;
   const result = await playOwner({

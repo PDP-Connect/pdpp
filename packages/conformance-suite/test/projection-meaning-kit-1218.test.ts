@@ -25,7 +25,7 @@ const setup = (decision: "accepted" | "rejected" = "accepted") => {
     asked.push([...selection]);
     return { grantId: `g${asked.length}`, token: `tok${asked.length}`, handles: { conn_1: `handle_${asked.length}` } };
   };
-  return { written, asked, make: kitProjectionMeaning({ open, grant }) };
+  return { written, asked, make: kitProjectionMeaning({ open, grant }), parts: { open, grant } };
 };
 
 describe("projectionMeaningFixture from a kit's routes", () => {
@@ -48,5 +48,21 @@ describe("projectionMeaningFixture from a kit's routes", () => {
     const { asked, make } = setup("rejected");
     assert.equal(await make(), null);
     assert.equal(asked.length, 0, "no grant is approved over a record that is not there");
+  });
+
+  it("publishes the source without the unit and then with it again, each under a version of its own", async () => {
+    const schema = { type: "object", properties: { id: { type: "string" }, amount: { type: "number" }, unit: { type: "string" } }, required: ["id"] };
+    const document = { declaration_version: "v1", streams: [{ name: "operator_append", schema }, { name: "other", schema }] };
+    const published: Record<string, unknown>[] = [];
+    const publish = async (sent: Readonly<Record<string, unknown>>) => { published.push(sent); return { accepted: published.length < 3, status: published.length < 3 ? 200 : 409 }; };
+    const base = setup();
+    const fixture = await kitProjectionMeaning({ ...base.parts, declaration: { document, publish } })();
+    await fixture?.stageUnit?.(false);
+    await fixture?.stageUnit?.(true);
+    const fieldsOf = (sent: Record<string, unknown> | undefined) => (sent?.streams as (typeof document)["streams"]).map((stream) => Object.keys(stream.schema.properties));
+    assert.deepEqual(fieldsOf(published[0]), [["id", "amount"], ["id", "amount", "unit"]]);
+    assert.deepEqual(published[1]?.streams, document.streams);
+    assert.equal(new Set(["v1", ...published.map((sent) => sent.declaration_version)]).size, 3);
+    await assert.rejects(async () => await fixture?.stageUnit?.(true), "a refused revision is not reported as staged");
   });
 });

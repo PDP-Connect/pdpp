@@ -70,7 +70,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "envelopeConsentFixture" | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | "ownerSubjectExchange" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "multiInstanceOwnerScope" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "envelopeConsentFixture" | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | "ownerSubjectExchange" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -119,8 +119,15 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     recordOperatorFixture && parts.grant && parts.queryBase
       ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }), ownerReader: async () => { const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id]; return alias === undefined ? undefined : mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias })?.reader(); } })
       : undefined;
+  const operatorDocument = run.parameters.operatorHttp?.retainedRevision;
   const projectionMeaningFixture =
-    recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
+    recordOperatorFixture && parts.grant
+      ? kitProjectionMeaning({
+          open: recordOperatorFixture,
+          grant: parts.grant,
+          ...(operatorDocument && submitDeclarationDocument && { declaration: { document: operatorDocument, publish: submitDeclarationDocument } }),
+        })
+      : undefined;
   const flip = flipAuthMembers(parts, introspect);
   const multiInstance =
     recordOperatorFixture && parts.grant

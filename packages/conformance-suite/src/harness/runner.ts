@@ -653,6 +653,8 @@ export function disruptiveCase<T>(entry: T): T & { readonly disruptive: true } {
 }
 
 export type ConformanceCase = CaseScope & {
+  /** A case's own longer time limit (case-time-limit.ts), with the reason in the case. Absent: the generic limit. */
+  readonly timeLimitMs?: number;
   readonly disruptive?: true;
   /**
    * Gate on declared capability, seeded stream inventory, or both. When false
@@ -997,7 +999,7 @@ const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidenc
 async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   const disposable = rawContext.adapter.disposableTarget;
   if (!disposable?.matches(conformanceCase.caseId)) {
-    const limit = startCaseTimeLimit(conformanceCase.caseId);
+    const limit = startCaseTimeLimit(conformanceCase.caseId, conformanceCase.timeLimitMs);
     try {
       return await runCaseOn(conformanceCase, rawContext, limit);
     } finally {
@@ -1019,7 +1021,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
     };
   };
   // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
-  const limit = startCaseTimeLimit(conformanceCase.caseId);
+  const limit = startCaseTimeLimit(conformanceCase.caseId, conformanceCase.timeLimitMs);
   let opened: Awaited<ReturnType<typeof disposable.open>> | undefined;
   let adoptionFailed = false;
   try {
