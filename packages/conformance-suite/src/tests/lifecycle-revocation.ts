@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { appendFileSync } from "node:fs";
 import type { MeasuredBuild } from "../harness/answering-build.ts";
 import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
@@ -32,6 +33,10 @@ import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts
 import { longestCaseWaitMs } from "./lifecycle-real-expiry.ts";
 import { missingLifetime, sleep } from "./real-lifetime.ts";
 
+const dbg = (o: unknown): void => {
+  appendFileSync("/tmp/killsamples.txt", `${JSON.stringify(o)}\n`);
+};
+
 async function observeReceipt(
   fixture: LifecycleFixture,
   grant: LifecycleGrantFixture,
@@ -45,6 +50,7 @@ async function observeReceipt(
   if (!row || row.stage === undefined) {
     return "missing";
   }
+  dbg({ row, expected });
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
   // Core 1654 allows omitting the date after a reported receipt; it still forbids one before receipt.
   const deadlineMatches =
@@ -1340,6 +1346,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
               : "ended-with-other-values";
           }
           samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state, detail });
+          dbg({ point, status, state, found, choseAt: new Date(choseAt).toISOString(), now: new Date().toISOString() });
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
