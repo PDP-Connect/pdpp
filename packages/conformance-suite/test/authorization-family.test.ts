@@ -17,6 +17,7 @@ import type { AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
+import { deferralOutcome, privateCallbackHasWrongError } from "../src/tests/authorization-family-support.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
@@ -58,6 +59,27 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
+
+
+test("the neutral refusal check reads only the correlated client callback", () => {
+  const callback = "https://client.invalid/callback";
+  const reply = (state: string, error: string) =>
+    new Response(null, { status: 302, headers: { location: `${callback}?state=${state}&error=${error}` } });
+  assert.equal(privateCallbackHasWrongError(reply("case", "invalid_authorization_details"), callback, "case"), true);
+  assert.equal(privateCallbackHasWrongError(reply("case", "access_denied"), callback, "case"), false);
+  assert.equal(privateCallbackHasWrongError(reply("another", "invalid_authorization_details"), callback, "case"), false);
+  assert.equal(privateCallbackHasWrongError(new Response(null, { status: 400 }), callback, "case"), false);
+});
+
+test("a terminal owner-refusal row needs a client decline, not only a review error", () => {
+  const acceptance = { scope: "owner", source: "fixture" } as const;
+  const reviewOnly = { outcome: "decided", observed: ["entry"] } as const;
+  const declined = { ...reviewOnly, clientDeclined: true } as const;
+  assert.equal(deferralOutcome([declined], "fixture", acceptance, false, true).outcome, "pass");
+  assert.equal(deferralOutcome([reviewOnly], "fixture", acceptance, false, true).outcome, "fail");
+  assert.equal(deferralOutcome([declined, reviewOnly], "fixture", acceptance, false, true).outcome, "fail");
+  assert.equal(deferralOutcome([declined], "fixture", acceptance, false).outcome, "fail");
+});
 
 test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
   const observed = Object.fromEntries(

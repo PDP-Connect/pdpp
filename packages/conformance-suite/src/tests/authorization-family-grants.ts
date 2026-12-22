@@ -5701,7 +5701,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       dependent.set(
         outsideCeiling,
         await decidingRun(() =>
-          observeDeferral(family, sentProbes[outsideCeiling] ?? [], sentControl, "A minimum field outside the request ceiling")
+          observeDeferral(
+            family,
+            sentProbes[outsideCeiling] ?? [],
+            sentControl,
+            "A minimum field outside the request ceiling",
+            undefined,
+            { requireNeutralClientRefusal: true }
+          )
         )
       );
     }

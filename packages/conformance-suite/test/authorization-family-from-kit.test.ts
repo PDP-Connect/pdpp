@@ -97,6 +97,25 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
 }
 
 describe("the authorization family built from a product's parameters", () => {
+  it("keeps a recorded client callback without a declared decision route", async () => {
+    const origin = "http://127.0.0.1:1";
+    const redirectUri = "http://127.0.0.1:9/callback";
+    const state = "fixture-state";
+    const arrival = new URLSearchParams({ state, error: "invalid_authorization_details" });
+    const { journey, asked } = journeyAt(origin, {
+      openReview: { outcome: { kind: "returned", captures: [] }, arrival },
+    });
+    const base = runFor(origin);
+    const routes = { ...base.parameters.routes };
+    delete routes.reviewDecision;
+    const run = { ...base, parameters: { ...base.parameters, routes } };
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run });
+    const result = await family.observeReviewEntry?.(`${origin}/review`, { state, redirectUri });
+    assert.ok(result instanceof Response);
+    assert.equal(result.headers.get("location"), `${redirectUri}?${arrival}`);
+    assert.equal(asked.decision, undefined);
+  });
+
   it("carries a session for ordinary direct OAuth entry, but not PAR or signed-out probes", async () => {
     const product = await listener(true);
     try {

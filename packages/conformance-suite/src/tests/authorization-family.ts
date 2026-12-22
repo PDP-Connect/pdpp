@@ -1050,7 +1050,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         ];
         const observations = await Promise.all(
           sentProbes.map((sent, index) =>
-            observeDeferral(family, sent, sentControls[index + 1] ?? [], `Request ${index + 1}`, capabilities[index])
+            observeDeferral(
+              family,
+              sent,
+              sentControls[index + 1] ?? [],
+              `Request ${index + 1}`,
+              capabilities[index],
+              { requireNeutralClientRefusal: true }
+            )
           )
         );
         reviewed = observations.flatMap(({ responses }) => responses);

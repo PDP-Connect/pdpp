@@ -2026,6 +2026,7 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
 
 /** The outcome of opening a request, and the evidence actually observed for this transaction. */
 interface Early {
+  readonly clientDeclined?: true;
   /** These observations occurred after opening the owner's sign-in/entry, not at the public exchange. */
   readonly followedEntry?: true;
   readonly hop: "issued" | "other" | "refused" | "review" | "review-refused" | "unanswered";
@@ -2095,6 +2096,7 @@ async function followToOwner(
         }
         return {
           hop: "review-refused",
+          clientDeclined: true,
           responses: all,
           followedEntry: true,
           reviewed: true,
@@ -2241,7 +2243,7 @@ interface PairResult {
   readonly state:
     | { readonly kind: "deferred"; readonly said?: string }
     /** The owner's own review answered the request with an error and showed no review, beside a matched request it did show. */
-    | { readonly kind: "review-refused" }
+    | { readonly kind: "review-refused"; readonly clientDeclined?: true }
     | { readonly detail: string; readonly kind: "fail" }
     | { readonly kind: "undecided"; readonly lacks: string; readonly owner?: Owner };
 }
@@ -2429,7 +2431,10 @@ async function judgePair(
       // refusal of the probe the product's own rejection of it and not a review that refuses everything.
       const finished = await finishedOf(family, control);
       return isAcceptedControl(await observedPublicAnswer(family, control, finished))
-        ? pair(probe, [...mine.responses, ...finished.responses], { kind: "review-refused" })
+        ? pair(probe, [...mine.responses, ...finished.responses], {
+            kind: "review-refused",
+            ...(mine.clientDeclined && { clientDeclined: true as const }),
+          })
         : pair(probe, [...mine.responses, ...finished.responses], {
             kind: "undecided",
             lacks: `A matched valid request of ${label} that the ${name} issues, to attribute the owner review's refusal to the declaration`,
@@ -2447,7 +2452,9 @@ async function judgePair(
 }
 
 /** What the suite concluded for one declaration-dependent request when acceptance is per owner. */
-export type Deferral =
+export type Deferral = DeferralState & { readonly clientDeclined?: true };
+
+type DeferralState =
   | { readonly detail: string; readonly outcome: "fail" }
   /** Every entry point's owner review answered the request with its own refusal and released nothing to the client. */
   | { readonly observed: readonly string[]; readonly outcome: "decided" }
@@ -2508,6 +2515,16 @@ export async function observeDeferral(
         privateCallbackHasWrongError(response, probe.registeredRedirectUri ?? family.client.redirectUri, probe.state)
       );
       if (wrong) {
+        // A public unsupported-capability refusal is still possible unless a valid request established support.
+        const unsettled = capability && (await capabilityUnsettled(family, probe.entry, label, capability));
+        if (unsettled) {
+          pairs.push(pair(
+            probe,
+            [...result.responses, ...unsettled.responses],
+            unsettled.state
+          ));
+          continue;
+        }
         pairs.push(pair(probe, result.responses, {
           kind: "fail",
           detail: `${label} returned a client-visible error other than an ordinary owner decline after private declaration validation (Core 1222, 1228).`,
@@ -2530,7 +2547,11 @@ export async function observeDeferral(
   }
   if (pairs.length > 0 && pairs.every(({ state }) => state.kind === "review-refused")) {
     return {
-      deferral: { outcome: "decided", observed: pairs.map(({ entry }) => entry.name) },
+      deferral: {
+        outcome: "decided",
+        observed: pairs.map(({ entry }) => entry.name),
+        ...(pairs.every(({ state }) => state.kind === "review-refused" && state.clientDeclined) && { clientDeclined: true as const }),
+      },
       responses: pairs.flatMap(({ responses }) => responses),
     };
   }
@@ -2581,6 +2602,7 @@ function severityKey(part: AssertionOutcome): keyof typeof VERDICT_SEVERITY {
  * answers with a 4xx and shows no review leaves the client with no answer, which is the dead end these duties fail on.
  */
 const TERMINAL_ANSWER_RECORDS: ReadonlySet<string> = new Set(["AS-53", "AS-53a", "AS-53b", "6.12-12", "6.12-13"]);
+const OWNER_DECLINE_RECORDS: ReadonlySet<string> = new Set(["AS-53", "6.12-12", "6.12-13"]);
 
 /** Whether a recorded owner-review 4xx is the rejection a record asks for (a rejection duty, not a terminal answer). */
 export const ownerReviewRefusalRejects = (recordId: string | undefined): boolean =>
@@ -2596,13 +2618,22 @@ export function deferralOutcome(
   deferrals: readonly Deferral[],
   source: string,
   acceptance: DeclarationAcceptance,
-  ownerReviewRejects = true
+  ownerReviewRejects = true,
+  expectsOwnerDecline = false
 ): AssertionOutcome {
   const failed = deferrals.find((deferral) => deferral.outcome === "fail");
   if (failed?.outcome === "fail") {
     return withAcceptanceScope(observed(source, false, "", failed.detail), acceptance);
   }
-  if (!ownerReviewRejects && deferrals.some((deferral) => deferral.outcome === "decided")) {
+  if (expectsOwnerDecline && deferrals.length > 0 &&
+      deferrals.every((deferral) => deferral.outcome === "decided" && deferral.clientDeclined)) {
+    return withAcceptanceScope(
+      observed(source, true, "Each observed owner refusal returned access_denied to the registered client.", ""),
+      acceptance
+    );
+  }
+  if (!ownerReviewRejects && deferrals.some((deferral) =>
+    deferral.outcome === "decided" && !(expectsOwnerDecline && deferral.clientDeclined))) {
     return withAcceptanceScope(
       observed(
         source,
@@ -2724,7 +2755,8 @@ export function judgeRefusals(
   dependent: ReadonlyMap<number, DeferralObservation | undefined>,
   acceptanceDuty = false,
   publicOnly = false,
-  ownerReviewRejects = true
+  ownerReviewRejects = true,
+  expectsOwnerDecline = false
 ): AssertionOutcome {
   const own = indexes.filter((index) => !dependent.has(index));
   const declared = indexes.filter((index) => dependent.has(index));
@@ -2762,7 +2794,8 @@ export function judgeRefusals(
             observedDeferrals.flatMap((index) => dependent.get(index)?.deferral ?? []),
             source,
             acceptance,
-            ownerReviewRejects
+            ownerReviewRejects,
+            expectsOwnerDecline
           )
         );
       }
@@ -2777,7 +2810,8 @@ export function judgeRefusals(
           declared.flatMap((index) => dependent.get(index)?.deferral ?? []),
           source,
           acceptance,
-          ownerReviewRejects
+          ownerReviewRejects,
+          expectsOwnerDecline
         )
       );
     }
@@ -2934,7 +2968,8 @@ export function shapeCase(
               dependent,
               id === entryRequirement,
               publicEvidenceOnly.includes(id),
-              ownerReviewRefusalRejects(id)
+              ownerReviewRefusalRejects(id),
+              OWNER_DECLINE_RECORDS.has(id)
             ),
             await exchangeEvidence(
               ...controlResponses,

@@ -575,22 +575,36 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     request,
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
-    ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
+    ...(kit0 !== undefined && {
       observeReviewEntry: async (entered: string, expected?: OwnerCallbackExpectation) => {
         const location = pageToReturnTo(entered);
         const refused = refusedReviews.get(location);
-        if (refused === undefined || kit0 === undefined) {
+        if (refused === undefined) {
           try {
             return await review(location, undefined, expected);
           } catch (error) {
             // Core 1222 keeps invalid_authorization_details for details that are invalid in public, and Core 1218 lets the
             // server say so after sign-in: the callback is the final answer to the request, judged like one sent before sign-in.
             const arrival = error instanceof ProductAnswer ? returnedArrivals.get(error) : undefined;
-            if (arrival === undefined || arrival.has("code") || arrival.getAll("error").join() !== "invalid_authorization_details") throw error;
-            return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
+            if (arrival !== undefined && !arrival.has("code") && arrival.getAll("error").join() === "invalid_authorization_details") {
+              return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
+            }
+            if (refusedReviews.has(location) && kit0.parameters.routes?.reviewDecision === undefined) {
+              throw stop.control(
+                "owner-review",
+                "A kit declaration for parameters.routes.reviewDecision that lets the suite decline the refused review on the same owner session."
+              );
+            }
+            throw error;
           }
         }
         refusedReviews.delete(location);
+        if (kit0.parameters.routes?.reviewDecision === undefined) {
+          throw stop.control(
+            "owner-review",
+            "A kit declaration for parameters.routes.reviewDecision that lets the suite decline the refused review on the same owner session."
+          );
+        }
         const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
         // The route's address may leave the client's state off; it is the one the client's request carried (arrivalFromRoute).
         const arrival = arrivalFromRoute(routed?.arrival, expected?.state ?? CLIENT_REQUEST_STATE);
