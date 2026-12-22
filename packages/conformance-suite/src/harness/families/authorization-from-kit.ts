@@ -23,7 +23,7 @@ import { narrowingByKind, ownerChoiceValues, ownerReviewQuery, reviewBySession }
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
-import { baseValues, routeContext } from "../kit/kit-config.ts";
+import { baseValues, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
@@ -554,7 +554,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             const missing = typeof view === "string" ? "no owner token for the seeded source" : `no published current view with fields (${views.length} views in the stream metadata)`;
             throw stop.control("openClientView", `A companion Resource Server that trusts the assessed issuer and serves a published current view: ${missing}`);
           }
-          return { queryBase: parts.clientViewQueryBase as string, ownerToken, view, close: async () => {} };
+          const ownerQuery = ownerReadScopeOf(clientViewRun, seeded.sourceId, sourceAlias ?? seeded.sourceId);
+          return { queryBase: parts.clientViewQueryBase as string, ownerToken, ownerQuery, view, close: async () => {} };
         }
       : undefined;
   return {

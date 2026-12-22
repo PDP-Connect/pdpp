@@ -465,6 +465,8 @@ export interface ResourceIntrospectionFacet {
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
   restore?: (token: string) => void | Promise<void>;
+  /** Start the product again so that the access tokens it issues from now on end within about two minutes. */
+  readonly shortenTokens?: () => Promise<void>;
   /** Revoke the issued grant at the AS while its signed token is still valid by signature and exp. */
   revoke?: (grant: ResourceGrant) => Promise<void>;
   /** A captured successful revocation exchange for the previously issued grant. */

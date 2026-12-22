@@ -33,7 +33,7 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
       // The three requests the verdict rests on are the deciding exchanges: the owner's metadata that names the view, the
       // client's ordinary read, and the same client's read that asks for that view.
       const owner = await decidingRun(() =>
-        requestCore(peer.queryBase, `${peer.queryBase}${stream}`, { token: peer.ownerToken })
+        requestCore(peer.queryBase, `${peer.queryBase}${stream}`, { token: peer.ownerToken, ...(peer.ownerQuery && { query: peer.ownerQuery }) })
       );
       const meta = object(owner.json);
       requiredObservation(

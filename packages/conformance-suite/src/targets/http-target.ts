@@ -591,6 +591,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(pairwise && { pairwiseCaptures: pairwise }),
         queryBase,
         ...(this.outboundTrace && { outbound: this.outboundTrace }),
+        ...(shortLived && { shortenTokens: shortLived }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
           const metadataIssuer = kit.bases.as ?? this.baseUrl;

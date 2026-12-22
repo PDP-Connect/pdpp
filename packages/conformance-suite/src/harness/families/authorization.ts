@@ -475,6 +475,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly openClientView?: () => Promise<{
     readonly queryBase: string;
     readonly ownerToken: string;
+    /** The parameters the owner's own reads carry on this server (the kit's `ownerReadScope`), when it needs any. */
+    readonly ownerQuery?: Readonly<Record<string, string>>;
     readonly view: string;
     readonly close: () => Promise<void>;
   }>;

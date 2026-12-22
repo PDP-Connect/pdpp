@@ -395,6 +395,8 @@ async function agesOut(
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
+  // An ordinary token of an hour never comes near its exp in a case: ask for short ones before the grant is issued.
+  if (change === "exp-soon") await facet.shortenTokens?.();
   const { instances, streams } = family.fixture.cast;
   const { primary } = streams;
   const declared = family.fixture.streams.find(({ name }) => name === primary);
@@ -757,6 +759,11 @@ export async function measuredCoLocation(family: ResourcesFamily): Promise<Measu
 
 const asksItself = async (family: ResourcesFamily): Promise<boolean> => (await coLocationOf(family))?.askedItself === true;
 
+/** The suite's own log (not a verdict): why no co-location was measured, so the cases that then do not run can be read. */
+function unmeasured(why: string): undefined {
+  process.stderr.write(`co-location not measured: ${why}\n`);
+}
+
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | undefined> {
@@ -768,13 +775,16 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
     if (!(outbound && resolvesLocally(family))) return undefined;
     const mark = await outbound.mark();
     const reads = await localRevokedRead(family);
-    if (reads.outcome !== "pass") return undefined;
+    if (reads.outcome !== "pass") return unmeasured(`the revoked read did not pass: ${JSON.stringify(reads).slice(0, 600)}`);
     const source = "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)";
     const own = await outbound.ownListeners?.();
     if (own) {
       const all = (await outbound.since(0)).filter(({ port }) => port !== DNS_PORT);
       const toItself = ({ address, port }: { readonly address: string; readonly port: number }) => LOOPBACK_ADDRESSES.has(address) && own.ports.includes(port);
-      if (!all.every(toItself)) return undefined;
+      const elsewhere = all.filter((connect) => !toItself(connect));
+      if (elsewhere.length > 0) {
+        return unmeasured(`it connected elsewhere: ${elsewhere.slice(0, 5).map(({ address, port }) => `${address}:${port}`).join(", ")}`);
+      }
       return {
         askedItself: all.length > 0,
         evidence: [
@@ -787,7 +797,7 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
       };
     }
     const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
-    if (connects.length > 0) return undefined;
+    if (connects.length > 0) return unmeasured(`it opened ${connects.length} connections during the reads`);
     // The product's own replies say which authorization server it names: a trace alone is the launcher's word.
     const served = await servedOwnAuthorizationServer(family);
     if (!served) return undefined;
