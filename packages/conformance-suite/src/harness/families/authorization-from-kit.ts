@@ -36,7 +36,7 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigatio
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageOfferedNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageOfferedNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
@@ -278,6 +278,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       const staged = await stageOwnerChoice(kit, journey, initial, plan, choice);
       if (staged) ({ opened, finalChoice } = staged);
     }
+    // An owner who changes nothing still decides on the product's last page, when the kit marks one.
+    const plain = kit !== undefined && choice === undefined && readsOpenReview(kit) ? await stagePlainReview(kit, journey, initial) : undefined;
+    if (plain) ({ opened, finalChoice } = plain);
     if (opened.outcome.kind === "returned") {
       const arrival = opened.arrival;
       if (arrival === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
@@ -436,8 +439,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
         const taking = !finalChoice && decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
-        const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
-        if (!finalChoice && played.arrival === undefined && taking === undefined && kit &&
+        // The owner has one tab. When another review was opened on it since, an unchanged request is decided from its first page.
+        const deciding = plain && (await journey.reviewStillOpen(opened)) === false ? initial : opened;
+        const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), deciding, taking?.choice);
+        if ((!finalChoice || plain) && played.arrival === undefined && taking === undefined && kit &&
             (pageOfferedNoDecision(played.outcome) || (played.outcome.kind === "stuck" && (await journey.shownRefusal()) !== undefined))) {
           // The page offered no way to take this decision, or shows a refusal in its place: the owner's call goes to the
           // product's decision route, which answers it. An approval that route still takes is the product's own.
@@ -447,6 +452,12 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           if (routed !== undefined) {
             const routedCode = routed.arrival?.get("code");
             if (decision === "approve" && routedCode && !routed.arrival?.has("error") && digest !== undefined && digest !== "" && revision === digest) approvedCode = routedCode;
+            if (routed.arrival === undefined && routed.reply.reply.status >= 400 && routed.reply.reply.status < 500) {
+              // Page and route both refused the approval. What is left to the owner is the page's own way back to the client,
+              // and the client's answer is what that way brings it. A page without one leaves the route's refusal as the answer.
+              const left = await journey.decideOpenReview("deny", initial);
+              if (left.arrival?.has("error") && left.arrivalUrl !== undefined) return new Response(null, { status: 302, headers: { location: left.arrivalUrl } });
+            }
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrivalFromRoute(routed.arrival, expected?.state ?? CLIENT_REQUEST_STATE)}`).href } })
               : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });

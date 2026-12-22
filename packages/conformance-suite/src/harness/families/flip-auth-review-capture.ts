@@ -162,6 +162,23 @@ export async function stageOwnerChoice(
 }
 
 /**
+ * Go on from the page a request opened to the product's final review, when the owner changes nothing and the kit marks that
+ * page in its `approve` task. `undefined`: no such page is marked, or the request did not lead to one; the first page is
+ * then the review the owner was shown. A refusal in place of the final review is returned, as the product's answer.
+ */
+export async function stagePlainReview(
+  run: KitRun,
+  owner: Pick<PushedOwner, "pageAddresses" | "stageFinalReview" | "shownRefusal">,
+  opened: OpenedReview
+): Promise<{ readonly opened: OpenedReview; readonly finalChoice: FinalChoice } | undefined> {
+  const marked = run.parameters.pages?.some(({ task, commands }) => task === "approve" && containsFinalReviewMarker(commands));
+  if (!marked || opened.outcome.kind !== "awaiting-decision" || (await owner.shownRefusal()) !== undefined) return undefined;
+  const staged = await stageOwnerChoice(run, owner, opened, { decision: "approve", choice: { lists: {}, values: {} } }, {});
+  const reached = staged !== undefined && (staged.opened.outcome.kind !== "stuck" || (await owner.shownRefusal()) !== undefined);
+  return reached ? staged : undefined;
+}
+
+/**
  * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it.
  */

@@ -26,7 +26,7 @@ const OWNER_TOKEN = "owner-token";
 const EXPIRES = "2026-06-30T00:00:00Z";
 const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
-async function product(refuses = false) {
+async function product(refuses = false, takesNoDecision = false) {
   const decided: Record<string, unknown>[] = [];
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -56,6 +56,7 @@ async function product(refuses = false) {
       if (url.pathname === "/api/decide") {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         decided.push(body);
+        if (takesNoDecision) return send(404, { error: "not_found" });
         return body.digest === "d-1" || body.decision === "deny" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
       }
       return send(404, {});
@@ -119,7 +120,7 @@ function kitRun(origin: string, narrowsOnRoute = false): KitRun {
 }
 
 /** The owner's browser, as the journey presents it: the page held open on `session`, regions read by selector. */
-function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean; offersNothing?: "refusal" | "other page" } = {}) {
+function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean; offersNothing?: "refusal" | "refusal with a way back" | "other page" } = {}) {
   const read: string[] = [];
   const played: string[] = [];
   const url = `${origin}/review/s-1`;
@@ -157,9 +158,14 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
         },
         arrivedBefore: 0,
       }),
-    shownRefusal: () => Promise.resolve(behaviour.offersNothing === "refusal" ? { status: 200 } : undefined),
+    shownRefusal: () => Promise.resolve(behaviour.offersNothing?.startsWith("refusal") ? { status: 200 } : undefined),
     decideOpenReview: (decision: string, opened: OpenedReview) => {
       played.push(decision);
+      if (behaviour.offersNothing === "refusal with a way back" && decision === "deny") {
+        const back = new URL(opened.callback?.redirectUri ?? "http://127.0.0.1:9/callback");
+        back.searchParams.set("error", "access_denied");
+        return Promise.resolve({ outcome: { kind: "returned", captures: [] }, arrival: back.searchParams, arrivalUrl: back.href });
+      }
       if (behaviour.offersNothing) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "The page offers nothing matching the declared control." } });
       if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
       const expected = opened.callback;
@@ -335,6 +341,25 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.deepEqual(live.decided.map(({ decision, session, digest }) => ({ decision, session, digest })), [{ decision: "approve", session: "s-1", digest: "d-1" }]);
       await assert.rejects(finish("other page"), /did not take the owner's decision/u);
       assert.equal(live.decided.length, 1, "a page that states no refusal is not decided elsewhere");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("takes the page's own way back to the client when page and route both refuse the approval", async () => {
+    const live = await product(false, true);
+    try {
+      const finish = async (offersNothing: "refusal" | "refusal with a way back") => {
+        const { journey, played } = journeyOn(live.origin, PAGE, {}, { offersNothing });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        const answer = await (await family.review?.(`${live.origin}/review/s-1`))?.finish("approve", "d-1");
+        return { played, answer };
+      };
+      const back = await finish("refusal with a way back");
+      assert.deepEqual(back.played, ["approve", "deny"]);
+      assert.equal(new URL(back.answer?.headers.get("location") ?? "").searchParams.get("error"), "access_denied");
+      const stays = await finish("refusal");
+      assert.equal(stays.answer?.status, 404, "without a way back the route's refusal is the answer");
     } finally {
       await live.close();
     }

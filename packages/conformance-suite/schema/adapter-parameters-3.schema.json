@@ -2759,7 +2759,7 @@
             },
             "then": {
               "properties": {
-                "task": { "enum": ["narrow", "set-expiry", "set-language"] }
+                "task": { "enum": ["approve", "narrow", "set-expiry", "set-language"] }
               }
             }
           }

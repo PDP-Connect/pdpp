@@ -1124,8 +1124,10 @@ steps (the suite reads nothing there and decides nothing); the selector says whe
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 
-`["final-review"]` is an argumentless, top-level boundary available once in a
-`narrow`, `set-expiry` or `set-language` task. Put the choice and its Continue
+`["final-review"]` is an argumentless, top-level boundary available once in an
+`approve`, `narrow`, `set-expiry` or `set-language` task. Put it in `approve` when
+the exact terms appear only on a page after the first one: the suite then reads the
+last page also when the owner changes nothing. Put the choice and its Continue
 step before the marker, then a required final Allow click after it. The latter
 may be preceded by waits or offered-control checks, but not by further edits.
 The final page must match the kit's `show` task. The suite reads that page and

@@ -493,6 +493,14 @@ export class AuthorizationJourney {
     return next;
   }
 
+  /** Whether the owner's tab still shows this review, so a decision on it needs no page opened again. */
+  async reviewStillOpen(opened: OpenedReview): Promise<boolean> {
+    await this.queue;
+    if (this.lastOpenedReview !== opened || opened.outcome.kind !== "awaiting-decision") return false;
+    const page = await this.ownerPage();
+    return (await page.url().catch(() => "")) === opened.outcome.url;
+  }
+
   /**
    * Decide on the page `openReview` stopped at. The product's redirect to the client is what the suite's listener received.
    * The owner has one tab: when another request's review was opened on it since, the owner goes back to this request's

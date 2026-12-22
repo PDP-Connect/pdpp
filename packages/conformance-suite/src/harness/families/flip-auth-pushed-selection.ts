@@ -44,7 +44,7 @@ import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -347,6 +347,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             staged = await stageOwnerChoice(run, owner, opened, planned, wanted);
           }
         }
+        const unchanged = plan === undefined && routed === undefined && routeChoice === undefined;
+        if (unchanged) staged = await stagePlainReview(run, owner, opened);
         const named = plainObject(details[0]).source;
         // A choice staged on the page is read on the final review it led to. A page that could not make the choice, or that
         // already sent the owner back, left no final review: the case reads the review the request opened.
@@ -394,7 +396,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                     ? await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice)
                     : final === undefined
                       ? staged.opened
-                      : await owner.decideOpenReview("approve", staged.opened));
+                      : await owner.decideOpenReview("approve", unchanged && (await owner.reviewStillOpen?.(staged.opened)) === false ? opened : staged.opened));
               let routeOnly = narrowed !== undefined || conditioned !== undefined;
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";

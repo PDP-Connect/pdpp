@@ -51,6 +51,8 @@ export interface PushedOwner {
   openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview>;
   /** Make the choice on the open review and stop at the final review, when the kit's page task marks one. */
   stageFinalReview(opened: OpenedReview, task: PageDecision, choice: OwnerPageChoice): Promise<OpenedReview>;
+  /** Whether the owner's one tab still shows this review. Optional: without it the tab is taken to be there. */
+  reviewStillOpen?(opened: OpenedReview): Promise<boolean>;
   decideOpenReview(
     decision: OwnerDecision | PageDecision,
     opened: OpenedReview,

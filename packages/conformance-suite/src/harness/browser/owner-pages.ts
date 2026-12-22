@@ -10,7 +10,7 @@
 
 import { publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
-import { containsFinalReviewMarker, finalReviewMarkerError } from "./final-review-marker.ts";
+import { containsFinalReviewMarker, finalReviewMarkerError, withoutFinalReviewMarker } from "./final-review-marker.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
 export type PageCommand =
@@ -781,7 +781,7 @@ async function playOwnerInner(options: {
     }
     let commands: PageCommand[];
     try {
-      commands = expandCommands(task.commands, lists);
+      commands = expandCommands(task.task === "approve" ? withoutFinalReviewMarker(task.commands) : task.commands, lists);
     } catch (error) {
       return stuck(url, publishedFailure(error));
     }
