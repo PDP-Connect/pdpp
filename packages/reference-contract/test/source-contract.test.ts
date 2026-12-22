@@ -486,3 +486,69 @@ test("resolved grants require explicit frozen stream authorization facts", () =>
     !reversedGrant.ok && reversedGrant.failures.some(({ code }) => code === "source.grant.invalid_time_constraint")
   );
 });
+
+test("SourceDeclaration carries the v0.1.0 display languages, field display and time flag", () => {
+  const validate = compile(SourceDeclarationSchema);
+  const translated: SourceDeclaration = {
+    ...declaration,
+    display: { default_language: "en", name: { en: "GitHub", "pt-BR": "GitHub (Brasil)" } },
+    selection_presets: [
+      { id: "issues-basic", label: { EN: "Issues", fr: "Tickets" }, streams: [{ name: "issues", view: "basic" }] },
+    ],
+    streams: [
+      {
+        ...issuesStream,
+        consent_time_content_may_exceed: true,
+        description: { en: "Issues in repositories" },
+        display: {
+          detail: "Issue titles and update times",
+          fields: { id: { label: { en: "Number" }, meaning: "The issue number" } },
+          label: { en: "Issues", "zh-Hant-TW": "議題" },
+        },
+        schema: { ...issuesStream.schema, required: ["id"] },
+        views: [{ fields: ["id"], id: "basic", label: { en: "Basic" } }],
+      },
+    ],
+  };
+  assertValid(validate, translated);
+  assert.deepEqual(validateSourceDeclarationSemantics(translated), { ok: true });
+  for (const tag of ["en", "sr-Latn-RS", "de-CH-1901", "en-a-bbb-x-a-ccc", "x-private", "i-klingon", "en-GB-oed"]) {
+    assertValid(validate, { ...declaration, display: { default_language: tag, name: "GitHub" } });
+  }
+  for (const tag of ["", "e", "en_US", "en-", "english language", "x", "en-u"]) {
+    assertInvalid(validate, { ...declaration, display: { default_language: tag, name: "GitHub" } });
+    assertInvalid(validate, { ...declaration, display: { default_language: "en", name: { en: "a", [tag]: "b" } } });
+  }
+  assertInvalid(validate, { ...declaration, display: { default_language: "en", name: {} } });
+  assertInvalid(validate, { ...declaration, display: { default_language: "en", name: { en: "" } } });
+});
+
+test("SourceDeclaration semantic validation covers display languages, time fields and required names", () => {
+  const failuresOf = (value: SourceDeclaration) => {
+    const result = validateSourceDeclarationSemantics(value);
+    return result.ok ? [] : result.failures.map(({ code, path }) => ({ code, path }));
+  };
+  const withStream = (change: Partial<SourceDeclarationStream>): SourceDeclaration => ({
+    ...declaration,
+    streams: [{ ...issuesStream, ...change }],
+  });
+  assert.deepEqual(failuresOf({ ...declaration, display: { name: { en: "GitHub" } } }), [
+    { code: "source.declaration.missing_default_language", path: "/display/name" },
+  ]);
+  assert.deepEqual(failuresOf({ ...declaration, display: { default_language: "fr", name: { en: "GitHub" } } }), [
+    { code: "source.declaration.missing_default_language", path: "/display/name" },
+  ]);
+  assert.deepEqual(
+    failuresOf({ ...declaration, display: { default_language: "en", name: { EN: "GitHub", en: "GitHub" } } }),
+    [{ code: "source.declaration.duplicate_display_language", path: "/display/name" }]
+  );
+  assert.deepEqual(failuresOf(withStream({ consent_time_field: "id" })), [
+    { code: "source.declaration.ineligible_consent_time_field", path: "/streams/0/consent_time_field" },
+  ]);
+  assert.deepEqual(failuresOf(withStream({ schema: { ...issuesStream.schema, required: ["absent"] } })), [
+    { code: "source.declaration.unknown_schema_field", path: "/streams/0/schema/required" },
+  ]);
+  assert.deepEqual(failuresOf(withStream({ display: { fields: { absent: { label: "Absent" } } } })), [
+    { code: "source.declaration.unknown_schema_field", path: "/streams/0/display/fields" },
+  ]);
+});
