@@ -88,6 +88,25 @@ export function completedCheckpoint(reply: PdppResponse): string | undefined {
   return decodedListReply(reply) && more === false && typeof next === "string" && next.length > 0 ? next : undefined;
 }
 
+/** Follow an ordinary granted sync to its terminal page without changing its opening request. */
+export async function readCompletedCheckpoint(
+  request: (cursor?: string) => Promise<PdppResponse>
+): Promise<string | undefined> {
+  const visited = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 32; page++) {
+    // biome-ignore lint/performance/noAwaitInLoops: the server issues the next cursor one page at a time.
+    const response = await request(cursor);
+    if (!decodedListReply(response)) return undefined;
+    const { has_more: more, next_cursor: next } = object(response.json);
+    if (more === false) return completedCheckpoint(response);
+    if (more !== true || typeof next !== "string" || next.length === 0 || visited.has(next)) return undefined;
+    visited.add(next);
+    cursor = next;
+  }
+  return undefined;
+}
+
 export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-8"], async (family) => {
   const { cast, streams } = family.fixture;
   const seen = new Observation("A page cursor or changes_since token the target cannot honor", true);
@@ -110,10 +129,15 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
   const original: Context = { path: listPath(cast.streams.primary), query: {}, token };
   const cursor = await issuedCursor(read, original, "the granted stream");
 
-  const sync = decidedOrRerun(await read(original, { changes_since: "beginning", limit: "100" }), "a sync session");
-  const checkpoint = completedCheckpoint(sync);
-  const resumed = checkpoint === undefined ? undefined : await read(original, { changes_since: checkpoint, limit: "100" });
-  const ownCheckpointWorks = resumed !== undefined && completedCheckpoint(resumed) !== undefined;
+  const sync = (changesSince: string) =>
+    readCompletedCheckpoint(async (cursor) =>
+      decidedOrRerun(
+        await read(original, { changes_since: changesSince, limit: "100", ...(cursor !== undefined && { cursor }) }),
+        "a sync session"
+      )
+    );
+  const checkpoint = await sync("beginning");
+  const ownCheckpointWorks = checkpoint !== undefined && await sync(checkpoint) !== undefined;
   if (!ownCheckpointWorks) seen.unresolved("A complete sync checkpoint accepted under its original grant before judging other contexts.");
 
   const trials: Trial[] = [
