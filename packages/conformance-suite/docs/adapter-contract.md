@@ -384,7 +384,7 @@ not actions: they cannot be listed in `notOffered`, and a kit without them leave
 ### 4.1 `deployment`
 
 The suite owns the process. `up` runs in the foreground in its own process group and writes `$PDPP_ENV_FILE` once when
-the instance is ready. The suite then polls `health` (deadline `timings.startSeconds`, at most 600) and reads discovery.
+the instance is ready. The suite then polls `health` (deadline `timings.startSeconds`, at most 900) and reads discovery.
 To stop, the suite sends SIGTERM to the group; `up` then ends by that signal or exits 0 (a shell's 143 counts as the
 signal). Any other exit after the suite's SIGTERM, or a failed `prepare`, `down` or `release`, makes the run `failed`,
 never `complete`. To crash, it sends SIGKILL and checks that every allocated port is free.

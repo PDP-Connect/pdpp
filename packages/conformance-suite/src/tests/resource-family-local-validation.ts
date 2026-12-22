@@ -18,15 +18,18 @@ const unresolved = (need: string): AssertionOutcome => ({
 
 function observed(holds: boolean, observation: string): AssertionOutcome {
   const supplied = suiteBuildsResourceFamily();
-  if (holds && supplied) {
-    return {
-      outcome: "not-run",
-      reason: reason.input("statement-list", "A signed operator statement for local resource-server validation; the kit-supplied summary does not independently establish this requirement."),
-    };
-  }
   const evidence = [
     { source: EVIDENCE_SOURCE, observation, ...(supplied && { origin: "kit-supplied" as const }) },
   ] as const;
+  if (holds && supplied) {
+    // The kit's summary holds but is not the suite's own observation: never a pass, and a signed statement may cover it.
+    return {
+      outcome: "not-run",
+      reason: reason.input("statement-list", "A signed operator statement for local resource-server validation; the kit-supplied summary does not independently establish this requirement."),
+      evidence,
+      observedPass: true,
+    };
+  }
   return holds ? { outcome: "pass", evidence } : { outcome: "fail", detail: observation, evidence };
 }
 

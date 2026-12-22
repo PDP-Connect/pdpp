@@ -2565,6 +2565,12 @@ const TERMINAL_ANSWER_RECORDS: ReadonlySet<string> = new Set(["AS-53", "AS-53a",
 export const ownerReviewRefusalRejects = (recordId: string | undefined): boolean =>
   recordId === undefined || !TERMINAL_ANSWER_RECORDS.has(recordId);
 
+/** Whether each entry point a deferral saw ended in the callback of an ordinary owner decline (Core 1222, 1228). */
+const endedAsOwnerDecline = (deferral: Extract<Deferral, { outcome: "undecided" }>): boolean =>
+  deferral.observed.length > 0 &&
+  deferral.ended?.length === deferral.observed.length &&
+  deferral.ended.every((said) => said.endsWith("callback error access_denied"));
+
 export function deferralOutcome(
   deferrals: readonly Deferral[],
   source: string,
@@ -2630,6 +2636,20 @@ export function deferralOutcome(
           ...(ended.length > 0 ? [`The owner's decision ended: ${ended.join("; ")}.`] : []),
           ...(undecided.length > 0 ? [`Undecided: ${undecided.map(({ lacks }) => lacks).join("; ")}.`] : []),
         ].join(" ")),
+        // Every request reached the owner's review and ended for the client as an owner decline: the observable part
+        // passed, so a signed statement may cover the entry points no exchange here shows. Any other end leaves it open.
+        ...(unverified.length > 0 && undecided.length === 0 && unverified.every(endedAsOwnerDecline)
+          ? {
+              observedPass: true as const,
+              evidence: [
+                {
+                  source,
+                  observation: `Each declaration-dependent request reached the owner's review and ended for the client as an owner decline (${ended.join("; ")}).`,
+                },
+                acceptanceEvidence(acceptance),
+              ],
+            }
+          : {}),
       };
 }
 
@@ -2643,7 +2663,13 @@ export function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOu
   const unverified = parts
     .filter(isUndecidedOutcome)
     .reduce<AssertionOutcome | undefined>(
-      (lead, part) => (lead === undefined || severity(part) > severity(lead) ? part : lead),
+      // Of two equal gaps, the one a signed statement cannot close stands: the other must not hide it.
+      (lead, part) =>
+        lead === undefined ||
+        severity(part) > severity(lead) ||
+        (severity(part) === severity(lead) && "observedPass" in lead && !("observedPass" in part))
+          ? part
+          : lead,
       undefined
     );
   if (unverified) {
