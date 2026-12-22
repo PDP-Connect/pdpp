@@ -915,9 +915,15 @@ export async function stageOwnerFinalReview(
     if (!Number.isFinite(documentEpoch) || documentEpoch !== displayEpoch) return { outcome: await stuck("the final document changed or its identity was unavailable") };
     let used = false;
     const assertCurrent = async (): Promise<void> => {
-      if (used || returned() || await page.url() !== finalUrl || await page.cookieHeader(finalUrl) !== session ||
-          await page.evaluate<number>("performance.timeOrigin") !== documentEpoch || await page.url() !== finalUrl || returned()) {
-        throw new SuiteStepError("The final review is no longer open on the owner's original page and session.");
+      const changed = used ? "its approval was already used"
+        : returned() ? "the product already answered the client"
+        : await page.url() !== finalUrl ? "the browser is at another address"
+        : await page.cookieHeader(finalUrl) !== session ? "the browser's cookies changed"
+        : await page.evaluate<number>("performance.timeOrigin") !== documentEpoch ? "the page was loaded again"
+        : await page.url() !== finalUrl || returned() ? "the browser moved while it was checked"
+        : undefined;
+      if (changed !== undefined) {
+        throw new SuiteStepError(`The final review is no longer open on the owner's original page and session: ${changed}.`);
       }
     };
     return {
