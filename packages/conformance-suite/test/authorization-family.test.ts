@@ -1760,3 +1760,35 @@ for (const [status, body] of [
     }
   });
 }
+
+const SERVED_RESOURCE = "https://rs.conformance.invalid";
+
+for (const [server, takesNative, expected] of [
+  ["holds connector sources only", () => false, "not-applicable"],
+  ["takes only its own resource", (id: string) => id === SERVED_RESOURCE, "pass"],
+  ["takes any identifier", () => true, "fail"],
+] as const) {
+  test(`5.R936-2: a server that ${server} gives ${expected}`, async () => {
+    const authorization = createAuthorizationStandIn();
+    const declarations = authorization.declarations;
+    assert.ok(declarations);
+    const result = await runLegacyFamilyCase(caseNamed("5.R936-2/authorization-family-provider-native-resource-binding"), {
+      families: {
+        authorization: {
+          ...authorization,
+          declarations: {
+            ...declarations,
+            servedResource: async () => SERVED_RESOURCE,
+            submit: async (document: Readonly<Record<string, unknown>>) => {
+              const { id, kind } = document.source as { id: string; kind: string };
+              return kind === "connector" || takesNative(id)
+                ? { accepted: true, status: 200, body: {} }
+                : { accepted: false, status: 400, errorCode: "untrusted_source", body: {} };
+            },
+          },
+        },
+      },
+    });
+    assert.equal(result.outcome, expected, JSON.stringify(result));
+  });
+}

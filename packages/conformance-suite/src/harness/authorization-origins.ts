@@ -42,6 +42,14 @@ export const authorizationOriginsOf = async (bases: Readonly<Record<string, stri
 export const pushedEndpointOf = async (bases: Readonly<Record<string, string>>): Promise<string | undefined> =>
   (await entryEndpointsOf(bases)).find(({ name }) => name === "pushed_authorization_request_endpoint")?.url.href;
 
+/** The protected-resource identifier the instance's own resource metadata states; null when it publishes none. */
+export async function servedResourceOf(bases: Readonly<Record<string, string>>): Promise<string | null> {
+  if (bases.rs === undefined) return null;
+  const reply = await fetch(new URL(RESOURCE_METADATA_PATH, bases.rs).href).catch(() => undefined);
+  const document = reply?.status === 200 ? ((await reply.json().catch(() => undefined)) as Record<string, unknown> | undefined) : undefined;
+  return typeof document?.resource === "string" ? document.resource : null;
+}
+
 /** The origins a recorded redirect may come from: the first instance's, unioned with every paired instance's. */
 export const withFixtureOrigins = (servers: ReadonlySet<string>, origins: readonly string[] | undefined) =>
   new Set([...servers, ...(origins ?? [])]);

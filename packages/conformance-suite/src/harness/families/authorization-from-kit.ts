@@ -27,6 +27,7 @@ import { baseValues, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
+import { servedResourceOf } from "../authorization-origins.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
@@ -466,6 +467,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          ...(submitDocument && parts.run && ((bases: KitRun["bases"]) => ({ servedResource: () => servedResourceOf(bases) }))(parts.run.bases)),
           ...(seeded?.readRetainedDeclaration && { readSelection: seeded.readRetainedDeclaration }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
           // source's kind and the declaration revision it rests on. The suite reads that review and decides nothing on it.

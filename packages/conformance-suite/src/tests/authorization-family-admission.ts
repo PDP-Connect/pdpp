@@ -1549,34 +1549,47 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Provider-native declaration admission")
     );
-    // Core 936 binds a provider_native source.id to the protected-resource identifier the AS already accepted. Where the AS
-    // refuses a provider_native declaration whose source.id is the very resource it serves, it holds no such source, and
-    // the binding has no provider_native source to apply to. The recorded refusal is the evidence.
-    if (registry.submit && registry.servedResource) {
-      const resource = await registry.servedResource();
-      if (resource) {
-        const control = await registry.submit({ ...declaration, declaration_version: randomUUID() });
-        const probe = await decidingRun(() =>
-          registry.submit?.({
-            ...declaration,
-            declaration_version: randomUUID(),
-            source: { id: resource, kind: "provider_native" },
-          }) ?? Promise.resolve(null)
-        );
-        if (control?.accepted && probe && !probe.accepted && probe.status !== undefined && probe.status >= 400 && probe.status < 500) {
-          const wire = capturedExchanges(outcomeExchange(probe));
-          return {
-            outcome: "not-applicable",
-            condition: { coreLine: 936, condition: "For a `provider_native` source" },
-            evidence: [
-              {
-                source: "Declaration admission",
-                observation: `A provider_native declaration whose source.id is the served protected resource was refused with HTTP ${probe.status}${probe.errorCode ? ` (${probe.errorCode})` : ""}, while a connector declaration of the same shape was accepted.`,
-              },
-            ],
-            ...(wire.length > 0 ? { exchanges: wire } : {}),
-          };
-        }
+    // Core 936 binds a provider_native source.id to the protected-resource identifier the AS already accepted. A source the
+    // AS holds as a connector is not that identifier, so the same declaration relabelled provider_native must be refused.
+    // Where the AS also refuses one whose source.id is the very resource it serves, it holds no provider_native source and
+    // the binding has nothing to apply to. The recorded refusals are the evidence.
+    const submit = registry.submit;
+    const resource = submit && (await registry.servedResource?.());
+    if (submit && resource) {
+      const version = () => randomUUID();
+      const control = await submit({ ...declaration, declaration_version: version() });
+      const native = (id: string) =>
+        decidingRun(() => submit({ ...declaration, declaration_version: version(), source: { id, kind: "provider_native" } }));
+      const refused = (outcome: typeof control) =>
+        outcome?.accepted === false && outcome.status !== undefined && outcome.status >= 400 && outcome.status < 500;
+      const mismatched = control?.accepted ? await native(source.id) : null;
+      const matched = mismatched ? await native(resource) : null;
+      const said = (outcome: typeof control) =>
+        `${outcome?.accepted ? "accepted" : "refused"} with HTTP ${outcome?.status}${outcome?.errorCode ? ` (${outcome.errorCode})` : ""}`;
+      const wire = capturedExchanges(outcomeExchange(mismatched), outcomeExchange(matched));
+      if (mismatched?.accepted || (refused(mismatched) && matched?.accepted)) {
+        return {
+          ...observed(
+            "Declaration admission of provider_native sources",
+            !mismatched?.accepted,
+            "Admission took the provider_native source that names the served resource and refused one that names another identifier.",
+            "Admission accepted a provider_native source whose identifier is not the protected resource it serves."
+          ),
+          ...(wire.length > 0 ? { exchanges: wire } : {}),
+        };
+      }
+      if (refused(mismatched) && refused(matched)) {
+        return {
+          outcome: "not-applicable",
+          condition: { coreLine: 936, condition: "For a `provider_native` source" },
+          evidence: [
+            {
+              source: "Declaration admission",
+              observation: `The connector declaration was accepted. The same declaration as a provider_native source was ${said(mismatched)}, and one whose source.id is the served protected resource was ${said(matched)}, so the server holds no provider_native source.`,
+            },
+          ],
+          ...(wire.length > 0 ? { exchanges: wire } : {}),
+        };
       }
     }
     const provider = {
