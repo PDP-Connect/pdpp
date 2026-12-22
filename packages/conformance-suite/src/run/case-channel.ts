@@ -85,6 +85,22 @@ export async function answers(url: string): Promise<{ readonly up: boolean; read
   }
 }
 
+/** A gateway's own word that nothing serves behind it. */
+const GATEWAY_DOWN = new Set([502, 503, 504]);
+
+/** Whether the authorization server's address still gets an answer, once the serving process was killed. */
+async function authorizationServerStillServes(view: InstanceView): Promise<boolean> {
+  const address = view.values?.as;
+  if (typeof address !== "string" || !URL.canParse(address)) return false;
+  try {
+    const response = await fetch(address, { redirect: "manual", signal: AbortSignal.timeout(PROBE_MS) });
+    await response.body?.cancel().catch(() => undefined);
+    return !GATEWAY_DOWN.has(response.status);
+  } catch {
+    return false;
+  }
+}
+
 export function channelAbilities(context: ChannelContext): ChannelAbilities {
   const version3 = context.instance().operatorEvents !== undefined;
   return {
@@ -165,7 +181,10 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       stoppedClean = false;
       let killed = await context.crash(body.scope as "serving" | undefined);
       // A server something else started again at once: the whole product is killed, as without a scope.
-      if (body.scope === "serving" && (await answers(context.instance().health)).up) killed += await context.crash();
+      // So is one whose authorization server is another process than the one that answers at the health address.
+      if (body.scope === "serving" && ((await answers(context.instance().health)).up || (await authorizationServerStillServes(context.instance())))) {
+        killed += await context.crash();
+      }
       await expectDown(`the suite crashed the product (${killed} process(es) killed)`);
       return { killed };
     },

@@ -76,6 +76,36 @@ export function observeConsentUiLocale(
     : "different";
 }
 
+const primaryLanguage = (tag: unknown): string | undefined => languageTag(tag)?.split("-")[0];
+const primaryLanguages = (offered: readonly string[]) => new Set(offered.map(primaryLanguage).filter((tag) => tag !== undefined));
+
+type RenderedPage = Pick<AuthorizationReview, "renderedHtml">;
+
+/**
+ * An advertised language whose use can only come from the request: one other than the language the server fell back to for a
+ * request it could not meet. A server that advertises one language has only that one to choose, so it is asked for that one.
+ */
+export function localeThatShowsTheList(offered: readonly string[], fallback: RenderedPage | undefined): string | undefined {
+  const shown = primaryLanguage(screenLanguage(fallback?.renderedHtml));
+  if (primaryLanguages(offered).size === 1) return offered[0];
+  return shown === undefined ? undefined : offered.find((tag) => primaryLanguage(tag) !== undefined && primaryLanguage(tag) !== shown);
+}
+
+/** Whether a matched page is evidence of the list: it differs from the fallback page, or the server has one language to choose. */
+export function showsTheList(
+  offered: readonly string[],
+  pages: readonly RenderedPage[],
+  observations: readonly UiLocaleObservation[],
+  fallbackAt: number
+): boolean {
+  if (primaryLanguages(offered).size === 1) return true;
+  const shown = primaryLanguage(screenLanguage(pages[fallbackAt]?.renderedHtml));
+  return (
+    shown !== undefined &&
+    pages.some((page, index) => observations[index] === "matched" && primaryLanguage(screenLanguage(page.renderedHtml)) !== shown)
+  );
+}
+
 /**
  * Core 1083: an AS SHOULD use the request's `ui_locales` priority list to choose the language of its own consent-surface
  * text. An AS that publishes no `ui_locales_supported` and renders the review in English for a request whose whole list is

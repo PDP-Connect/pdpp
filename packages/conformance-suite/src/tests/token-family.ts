@@ -4400,6 +4400,36 @@ export function containsProtocolMember(value: unknown, key: string): boolean {
 
 const BINDINGS_MEMBER = "pdpp_instance_bindings";
 
+/** A protocol member name in an expose-header list is not the member's data. */
+export function clientBindingHeaderEvidence(headers: Headers): "present" | "unresolved" | "absent" {
+  let unresolved = false;
+  for (const [name, value] of headers) {
+    if (name === BINDINGS_MEMBER) return "present";
+    if (!name.includes(BINDINGS_MEMBER) && !value.includes(BINDINGS_MEMBER)) continue;
+    if (name === "access-control-expose-headers" && value.split(",").every((field) =>
+      /^[A-Za-z0-9_-]+$/u.test(field.trim()) &&
+      (!field.trim().includes(BINDINGS_MEMBER) || field.trim() === BINDINGS_MEMBER)
+    )) continue;
+    const structured: unknown = (() => {
+      try { return JSON.parse(value); } catch { return undefined; }
+    })();
+    if (containsProtocolMember(structured, BINDINGS_MEMBER)) return "present";
+    unresolved = true;
+  }
+  return unresolved ? "unresolved" : "absent";
+}
+
+function clientRecordsBinding(source: string, body: unknown, headers: Headers, success: string, failure: string) {
+  const header = clientBindingHeaderEvidence(headers);
+  if (containsProtocolMember(body, BINDINGS_MEMBER) || header === "present") {
+    return observed(source, false, "", failure);
+  }
+  if (header === "unresolved") {
+    return unresolved(source, "A structured observation of whether the record response header carries binding data, rather than a mention of the member name.");
+  }
+  return observed(source, true, success, "");
+}
+
 /**
  * AS-18b: what the AS returns to the client itself. The client-facing answers are the token response, the
  * introspection answer to the client's own credential (a refusal is an answer) and the client's records response.
@@ -4434,8 +4464,7 @@ async function bindingsToClient(
     if (!read || read.status !== 200) return unresolved(source, "A decoded records response to the client's own token");
     const readBody: unknown = await read.json().catch(() => undefined);
     if (readBody === undefined) return unresolved(source, "A decoded records response to the client's own token");
-    return observed(
-      source, !containsProtocolMember(readBody, BINDINGS_MEMBER) && ![...read.headers].join("\n").includes(BINDINGS_MEMBER),
+    return clientRecordsBinding(source, readBody, read.headers,
       "The token, client introspection and client records responses carried no pdpp_instance_bindings.",
       "A client-facing response carried pdpp_instance_bindings."
     );
@@ -4466,9 +4495,7 @@ async function bindingsToClient(
   if (readBody === undefined) {
     return unresolved(source, "A decoded records response to the client's own token");
   }
-  return observed(
-    source,
-    !containsProtocolMember(readBody, BINDINGS_MEMBER) && ![...read.headers].join("\n").includes(BINDINGS_MEMBER),
+  return clientRecordsBinding(source, readBody, read.headers,
     `The resource server's introspection of this token carries pdpp_instance_bindings. The client's own introspection call was refused with HTTP ${answer.status}, and neither that refusal, the token response nor the client's records response (HTTP ${read.status}) carried pdpp_instance_bindings.`,
     "A client-facing output (token response, introspection refusal or records response) carried pdpp_instance_bindings."
   );

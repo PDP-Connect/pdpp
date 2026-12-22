@@ -597,5 +597,7 @@ test("a refused decision that names the app's callback with an error is the refu
   assert.equal(answered(403, "https://client.example/callback"), undefined);
   assert.equal(answered(403, `${refused}&code=one`), undefined);
   assert.equal(answered(503, refused), undefined);
+  // A stale review decided nothing about the request.
+  assert.equal(answered(409, refused), undefined);
   assert.equal(answered(403), undefined);
 });

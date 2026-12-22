@@ -108,6 +108,32 @@ test("broken twin: a serving process that something starts again at once is kill
   }
 });
 
+test("broken twin: a serving process whose authorization server is another process is killed with the whole product", async () => {
+  for (const [status, expected] of [[404, ["serving", undefined]], [502, ["serving"]]] as const) {
+    const authorization = createServer((_request, response) => { response.statusCode = status; response.end(); });
+    await new Promise<void>((done) => authorization.listen(0, "127.0.0.1", () => done()));
+    const as = `http://127.0.0.1:${(authorization.address() as { port: number }).port}`;
+    const scopes: (string | undefined)[] = [];
+    const view = { health: "http://127.0.0.1:9/health", n: 1, values: { as } } as unknown as InstanceView;
+    const run = await fakeRun({
+      instance: () => view,
+      crash: async (scope) => {
+        scopes.push(scope);
+        if (scope === undefined) await new Promise<void>((done) => { authorization.close(() => done()); authorization.closeAllConnections(); });
+        return 1;
+      },
+    });
+    try {
+      await run.client.crash("serving");
+      assert.deepEqual(scopes, expected, `HTTP ${status}`);
+    } finally {
+      await run.close();
+      authorization.closeAllConnections();
+      if (authorization.listening) await new Promise<void>((done) => authorization.close(() => done()));
+    }
+  }
+});
+
 test("broken twin: a product that does not start again on its state folder is an error, not a restart", async () => {
   let said = "";
   const result = await runCaptured(

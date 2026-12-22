@@ -139,6 +139,12 @@ describe("fan-in fixtures from a kit's routes", () => {
       });
       assert.equal(shown?.refusal.response.status, 201);
       assert.equal(shown?.refusedOnPage?.status, 400);
+      // A refusal sent to the app by redirect is kept with the error it carried.
+      const sentBack = await attemptWith(async () => {
+        throw new ProductAnswer("issueGrant", { status: 302, body: { error: "unsupported_instance_fan_in" } });
+      });
+      assert.equal(sentBack?.refusedWith, "unsupported_instance_fan_in");
+      await assert.rejects(async () => attemptWith(async () => { throw new ProductAnswer("issueGrant", { status: 302, body: { error: "no_code" } }); }));
       // A product that issues the grant refused nothing, and an answer that is no refusal is not one.
       assert.equal(await attemptWith(async () => ({ grantId: "g", token: "t" })), null);
       await assert.rejects(async () => attemptWith(async () => { throw new ProductAnswer("issueGrant", { status: 302, body: { error: "access_denied" } }); }));

@@ -13,7 +13,7 @@ import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-l
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { SECURITY_ENDING_DECLARED_NOT_OBSERVED, securityEndingDecision } from "../requirements/applicability.ts";
-import { expectedEffect, isLiveRoleObserved, keepTermsShown, retentionLimitShown } from "./owner-keep-terms.ts";
+import { expectedEffect, isLiveRoleObserved, keepTermsShown, quotedKeepConflict, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
   available,
@@ -235,19 +235,30 @@ const ownerChoices = ownerCase(
     const activeArtifact = issuedArtifact(fixture, active);
     const consumedArtifact = issuedArtifact(fixture, consumed);
     const unbounded = object(b.keep);
+    const keepChecks = activeArtifact && consumedArtifact ? [
+      { choice: terms, artifact: activeArtifact.artifact },
+      { choice: unbounded, artifact: consumedArtifact.artifact },
+    ] : [];
+    const allKeepTermsShown = keepChecks.every(({ choice, artifact }) => keepTermsShown(choice, artifact.purpose_code));
+    const onlyQuotedConflict = !allKeepTermsShown && keepChecks.every(({ choice, artifact }) =>
+      retentionLimitShown(choice.retention, artifact.retention) &&
+      (keepTermsShown(choice, artifact.purpose_code) || quotedKeepConflict(choice, artifact.purpose_code))
+    );
     const coreReview = {
       "P1-1": observedRoster,
       "7.15-11":
         activeArtifact && consumedArtifact
-          ? observed(
-              keepTermsShown(terms, activeArtifact.artifact.purpose_code) &&
-                retentionLimitShown(terms.retention, activeArtifact.artifact.retention) &&
-                keepTermsShown(unbounded, consumedArtifact.artifact.purpose_code) &&
-                retentionLimitShown(unbounded.retention, consumedArtifact.artifact.retention),
-              "Keep discloses each surviving purpose and the issued retention ceiling or its absence (Core 1576: \"For `keep`, the AS MUST show the surviving-use terms and the retention limit\")",
-              [activeArtifact.reply, consumedArtifact.reply, response],
-              decodedOwner(response)
-            )
+          ? onlyQuotedConflict && decodedOwner(response)
+            ? {
+                outcome: "inconclusive" as const,
+                reason: reason.rerun("The keep terms contain a quoted example. Read the full owner wording to decide whether the quoted terms apply."),
+              }
+            : observed(
+                allKeepTermsShown && keepChecks.every(({ choice, artifact }) => retentionLimitShown(choice.retention, artifact.retention)),
+                "Keep discloses each surviving purpose and the issued retention ceiling or its absence (Core 1576)",
+                [activeArtifact.reply, consumedArtifact.reply, response],
+                decodedOwner(response)
+              )
           : ({
               outcome: "not-run",
               reason: reason.fixture(

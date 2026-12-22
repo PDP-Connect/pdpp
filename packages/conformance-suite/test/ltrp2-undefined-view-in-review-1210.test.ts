@@ -22,11 +22,14 @@ const STREAM: SeededStream = {
 const OPAQUE = VIEW_CASES.find(({ caseId }) => caseId === "AS-13/unrecognized-view-uri-treated-as-opaque");
 const STAGED: SelectionOutcome = { status: 201, body: JSON.stringify({ session_id: "as_1" }) };
 
-function target(staged: SelectionSubmission | null, sent: unknown[] = []): TargetAdapter {
+const issuing: SelectionOutcome = { status: 200, body: { access_token: "t", authorization_details: [{}] } };
+
+/** `listed` is what the review answers to the same request with its fields listed instead of the view. */
+function target(staged: SelectionSubmission | null, sent: unknown[] = [], listed: SelectionOutcome = issuing): TargetAdapter {
   const fixture = {
     submit: (details: readonly unknown[]) => {
       sent.push(details);
-      return Promise.resolve(staged);
+      return Promise.resolve(JSON.stringify(details).includes('"view"') ? staged : reviewDecides(listed));
     },
   } as unknown as SelectionFixture;
   return { capabilities: { views: true }, selectionFixture: () => Promise.resolve(fixture) } as unknown as TargetAdapter;
@@ -76,6 +79,13 @@ const returnedToClient = (query: string): SelectionOutcome => ({
 
 it("AS-13 passes when the approved review sends the client access_denied and no code", async () => {
   assert.equal(await outcomeOf(target(reviewDecides(returnedToClient("error=access_denied&state=s")))), "pass");
+});
+
+it("AS-13 does not credit access_denied to the view when the same request with its fields listed is denied too", async () => {
+  const denied = returnedToClient("error=access_denied&state=s");
+  assert.equal(await outcomeOf(target(reviewDecides(denied), [], denied)), "not-verified");
+  const plain: SelectionOutcome = { status: 403, errorCode: "access_denied" };
+  assert.equal(await outcomeOf(target(reviewDecides(plain), [], plain)), "not-verified");
 });
 
 it("AS-13 does not read a refusal from a callback that also carries a code or lacks the state", async () => {

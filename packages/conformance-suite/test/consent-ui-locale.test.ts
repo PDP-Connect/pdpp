@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { observeConsentUiLocale } from "../src/tests/consent-ui-locale.ts";
+import { localeThatShowsTheList, observeConsentUiLocale, showsTheList } from "../src/tests/consent-ui-locale.ts";
 
 function page(renderedHtml: string, language: string | null = null) {
   return { renderedHtml, displayedAccessMode: { language, mode: "single_use" as const } };
@@ -18,6 +18,22 @@ test("the supported request locale is read from the captured review, not an owne
   assert.equal(observeConsentUiLocale(english, ["fr"], ["en", "fr"]), "different");
   assert.equal(observeConsentUiLocale(english, ["fr"], ["en"]), "fallback");
   assert.equal(observeConsentUiLocale(english, ["fr"], undefined), "unobserved");
+});
+
+test("the list is shown at work only by a language other than the one the server falls back to", () => {
+  const english = page('<main lang="en-GB">For one use</main>', "en");
+  const french = page("<html lang=fr><p>Une seule utilisation</p></html>");
+  assert.equal(localeThatShowsTheList(["en", "en-US", "fr"], english), "fr");
+  assert.equal(localeThatShowsTheList(["en", "fr"], undefined), undefined);
+  // One language, in however many regions, leaves nothing else to choose.
+  assert.equal(localeThatShowsTheList(["en"], english), "en");
+  assert.equal(localeThatShowsTheList(["en-US", "en-GB"], undefined), "en-US");
+  assert.equal(localeThatShowsTheList([], english), undefined);
+  // A server that answers every request in English matches a request for English; that shows nothing.
+  assert.equal(showsTheList(["en", "fr"], [english, english], ["matched", "fallback"], 1), false);
+  assert.equal(showsTheList(["en", "fr"], [english, english, french], ["matched", "fallback", "matched"], 1), true);
+  assert.equal(showsTheList(["en"], [english, english], ["matched", "fallback"], 1), true);
+  assert.equal(showsTheList(["en", "fr"], [french], ["matched"], 1), false);
 });
 
 test("request order and region fallback follow Lookup for advertised UI languages", () => {

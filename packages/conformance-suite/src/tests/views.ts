@@ -38,7 +38,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
-import { detail, terminalSelectionRefusal } from "./selection-request-shape.ts";
+import { detail, selectionOf, terminalSelectionRefusal } from "./selection-request-shape.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
@@ -207,14 +207,28 @@ async function undefinedViewInReview(adapter: TargetAdapter): Promise<CaseVerdic
       shown
     );
   }
-  return decision.outcome.ownerPageRefusal !== undefined ||
-    (decision.outcome.status >= 400 && !isProductAnswerNonDecision(decision.outcome.status)) ||
-    terminalSelectionRefusal(decision.outcome, SELECTION_ERROR) ||
-    // The owner approved and the client still received access_denied and no code: the AS refused. Core 1228 has the AS
-    // give the client that answer when the reason depends on the owner.
-    terminalSelectionRefusal(decision.outcome, "access_denied")
-    ? pass(shown)
-    : inconclusive(`The review ended with HTTP ${decision.outcome.status}, which neither refuses nor issues the request.`, shown);
+  const { outcome } = decision;
+  const refusedHere = outcome.status >= 400 && !isProductAnswerNonDecision(outcome.status);
+  if (outcome.ownerPageRefusal !== undefined || (refusedHere && outcome.errorCode !== "access_denied") || terminalSelectionRefusal(outcome, SELECTION_ERROR)) {
+    return pass(shown);
+  }
+  // The owner approved and the client still received access_denied and no code: the AS refused. Core 1228 has the AS give the
+  // client that answer when the reason depends on the owner. The answer does not name the view, so the same request with its
+  // fields listed must be issued for the refusal to be the view's.
+  if (refusedHere || terminalSelectionRefusal(outcome, "access_denied")) {
+    const listed = [detail([{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.minimum] }])];
+    const control = await fixture.submit(listed);
+    const review = await control?.choose?.(selectionOf(listed));
+    const approved = review && "review" in review ? await review.review.approve() : null;
+    const all = [...shown, ...(control ? capturedExchanges(control.outcome) : []), ...(approved ? capturedExchanges(approved.outcome) : [])];
+    return approved && (issued(approved.outcome) || (approved.issuance?.length ?? 0) > 0)
+      ? pass(all)
+      : inconclusive(
+          "The approved request naming the undefined view was answered access_denied, and the same request with its fields listed was not seen to be issued, so the refusal is not shown to be of the view.",
+          all
+        );
+  }
+  return inconclusive(`The review ended with HTTP ${outcome.status}, which neither refuses nor issues the request.`, shown);
 }
 
 /** Views are optional in Core, so every case here is gated on the declaration. */

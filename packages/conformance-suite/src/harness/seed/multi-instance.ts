@@ -149,6 +149,7 @@ export function kitMultiInstance(parts: MultiInstanceParts): Members | undefined
       response: { status: outcome.status, headers: {}, body: JSON.stringify(outcome.body ?? null) },
     };
     let refusedOnPage: OwnerPageNotice | undefined;
+    let refusedWith: string | undefined;
     if (outcome.status > 0 && outcome.status < 400) {
       try {
         await parts.grant([selection(pair.map(({ instanceId }) => instanceId))], { sourceId: OPERATOR_SOURCE.id });
@@ -156,12 +157,17 @@ export function kitMultiInstance(parts: MultiInstanceParts): Members | undefined
       } catch (error) {
         if (error instanceof OwnerPageRefusal) refusedOnPage = error.notice;
         else if (error instanceof ProductAnswer && error.status >= 400) refusal = error.exchange;
-        else throw error;
+        // A refusal the app was sent by redirect names itself. access_denied does not say it was the selection that was refused,
+        // and "no_code" is this harness's own word for a return that carried neither a code nor an error.
+        else if (error instanceof ProductAnswer && error.errorCode !== undefined && !["access_denied", "no_code"].includes(error.errorCode)) {
+          refusal = error.exchange;
+          refusedWith = error.errorCode;
+        } else throw error;
       }
     }
     const after = await listing();
     if (!(before && after)) return null;
-    return { instanceIds: pair.map(({ instanceId }) => instanceId), grantsBefore: before, grantsAfter: after, refusal, ...(refusedOnPage && { refusedOnPage }), stream };
+    return { instanceIds: pair.map(({ instanceId }) => instanceId), grantsBefore: before, grantsAfter: after, refusal, ...(refusedOnPage && { refusedOnPage }), ...(refusedWith !== undefined && { refusedWith }), stream };
   };
 
   return { issueMultiInstanceGrant, multiInstanceOwnerScope, fanInSelectionAttempt };

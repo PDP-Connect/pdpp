@@ -6,7 +6,7 @@ import { comparisonNote, measureAnsweringBuild } from "../harness/answering-buil
 import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { caseTimeLeftMs, restartStepFits } from "../harness/case-time-limit.ts";
 import { restoreStage } from "../harness/restore-timeline.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { exchangeBrokeOff, isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
@@ -85,6 +85,39 @@ export async function reachesStagedState(
     if (read === STAGED_STATE_READS) return false;
     await pause(1000);
   }
+}
+
+/** How often a step that changes nothing the case judges is taken when its exchange breaks off, one second apart. */
+const BROKEN_OFF_TRIES = 3;
+
+/** Take a step again when its exchange broke off: a connection to the server that was killed, or a start still settling. */
+export async function pastBrokenExchange<T>(step: () => Promise<T>, pause: (ms: number) => Promise<void> = sleep): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await step();
+    } catch (cause) {
+      if (attempt === BROKEN_OFF_TRIES || !exchangeBrokeOff(cause)) throw cause;
+    }
+    await pause(1000);
+  }
+}
+
+type LifecycleQuery = Parameters<Parameters<typeof lifecycleCase>[4]>[1];
+
+/**
+ * The fixture and the lifecycle read a crash case uses. It kills the server many times over, and one broken exchange must
+ * not lose every kill it took. Only a read, or the issuance of a fresh grant, is taken again: neither is what a case judges.
+ */
+function acrossRestarts(fixture: LifecycleFixture, query: LifecycleQuery): { readonly fixture: LifecycleFixture; readonly query: LifecycleQuery } {
+  const { ownerReview } = fixture;
+  return {
+    fixture: {
+      ...fixture,
+      issue: (terms) => pastBrokenExchange(() => fixture.issue(terms)),
+      ...(ownerReview && { ownerReview: (...asked: Parameters<typeof ownerReview>) => pastBrokenExchange(() => ownerReview.apply(fixture, asked)) }),
+    },
+    query: (...asked) => pastBrokenExchange(() => query(...asked)),
+  };
 }
 
 const decodedLifecycle = (answer: ReturnType<typeof entry>) =>
@@ -252,7 +285,8 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
   "P4-revocation-completes-after-durable-request-crash",
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
+  async (given, read, deployment) => {
+    const { fixture, query } = acrossRestarts(given, read);
     if (
       !(
         fixture.revokeToken &&
@@ -313,7 +347,8 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     const { refreshToken } = grant;
     // The retry, the read after it and the owner's receipt decide P4-7; the suite keeps its own record of each reply.
     const { value: retried, exchanges: retryExchanges } = await withExchangeLog(async () => ({
-      retry: await revokeToken(refreshToken, "refresh_token", request),
+      // An unanswered retry is sent once more: the same request with the same credential is what the case retries.
+      retry: (await revokeToken(refreshToken, "refresh_token", request)) ?? (await revokeToken(refreshToken, "refresh_token", request)),
       after: await query(grant),
     }));
     const { retry, after } = retried;
@@ -435,7 +470,7 @@ function onRecordedReplies(
     const held = verdict.evidence ?? [];
     return { ...verdict, evidence: [...held, ...replies.filter((reply) => !held.includes(reply))] };
   }
-  if (verdict.outcome !== "pass") {
+  if (!observedToPass(verdict)) {
     return verdict;
   }
   if (deciding.length === 0 || deciding.some((group) => group.length === 0)) {
@@ -446,8 +481,12 @@ function onRecordedReplies(
       )
     );
   }
-  return pass([...(verdict.evidence ?? []), ...replies]);
+  return { ...verdict, evidence: [...(verdict.evidence ?? []), ...replies] };
 }
+
+/** A pass, or a pass on what was observed whose remainder is the implementer's statement: both rest on the same replies. */
+const observedToPass = (verdict: CaseVerdict): boolean =>
+  verdict.outcome === "pass" || ("observedPass" in verdict && verdict.observedPass === true);
 
 /**
  * The binding of a pass to the product: the build the answering server reports equals the run's declared build. Equal
@@ -455,14 +494,14 @@ function onRecordedReplies(
  * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
  */
 export function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
-  if (verdict.outcome !== "pass") {
+  if (!observedToPass(verdict)) {
     return verdict;
   }
   const note = comparisonNote(build.comparison);
   const health = build.evidence ? [build.evidence] : [];
   if (build.comparison.kind === "equal") {
     return {
-      outcome: "pass",
+      ...verdict,
       evidence: [...(verdict.evidence ?? []), ...health],
       observation: { kind: "adapter-observed", provenanceNote: note },
     };
@@ -509,6 +548,10 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
 const ORDER_STATEMENT =
   "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that after the interruption and restart the family was never found ended without its disposition recorded; the interruption lands after the AS answered, so the state read is the final, post-commit one and shows no order between the two writes.";
 
+/** S10-revocation-16 and P4-7, where no kill landed between the first effect and the answer. */
+const RETENTION_STATEMENT =
+  "The AS's account that it durably retains the request's complete grant scope, its reported_at and its conveyed disposition before it applies any effect, naming the code that does it (one transaction, or the retained record first). The case observed that every kill left the family untouched or ended with the request's own values, and that they survived a kill once the AS had acknowledged the request; no kill landed between the first effect and that acknowledgement.";
+
 function orderIsTheImplementersStatement(verdict: CaseVerdict): CaseVerdict | CaseVerdictForRecord {
   return verdict.outcome === "pass"
     ? {
@@ -528,7 +571,7 @@ function orderIsTheImplementersStatement(verdict: CaseVerdict): CaseVerdict | Ca
  */
 async function retainedNotReplaced(
   fixture: LifecycleFixture,
-  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  query: LifecycleQuery,
   clock: Awaited<ReturnType<typeof lifecycleClock>>,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
   choseAt: number
@@ -599,6 +642,8 @@ export interface InRequestSample {
   readonly afterMs: number;
   /** The caller received the product's answer before the kill. */
   readonly answered: boolean;
+  /** The kill was placed at the product's own acknowledgement, which it kept from the caller: past the commit, never inside it. */
+  readonly atAcknowledgement?: true;
   /** untouched: the family still reads; complete: ended with the request's disposition and receipt time. */
   readonly state: "untouched" | "complete" | "ended-without-disposition" | "ended-with-other-values" | "undecoded";
   readonly detail: string;
@@ -625,13 +670,33 @@ function undecodedSample(samples: readonly InRequestSample[]): CaseVerdict | und
 export function killSampleSummary(samples: readonly InRequestSample[]): string {
   return samples.length === 0
     ? "no kills were taken"
-    : samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sample.answered ? "answered" : "cut"})`).join("; ");
+    : samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sampleEnd(sample)})`).join("; ");
+}
+
+const sampleEnd = (sample: InRequestSample): string =>
+  sample.atAcknowledgement ? "cut at the acknowledgement" : sample.answered ? "answered" : "cut";
+
+/** A kill that landed while the request was still being worked on, as far as its caller can tell. */
+const insideRequest = (sample: InRequestSample): boolean => !(sample.answered || sample.atAcknowledgement);
+
+/**
+ * The sweep never found a wrong state, and at least one kill found the request complete, but no kill landed where the record
+ * is decided. What was seen is kept as an observed pass and the remainder is the implementer's statement.
+ */
+function sweepRemainder(samples: readonly InRequestSample[], remainder: string): CaseVerdict {
+  return {
+    outcome: "not-run",
+    reason: reason.input(INPUT.statementList, `${remainder} Kills: ${killSampleSummary(samples)}.`),
+    observedPass: true,
+  };
 }
 
 /**
  * S10-revocation-17 on the sweep. A kill that lands inside the request shows the order of its writes from outside:
  * ended without the disposition is the order Core 2783 forbids. The record is decided only when unanswered kills fell
- * on both sides of the commit (some untouched, some complete), so at least one kill landed inside the request.
+ * on both sides of the commit (some untouched, some complete), so at least one kill landed inside the request. Where a
+ * kill found the request complete and none found it split, but they fell on one side only, the order is the implementer's
+ * statement. A kill at the acknowledgement lands on neither side.
  */
 export function judgeInRequestOrdering(samples: readonly InRequestSample[]): CaseVerdict {
   const split = samples.find((sample) => sample.state === "ended-without-disposition");
@@ -651,10 +716,11 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
       `A kill ${other.afterMs} ms into the revocation request left the family ended with values other than the request's, so whether a disposition was recorded before the ending is not shown: ${other.detail}.`
     );
   }
-  const inside = samples.filter((sample) => !sample.answered);
+  const inside = samples.filter(insideRequest);
   const before = inside.filter((sample) => sample.state === "untouched").map((sample) => sample.afterMs);
   const after = inside.filter((sample) => sample.state === "complete").map((sample) => sample.afterMs);
   if (before.length === 0 || after.length === 0) {
+    if (samples.some((sample) => sample.state === "complete")) return sweepRemainder(samples, ORDER_STATEMENT);
     return notRun(
       reason.fixture(
         "in-request-kills-straddle-commit",
@@ -678,7 +744,8 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
  * that effect must be the request's own: the delete disposition, its erasure instruction and the request's reported_at as
  * the receipt time, read before any retry re-supplies them. A family the kill left ended without its disposition (an
  * effect applied) must still have the disposition and reported_at retained: retries that carry other values must end it
- * with the request's own, or the AS did not retain them before that effect.
+ * with the request's own, or the AS did not retain them before that effect. Where only a kill after the answer, or at the
+ * acknowledgement, found the family complete, retention before the effect is the implementer's statement.
  */
 export function judgeInRequestRetention(samples: readonly InRequestSample[]): CaseVerdict {
   const wrong = samples.find((sample) => sample.state === "ended-with-other-values");
@@ -705,8 +772,9 @@ export function judgeInRequestRetention(samples: readonly InRequestSample[]): Ca
       `A kill ${undecided.afterMs} ms into the revocation request left the family ended without its delete disposition, and no retry ended it, so whether the disposition and reported_at were retained is not decided: ${undecided.detail}.`
     );
   }
-  const effected = samples.filter((sample) => !sample.answered && sample.state === "complete");
+  const effected = samples.filter((sample) => insideRequest(sample) && sample.state === "complete");
   if (effected.length === 0) {
+    if (samples.some((sample) => sample.state === "complete")) return sweepRemainder(samples, RETENTION_STATEMENT);
     return notRun(
       reason.fixture(
         "in-request-kill-after-effect",
@@ -738,6 +806,12 @@ export function pointsAfterCoarse(
   return interior.length > 0 ? interior : ["acknowledged"];
 }
 
+/** Once a timed kill came after the answer and found the request complete, the later coarse points could only repeat it. */
+function dropPointsPastTheAnswer(points: KillPoint[], index: number, samples: readonly InRequestSample[]): void {
+  const last = samples.at(-1);
+  if (index < IN_REQUEST_KILL_MS.length && last?.answered && last.state === "complete") points.length = index + 1;
+}
+
 async function armKill(fixture: LifecycleFixture, point: KillPoint): Promise<void> {
   if (point === "acknowledged") await fixture.crashAfterRetainingRevocation?.();
   else await fixture.crashDuringRevocation?.(point);
@@ -745,7 +819,7 @@ async function armKill(fixture: LifecycleFixture, point: KillPoint): Promise<voi
 
 async function inRequestSweep(
   fixture: LifecycleFixture,
-  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  query: LifecycleQuery,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
   choseAt: number,
   sweepCost: { maxMs: number }
@@ -791,6 +865,7 @@ async function inRequestSweep(
       revokeToken(refreshToken, "refresh_token", request)
     );
     const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
+    const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -799,15 +874,16 @@ async function inRequestSweep(
     const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
     const endedAt = time(found.ended_at);
     if (!decodedLifecycle(found)) {
-      samples.push({ afterMs, answered: status !== null, state: "undecoded", detail });
+      samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state: "undecoded", detail });
     } else if (matches(found, "active", "permitted")) {
-      samples.push({ afterMs, answered: status !== null, state: "untouched", detail });
+      samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state: "untouched", detail });
     } else if (matches(found, "revoked", "permitted", endedAt)) {
       const retry = await retryAfterSplit(fixture, query, grant, request, choseAt);
       group.push(...retry.exchanges);
       samples.push({
         afterMs,
         answered: status !== null,
+        ...atAcknowledgement,
         state: "ended-without-disposition",
         detail,
         retry: retry.outcome,
@@ -817,15 +893,17 @@ async function inRequestSweep(
       samples.push({
         afterMs,
         answered: status !== null,
+        ...atAcknowledgement,
         state: erased ? endedState(await recordedReceipt(fixture, grant, choseAt, group)) : "ended-with-other-values",
         detail,
       });
     }
+    dropPointsPastTheAnswer(points, index, samples);
     lastPointMs = Date.now() - pointStartedAt;
     sweepCost.maxMs = Math.max(sweepCost.maxMs, lastPointMs);
   }
   const allPoints = (verdict: CaseVerdict): CaseVerdict =>
-    short && verdict.outcome === "pass"
+    short && observedToPass(verdict)
       ? notRun(
           reason.fixture(
             "live-refresh-family-for-sweep",
@@ -864,7 +942,7 @@ function endedState(receipt: "match" | "conflict" | "missing"): InRequestSample[
  */
 async function retryAfterSplit(
   fixture: LifecycleFixture,
-  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  query: LifecycleQuery,
   grant: LifecycleGrantFixture,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
   choseAt: number
@@ -923,7 +1001,7 @@ export function judgeInRequestEndedScope(samples: readonly InRequestSample[]): C
     return notRun(
       reason.fixture(
         "in-request-kill-after-effect-ended-grant",
-        `An unanswered kill that found the request's delete on the already-ended or consumed grant in its scope. Kills: ${samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sample.answered ? "answered" : "cut"})`).join("; ")}.`
+        `An unanswered kill that found the request's delete on the already-ended or consumed grant in its scope. Kills: ${killSampleSummary(samples)}.`
       )
     );
   }
@@ -951,7 +1029,7 @@ function shortSweep(
 
 async function inRequestEndedSweep(
   fixture: LifecycleFixture,
-  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  query: LifecycleQuery,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
   choseAt: number,
   sweepCost: { maxMs: number }
@@ -1029,6 +1107,7 @@ async function inRequestEndedSweep(
       revokeToken(refreshToken, "refresh_token", confidential)
     );
     const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
+    const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -1045,7 +1124,8 @@ async function inRequestEndedSweep(
         ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
         : "ended-with-other-values";
     }
-    samples.push({ afterMs, answered: status !== null, state, detail });
+    samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state, detail });
+    dropPointsPastTheAnswer(points, index, samples);
     lastPointMs = Date.now() - pointStartedAt;
     sweepCost.maxMs = Math.max(sweepCost.maxMs, lastPointMs);
   }
@@ -1124,9 +1204,10 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
   "P4-consumed-grant-delete-survives-in-request-kill",
   "P4. A delete revocation of a consumed grant's token, killed inside the request, leaves the grant untouched or with the request's delete, instruction and receipt time.",
   "adapter-observed",
-  async (fixture, query, deployment) =>
+  async (given, read, deployment) =>
     asRetentionRecord(
       await (async () => {
+        const { fixture, query } = acrossRestarts(given, read);
         const { crashDuringRevocation, crashAfterRetainingRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
         if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken && fixture.ownerReview)) {
           return notRun(reason.control("lifecycleDeployment.open.crashDuringRevocation", IN_REQUEST_SEAM));
@@ -1236,6 +1317,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           );
           sent.push(...revoking);
           const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
+          const atAcknowledgement = point === "acknowledged" && { atAcknowledgement: true as const };
           await restartAfterRevocationCrash();
           const { value: read, exchanges } = await withExchangeLog(() => query(grant));
           const group = sampleGroup(exchanges, deciding);
@@ -1254,7 +1336,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
               ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
               : "ended-with-other-values";
           }
-          samples.push({ afterMs, answered: status !== null, state, detail });
+          samples.push({ afterMs, answered: status !== null, ...atAcknowledgement, state, detail });
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
@@ -1273,15 +1355,18 @@ function asRetentionRecord(verdict: CaseVerdict): CaseVerdict {
   return { ...verdict, byRecord: { "S10-revocation-16": verdict } };
 }
 
-/** Fail first, then any verdict short of pass, else one pass carrying both evidences. */
-function both(first: CaseVerdict, second: CaseVerdict): CaseVerdict {
+/**
+ * Fail first, then any verdict that observed no pass, then a pass whose remainder is the implementer's statement, else one
+ * pass. The last two carry both evidences.
+ */
+export function both(first: CaseVerdict, second: CaseVerdict): CaseVerdict {
   if (first.outcome === "fail") return first;
   if (second.outcome === "fail") return second;
-  if (first.outcome !== "pass") return first;
-  if (second.outcome !== "pass") return second;
+  if (!observedToPass(first)) return first;
+  if (!observedToPass(second)) return second;
   const observation = second.observation ?? first.observation;
-  const joined = pass([...(first.evidence ?? []), ...(second.evidence ?? [])]);
-  return observation ? { ...joined, observation } : joined;
+  const held = first.outcome === "pass" ? second : first;
+  return { ...held, evidence: [...(first.evidence ?? []), ...(second.evidence ?? [])], ...(observation && { observation }) };
 }
 
 const ISOLATED_CONTROL =
@@ -1289,7 +1374,7 @@ const ISOLATED_CONTROL =
 
 /** The label every record this case decides carries on a pass: its evidence comes from kills made from outside. */
 function isolatedControl(verdict: CaseVerdict): CaseVerdict {
-  if (verdict.outcome !== "pass") {
+  if (!observedToPass(verdict)) {
     return verdict;
   }
   const note = verdict.observation?.provenanceNote;

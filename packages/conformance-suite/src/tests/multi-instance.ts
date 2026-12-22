@@ -25,6 +25,7 @@ import { fail, inconclusive, notApplicable, notRun, pass, arrange as prerequisit
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { freshnessVerdictMembers } from "./freshness-verdict.ts";
+import { isTemporaryError } from "./public-refusal-answer.ts";
 import { object } from "./record-wire.ts";
 
 interface ListBody {
@@ -273,7 +274,7 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
   if (!attempt) {
     return undefined;
   }
-  const { refusal, refusedOnPage, grantsBefore, grantsAfter, instanceIds, stream } = attempt;
+  const { refusal, refusedOnPage, refusedWith, grantsBefore, grantsAfter, instanceIds, stream } = attempt;
   const evidence = [refusal, grantsBefore.evidence, grantsAfter.evidence];
   if (new Set(instanceIds).size < 2) {
     return notRun(
@@ -281,12 +282,15 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
       evidence
     );
   }
+  if (refusedWith !== undefined && isTemporaryError(refusedWith)) {
+    return inconclusive(`The two-instance selection was sent back with ${refusedWith}, a temporary condition, so no decision was observed.`, evidence);
+  }
   // A refusal on the owner's page is a decision only when the page names the client error the server gave.
   const status = refusedOnPage ? (refusedOnPage.status ?? 0) : refusal.response.status;
   if (isNonDecision(status) || status >= 500) {
     return inconclusive(`The two-instance selection answered ${status === 0 ? "no HTTP response" : `HTTP ${status}`}, so no decision was observed.`, evidence);
   }
-  if (!(status >= 400)) {
+  if (!(status >= 400 || refusedWith !== undefined)) {
     return notRun(
       reason.fixture("issued-fan-in-grant", "A witnessed two-instance client grant and a fixture capable of reading the affected stream are required after the selection was not refused."),
       evidence
@@ -315,7 +319,7 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
             }
           : {
               source: `${refusal.request.method} ${refusal.request.url}`,
-              observation: `HTTP ${status} to an owner selection of stream ${stream} listing ${instanceIds.length} handles.`,
+              observation: `HTTP ${status}${refusedWith === undefined ? "" : ` returning ${refusedWith} to the app`} to an owner selection of stream ${stream} listing ${instanceIds.length} handles.`,
             },
         {
           source: `${grantsAfter.evidence.request.method} ${grantsAfter.evidence.request.url}`,

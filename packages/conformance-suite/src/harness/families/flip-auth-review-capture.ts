@@ -374,7 +374,8 @@ export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
  * Where a decision route sends the owner back to the app. A route that took the decision names it on a 2xx answer. A route that
  * refused the decision itself may answer 4xx and still name the app's callback with the OAuth `error` on it (RFC 6749 section
  * 4.1.2.1): the owner's browser goes there, so that callback is what the app receives. A 4xx callback without an error, or with
- * a code, is not a refusal the app was sent, and the plain answer stands.
+ * a code, is not a refusal the app was sent, and the plain answer stands. So does a 409: a stale review decides nothing about
+ * the request, whatever address comes with it.
  */
 export function clientReturnOf(routed: RouteReply): string | undefined {
   const redirect = text(routed.returned.redirectUri);
@@ -382,7 +383,7 @@ export function clientReturnOf(routed: RouteReply): string | undefined {
   const { status } = routed.reply;
   if (status >= 200 && status < 300) return redirect;
   const sent = URL.parse(redirect)?.searchParams;
-  return status >= 400 && status < 500 && sent?.has("error") === true && !sent.has("code") ? redirect : undefined;
+  return status >= 400 && status < 500 && status !== 409 && sent?.has("error") === true && !sent.has("code") ? redirect : undefined;
 }
 
 /**

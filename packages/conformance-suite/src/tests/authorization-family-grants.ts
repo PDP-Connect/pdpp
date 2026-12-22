@@ -34,6 +34,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { judgeFloorFromReviewedRevision } from "./floor-from-reviewed-declaration.ts";
 import { reviewedDeclarationRevision, reviewedDeclarationRevisions } from "./reviewed-declaration-revision.ts";
 import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
+import { isTemporaryError } from "./public-refusal-answer.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -2167,7 +2168,7 @@ async function multipleInstanceHandles(
     try {
       both = await attempt(family, detail, picking(picked));
     } catch (error) {
-      if (error instanceof OwnerPageRefusal && error.notice.code !== undefined) {
+      if (error instanceof OwnerPageRefusal && error.notice.code !== undefined && !isTemporaryError(error.notice.code) && (error.notice.status ?? 400) < 500) {
         refusal = ownerPageNoticeText(error.notice);
       } else if (error instanceof ProductAnswer && error.status >= 400 && error.status < 500) {
         refusal = `${error.member} answered HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}`;

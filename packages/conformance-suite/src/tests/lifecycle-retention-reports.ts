@@ -5,6 +5,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import { isNonDecision } from "../harness/http.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { compareConsentTimes } from "../source/consent-time.ts";
 import { DAY, HOUR } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
@@ -17,6 +18,11 @@ const SECOND = 1000;
 /** Keeps two report times, which the product states in whole seconds, apart. */
 const REPORT_GAP_MS = 1100;
 const EVENT = "event: synthetic tax audit closes";
+
+/** An RFC 3339 end can be rendered at a different offset or precision without changing its form or instant. */
+export function sameRetainedEnd(shown: unknown, reported: unknown): boolean {
+  return typeof reported === "string" && (shown === reported || compareConsentTimes(shown, reported, "date-time") === 0);
+}
 
 interface RetentionFixture {
   /** The product's own assessed_at (epoch ms) on the answer that showed the erasure in effect. */
@@ -166,7 +172,7 @@ const retainedDisplay = lifecycleCase(
       const displayed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
         (row) => row.grantId === grant.grantId
       );
-      if (displayed?.stage !== "retained" || displayed.retainedUntil !== retainedUntil) {
+      if (displayed?.stage !== "retained" || !sameRetainedEnd(displayed.retainedUntil, retainedUntil)) {
         return fail("Owner display conflated legal retention with completion or changed the reported end.");
       }
       if (!displayed.retainedHistory) {
@@ -182,7 +188,7 @@ const retainedDisplay = lifecycleCase(
         displayed.retainedHistory.length !== expectedHistory.length ||
         !displayed.retainedHistory.every(
           (event, position) =>
-            event.retainedUntil === expectedHistory[position] &&
+            sameRetainedEnd(event.retainedUntil, expectedHistory[position]) &&
             event.reportedAt === reportTimes[position] &&
             event.basis === BASIS &&
             event.scope === SCOPE

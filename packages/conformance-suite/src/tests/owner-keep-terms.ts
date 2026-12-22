@@ -83,6 +83,14 @@ export function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unk
   );
 }
 
+/** Quoted counterexamples need a semantic reading, not an automatic violation. */
+export function quotedKeepConflict(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
+  const text = typeof keep.ordinarySurvivingUse === "string" ? keep.ordinarySurvivingUse : "";
+  const quotes = /"[^"\n]+"|“[^”\n]+”/gu;
+  const hasQuotedConflict = [...text.matchAll(quotes)].some(([candidate]) => CONTRARY_LIMIT.test(candidate));
+  return hasQuotedConflict && keepTermsShown({ ...keep, ordinarySurvivingUse: text.replaceAll(quotes, " ") }, issuedPurpose);
+}
+
 /**
  * Whether the grant a case issued as its live grant is still active when its roster role is
  * judged, so an end-grant row for a live grant was actually observed. A live grant that expired

@@ -58,3 +58,29 @@ test("the consumed-grant sweep issues a grant for every coarse kill point and ev
   assert.ok(CONSUMED_GRANTS >= IN_REQUEST_KILL_MS.length + REFINED_POINTS_ROOM);
   assert.ok(CONSUMED_GRANTS <= 16);
 });
+
+test("a read whose connection breaks off after a kill is taken again, and any other stop or a lasting break ends the case", async () => {
+  const { pastBrokenExchange } = await import("../src/tests/lifecycle-revocation.ts");
+  const { request } = await import("../src/harness/http.ts");
+  const { stop } = await import("../src/harness/stop.ts");
+  const pauses: number[] = [];
+  const pause = async (ms: number) => void pauses.push(ms);
+  const answeringAt = (attempt: number) => {
+    let sent = 0;
+    const answer: typeof fetch = async () => {
+      sent += 1;
+      if (sent < attempt) throw new TypeError("other side closed");
+      return new Response("{}", { status: 200 });
+    };
+    return { count: () => sent, read: () => request("https://product.invalid", "/grants", { fetch: answer }) };
+  };
+  const settling = answeringAt(3);
+  assert.equal((await pastBrokenExchange(settling.read, pause)).status, 200);
+  assert.deepEqual([settling.count(), pauses.length], [3, 2]);
+  const gone = answeringAt(99);
+  await assert.rejects(pastBrokenExchange(gone.read, pause), /could not finish the HTTP exchange/);
+  assert.equal(gone.count(), 3);
+  let steps = 0;
+  await assert.rejects(pastBrokenExchange(async () => { steps += 1; throw stop.rerun("The product gave no decision."); }, pause), /no decision/);
+  assert.equal(steps, 1);
+});

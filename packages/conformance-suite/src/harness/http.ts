@@ -389,9 +389,16 @@ function exchangeFailure(cause: unknown, partial: Evidence | undefined): CaseSto
   if (cause instanceof CaseStop) {
     return cause;
   }
-  const message = "The runner could not finish the HTTP exchange within its observation limits.";
-  return partial ? stop.incomplete(message, partial, cause) : stop.rerun(message, undefined, cause);
+  const broken = partial ? stop.incomplete(BROKEN_OFF, partial, cause) : stop.rerun(BROKEN_OFF, undefined, cause);
+  brokenOff.add(broken);
+  return broken;
 }
+
+const BROKEN_OFF = "The runner could not finish the HTTP exchange within its observation limits.";
+const brokenOff = new WeakSet<object>();
+
+/** Whether a case stopped because an exchange broke off, so nothing about the product was decided. */
+export const exchangeBrokeOff = (cause: unknown): boolean => typeof cause === "object" && cause !== null && brokenOff.has(cause);
 
 async function readExchange(baseUrl: string, path: string, options: RequestOptions) {
   const url = new URL(path, baseUrl);

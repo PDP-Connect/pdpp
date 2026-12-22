@@ -57,7 +57,7 @@ import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-b
 import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange, VisibleDeclarationValue } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
-import { observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage } from "./consent-ui-locale.ts";
+import { localeThatShowsTheList, observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage, showsTheList } from "./consent-ui-locale.ts";
 import {
   pagePresents,
   requesterGrantLinks,
@@ -1248,6 +1248,19 @@ const drawnIn = (html: string, address: string): boolean => {
 };
 
 /**
+ * Whether live markup puts an address where a browser loads an image from: a loading attribute, an icon or preload link,
+ * or a style. An address in a comment, in a script's data, or in the page's words loads nothing and draws nothing.
+ */
+function loadsFrom(html: string, address: string): boolean {
+  const live = html.replace(/<!--[\s\S]*?-->/gu, "").replace(/<(script|template|noscript)\b[\s\S]*?<\/\1\s*>/giu, "");
+  const holds = (text: string) => text.includes(address) || text.includes(address.replaceAll("&", "&amp;"));
+  const styles = live.match(/<style\b[\s\S]*?<\/style\s*>/giu) ?? [];
+  const tags = live.match(/<[a-z](?:"[^"]*"|'[^']*'|[^'">])*>/giu) ?? [];
+  const loading = tags.filter((tag) => /^<link\b/iu.test(tag) || /[\s"'](?:[a-z-]*src(?:set)?|poster|data|background|style|(?:xlink:)?href)\s*=/iu.test(tag) && !/^<a\b/iu.test(tag));
+  return [...styles, ...loading].some(holds);
+}
+
+/**
  * Core 1034 obligation 6: an unapproved client logo is neither shown nor requested. A rendered capture is a
  * precondition, and only an independently captured ordinary browser/asset trace with the configured permitted/denied
  * provenance can show the request half; silence in the HTML is not that evidence. A visible approved icon must be
@@ -1270,15 +1283,20 @@ export function unapprovedLogoVerdict(
     try { const url = new URL(value); url.hash = ""; return url.href; }
     catch { return value; }
   };
-  const requestedLogo = evidence?.requestedUrls.some((url) => transportUrl(url) === transportUrl(logoUri));
-  const shownUnapproved = (evidence?.visibleIconUrl != null && transportUrl(evidence.visibleIconUrl) === transportUrl(logoUri)) ||
-    (evidence?.logoPolicy === "denied" && Boolean(evidence.visibleIconUrl));
+  // The logo's own file asked for with another query (a resized copy, for example) is still the client's remote logo.
+  const isLogo = (value: string) => {
+    if (transportUrl(value) === transportUrl(logoUri)) return true;
+    const [asked, logo] = [URL.parse(value), URL.parse(logoUri)];
+    return asked !== null && logo !== null && logo.pathname !== "/" && logo.search === "" && asked.origin === logo.origin && asked.pathname === logo.pathname;
+  };
+  const requestedLogo = evidence?.requestedUrls.some(isLogo);
+  const shownUnapproved = evidence?.visibleIconUrl != null && isLogo(evidence.visibleIconUrl);
   if (requestedLogo || shownUnapproved) {
     return observed(
       source,
       false,
       "",
-      "The unapproved client-supplied logo was shown or requested in consent, or an icon was shown under a denied logo policy."
+      "The unapproved client-supplied logo was shown or requested in consent."
     );
   }
   if (!html?.trim() || !evidence?.complete) {
@@ -1287,15 +1305,23 @@ export function unapprovedLogoVerdict(
       "A real rendered final-review capture with an independently captured ordinary browser/asset trace for the same review and the configured permitted/denied logo provenance. Without the trace, that the unapproved logo was not requested is unobserved."
     );
   }
-  // A URL in comments, inert markup or an embedded state object is not proof it was shown.
-  // A captured mention that disagrees with an empty visible/requested trace needs a better observation.
-  if (html.includes(logoUri)) {
+  // The browser asked for no such file and the page drew no such image. An address in a comment, in the page's own data or
+  // in its words is not a logo. One that live markup loads from (a lazy image, for example) needs a better observation.
+  if (loadsFrom(html, logoUri)) {
     return notRunFixture(
       "rendered-logo-visibility",
       "A reading of the final owner review that establishes whether the unapproved URL occurs in a visible asset."
     );
   }
   const visible = evidence.visibleIconUrl;
+  // Under a denied policy another image can be the AS's own monogram (Core 1034 asks for one) or a copy of the client's logo.
+  // Its address does not say which, so it is neither a pass nor a failure.
+  if (visible && evidence.logoPolicy === "denied") {
+    return notRunFixture(
+      "approved-logo-provenance",
+      "Whether the image in the requester's logo region is the server's own monogram or a copy of the client's unapproved logo. A kit whose server draws its own monogram as an image names only the client's logo in `requesterLogo`."
+    );
+  }
   if (visible && !(drawnIn(html, visible) && evidence.requestedUrls.includes(visible))) {
     return notRunFixture(
       "approved-logo-provenance",
@@ -2133,24 +2159,31 @@ export function sharedDisplayRevisionCount(
   ).length, 0);
 }
 
+export function unscopedReviewRevisionEvidence(): AssertionOutcome {
+  return {
+    outcome: "inconclusive",
+    reason: reason.rerun(
+      "The two approvals reused the revision label on different requests. A same-request revision contrast or comparable review digest is needed to decide the display binding."
+    ),
+  };
+}
+
 export const AUTHORIZATION_REVIEW_CASES = [
   {
     ...defineAuthorizationCase(["6.R1057-1", "6.5-4", "6.5-1"], "server-access-mode-prose-and-language", async (family) => {
       const client = await oauth(family);
       const advertised = (await discovery(family)).ui_locales_supported;
-      const supported = Array.isArray(advertised) ? advertised.find((tag): tag is string => typeof tag === "string" && tag !== "") : undefined;
+      const offered = Array.isArray(advertised) ? advertised.filter((tag): tag is string => typeof tag === "string" && tag !== "") : [];
       const vectors = [
         { accessMode: "single_use" as const, requested: ["fr"] },
         { accessMode: "continuous" as const, requested: ["eo", "es-MX", "fr"] },
         // Core 1073: a request whose only requested language is unsupported must still open a session and reach review.
         { accessMode: "single_use" as const, requested: ["eo"] },
-        // Core 1083: a list naming a language the server says it supports, second to one it does not, shows the priority list at
-        // work; without it a server that supports none of the languages above is only ever seen to fall back.
-        ...(supported === undefined ? [] : [{ accessMode: "single_use" as const, requested: ["eo", supported] }]),
       ];
       let unsupportedResponse: Response | undefined;
       const reviews: AuthorizationReview[] = [];
-      for (const { accessMode, requested } of vectors) {
+      for (let index = 0; index < vectors.length; index += 1) {
+        const { accessMode, requested } = vectors[index] as (typeof vectors)[number];
         // One owner browser and one callback are shared across vectors.
         const staged = await client.stage([selection({ access_mode: accessMode })], {
           ui_locales: requested.join(" "),
@@ -2158,6 +2191,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const response = await staged.open();
         if (requested.join(" ") === "eo") unsupportedResponse = response;
         reviews.push(await reviewFrom(family, response));
+        // Core 1083: a list naming a language the server says it supports, second to one it does not, shows the priority list at
+        // work. It is a language other than the one the server fell back to, so a server that ignores the list is seen to.
+        if (index === 2) {
+          const supported = localeThatShowsTheList(offered, reviews[2]);
+          if (supported !== undefined) vectors.push({ accessMode: "single_use" as const, requested: ["eo", supported] });
+        }
       }
       // The first two vectors are the independently configured single-use and continuous reviews; neither request
       // carries client claims or purpose text, so the captured prose cannot be client-authored.
@@ -2182,7 +2221,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "",
             "Consent text is English only; ui_locales is accepted and ignored; metadata omits ui_locales_supported (Core 1083: the AS SHOULD use the same priority list to choose the language of its own consent-surface text)."
           )
-        : languageMismatch || (languages.includes("matched") && !languages.includes("unobserved"))
+        : languageMismatch || (languages.includes("matched") && !languages.includes("unobserved") && showsTheList(offered, reviews, languages, 2))
           ? observed(
               "Final owner review",
               !languageMismatch,
@@ -2771,9 +2810,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ),
       retainedLabels.length === 0 || retainedLabels.some(({ label }) => label === undefined)
     );
-    // AS item 34 also binds each shown display value into the review revision or digest. The vectors approve the same
-    // request under different chosen labels, so a revision that stays the same while the shown label changes does not
-    // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).
+    // Each vector opens its own request; immutable revisions can be scoped to that request.
+    // Equal revision labels across independently staged requests are not proof that a displayed value was unbound.
+    // Differing labels alone likewise do not prove what else a revision covers.
     const labelKey = ({ expected }: (typeof results)[number]) => `${expected.language}\u0000${expected.text}`;
     const sharedRevision = sharedDisplayRevisionCount(accepting);
     const labelsApproved = new Set(accepting.map(labelKey)).size;
@@ -2811,12 +2850,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       binding.outcome !== "pass"
         ? binding
         : sharedRevision > 0
-          ? observed(
-              "Localized consent and immutable approval record",
-              false,
-              "",
-              `The review revision did not move with the shown declaration label in ${sharedRevision} approval pair(s).`
-            )
+          ? unscopedReviewRevisionEvidence()
           : labelsApproved < 2
             ? {
                 outcome: "inconclusive" as const,
@@ -2939,12 +2973,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
           reason: reason.fixture("declaration-display-values",
             "Complete independent final-page readings and one-value approval pairs with independently retained values for every declaration-authored value shown."),
         };
+      } else if (result === "unchanged-review-revision") {
+        // capture() stages new requests for A and B; equal opaque labels need evidence from one review scope.
+        revisionBinding = unscopedReviewRevisionEvidence();
       } else {
         const contrasts = {
           "approved-value-differs": "An approved artifact did not bind a declaration value independently observed on its final page.",
           "retained-value-differs": "The exact grant's retained record did not bind a declaration value independently observed on its final page.",
           "retained-revision-differs": "The owner's retained record identified a different approval revision.",
-          "unchanged-review-revision": "The review revision stayed the same when exactly one visible declaration value changed.",
         } as const;
         revisionBinding = observed("One-value declaration approval comparisons", false, "", contrasts[result]);
       }

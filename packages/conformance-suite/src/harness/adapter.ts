@@ -1318,6 +1318,8 @@ export interface FanInSelectionAttempt {
   readonly refusal: Evidence;
   /** The refusal as the owner's page showed it, when the server took the request and refused it at the owner's review. */
   readonly refusedOnPage?: OwnerPageNotice;
+  /** The error the app was sent back with, when the server refused the selection by a redirect to it. */
+  readonly refusedWith?: string;
   /** The stream the selection named. */
   readonly stream: string;
 }

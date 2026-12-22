@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { fail, makeContext, notRun, pass, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
+import { reason } from "../src/report/verdict.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import {
   HISTORY_LOSS_VARIANT,
@@ -25,6 +26,7 @@ import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recove
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import {
   type InRequestSample,
+  both,
   judgeInRequestEndedScope,
   nextKillPoints,
   pointsAfterCoarse,
@@ -1190,7 +1192,21 @@ it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of th
   assert.equal(judgeInRequestOrdering(early).outcome, "not-run");
   assert.equal(judgeInRequestRetention(early).outcome, "not-run");
   const late = [killAt(0, false, "untouched"), killAt(5, true, "complete")];
-  assert.equal(judgeInRequestOrdering(late).outcome, "not-run");
+  for (const verdict of [judgeInRequestOrdering(late), judgeInRequestRetention(late)]) {
+    assert.ok(verdict.outcome === "not-run" && "observedPass" in verdict && verdict.observedPass, JSON.stringify(verdict));
+    assert.equal(verdict.reason.code, "input:statement-list");
+  }
+  // A kill at the acknowledgement is past the commit: it is no more inside the request than an answered one.
+  const acknowledged = [killAt(0, false, "untouched"), { ...killAt(9, false, "complete"), atAcknowledgement: true as const }];
+  for (const verdict of [judgeInRequestOrdering(acknowledged), judgeInRequestRetention(acknowledged)]) {
+    assert.ok(verdict.outcome === "not-run" && "observedPass" in verdict && verdict.observedPass, JSON.stringify(verdict));
+  }
+  // The remainder never hides a verdict that observed no pass, whichever side it stands on.
+  const remainder = judgeInRequestRetention(late);
+  assert.equal(both(remainder, notRun(reason.fixture("other-stage", "Another stage"))).outcome, "not-run");
+  assert.ok(!("observedPass" in both(remainder, notRun(reason.fixture("other-stage", "Another stage")))));
+  assert.ok("observedPass" in both(pass(), remainder) && "observedPass" in both(remainder, pass()));
+  assert.equal(both(remainder, fail("A defect.")).outcome, "fail");
   // The family ended without its disposition: the order Core 2783 forbids, whatever else was seen.
   const split = [...straddled, killAt(2, false, "ended-without-disposition")];
   assert.equal(judgeInRequestOrdering(split).outcome, "fail");

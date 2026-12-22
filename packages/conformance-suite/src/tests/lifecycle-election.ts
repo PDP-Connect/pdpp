@@ -26,7 +26,9 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 
-// Long enough that two accepted times differ. The cases compare those times exactly, so the clock allowance does not apply.
+// Long enough that two times the product records differ, even in whole seconds. Those times are compared exactly with each
+// other, so the clock allowance does not apply; it is also why each case checks that the ending is later than the choice:
+// the request window, widened by that allowance, can still hold the time of the choice.
 const ELECTION_GAP_MS = 1100;
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -176,6 +178,7 @@ const becomesImmediate = lifecycleCase(
     if (
       !(
         recordedWithinRequest(effectiveAt, requestSentAt, responseReceivedAt) &&
+        effectiveAt > elected.acceptedAt &&
         effectiveAt < deadline &&
         matches(first, "revoked", "erase", effectiveAt) &&
         matchesInstruction(first, elected, effectiveAt)
@@ -353,6 +356,11 @@ const ownerEndingAppliesElection = lifecycleCase(
     if (!recordedWithinRequest(effectiveAt, sentAt, receivedAt)) {
       gaps.push(
         `the recorded ending (ended_at) lies outside the ending request's window by more than the ${CLOCK_SLACK_MS} ms clock difference the suite allows (CLOCK_SLACK_MS); Core 1727 says only "When the grant expired or was revoked" and does not tie the instant to the request`
+      );
+    }
+    if (elected && effectiveAt <= elected.acceptedAt) {
+      gaps.push(
+        "the recorded ending (ended_at) is no later than the product's own time for the earlier advance choice, although the ending was asked for after it"
       );
     }
     if (fixture.introspect) {
