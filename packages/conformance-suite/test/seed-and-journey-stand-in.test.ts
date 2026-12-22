@@ -82,12 +82,13 @@ describe("changing the suite's records through the store control", () => {
   async function controlsOf(
     product: StandIn,
     originals?: ReadonlyMap<string, Record<string, unknown>>,
-    removedByCases?: readonly { stream: string; id: string; instanceId: string }[]
+    removedByCases?: readonly { stream: string; id: string; instanceId: string }[],
+    addedByCases?: readonly { stream: string; id: string; instanceId: string }[]
   ) {
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
       const session = await journey.ownerSession();
-      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session, ...(originals && { originals }), ...(removedByCases && { removedByCases }) });
+      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session, ...(originals && { originals }), ...(removedByCases && { removedByCases }), ...(addedByCases && { addedByCases }) });
     } finally {
       await journey.close();
     }
@@ -156,6 +157,25 @@ describe("changing the suite's records through the store control", () => {
       assert.equal((await read()).status, 404);
       await store.restore();
       assert.equal((await read()).status, 200, "the record is back before the next case");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("removes a record a case added outside the store control, and leaves the store alone when no case did", async () => {
+    const product = await standIn();
+    try {
+      const other = await controlsOf(product);
+      assert.ok(other?.controls.write);
+      const store = await controlsOf(product, undefined, undefined, [{ ...target, id: "marker" }]);
+      assert.ok(store);
+      const read = () => fetch(`${product.origin}/v1/streams/notes/records/marker`, { headers: { authorization: "Bearer owner-token" } });
+      await store.restore();
+      assert.equal((await read()).status, 404);
+      await other.controls.write({ kind: "upsert", ...target, id: "marker", data: { id: "marker", title: "added by a case" } });
+      assert.equal((await read()).status, 200);
+      await store.restore();
+      assert.equal((await read()).status, 404, "the next case reads the seeded list");
     } finally {
       await product.close();
     }

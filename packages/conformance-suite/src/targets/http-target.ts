@@ -97,6 +97,7 @@ import { syncHistoryOfKit } from "../harness/seed/sync-history.ts";
 import { seedResourceCast, seededStreamsOf, type StreamDescriptor } from "../harness/seed/cast-seed.ts";
 import type { SentDeclaration } from "../harness/families/resources-from-routes.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
+import { SOURCE_SENTINEL_RECORD } from "../harness/families/flip-owner-evidence.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
 import type { ResourceControls, ResourceGrant, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
@@ -1284,6 +1285,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         session,
         originals: cast.originals,
         removedByCases: [{ stream: streams.primary, id: records.deletable, instanceId: instances.first }],
+        addedByCases: [{ stream: streams.primary, id: SOURCE_SENTINEL_RECORD, instanceId: instances.first }],
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
       // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).

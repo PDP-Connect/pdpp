@@ -501,8 +501,9 @@ function ownerLeftQuery(
         data: { created_at: createdAt },
       });
     const earlier = new Date(Date.parse(at) - 86_400_000).toISOString();
-    await patch(earlier);
     try {
+      // Inside the try: a store can apply the change and lose its reply, and the restore must still run.
+      await patch(earlier);
       const detail = await seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, {
         token: owner,
         query: { instance_id: ownerHandle },

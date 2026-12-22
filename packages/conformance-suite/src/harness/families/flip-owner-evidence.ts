@@ -22,6 +22,9 @@ import type { OwnerErasureConfirmation, OwnerReceiptView } from "./tokens.ts";
 import { instantOf, ownerRowsFromKit, retainedHistoryOf, stageOf } from "./flip-owner-lifecycle.ts";
 
 type Row = Readonly<Record<string, unknown>>;
+
+/** The record `readSourceSentinel` adds to the primary stream. The store control removes it before the next case. */
+export const SOURCE_SENTINEL_RECORD = "art_sentinel";
 type Exceptions = Awaited<ReturnType<LifecycleErasureEvidence["instruction"]>> extends infer R ? (R extends { exceptions: infer E } ? E : never) : never;
 
 const rowOf = async (run: KitRun, grantId: string): Promise<Row | undefined | null> => {
@@ -88,7 +91,7 @@ export function erasureEvidenceFromKit(run: KitRun, queryBase?: string): Lifecyc
               stream,
               instance,
               instanceId: instance,
-              records: [{ id: "art_sentinel", key: "art_sentinel", emittedAt: new Date().toISOString(), data: { id: "art_sentinel", title: sentinel } }],
+              records: [{ id: SOURCE_SENTINEL_RECORD, key: SOURCE_SENTINEL_RECORD, emittedAt: new Date().toISOString(), data: { id: SOURCE_SENTINEL_RECORD, title: sentinel } }],
             },
             writer
           );

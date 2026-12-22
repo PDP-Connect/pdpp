@@ -86,8 +86,13 @@ export function kitResourceControls(options: {
    * Before each case the suite reads each one and puts it back if the product no longer holds it.
    */
   readonly removedByCases?: readonly { readonly stream: string; readonly id: string; readonly instanceId: string }[];
+  /**
+   * Records a case adds outside the suite's write control. Before each case the suite reads each one and removes it if the
+   * product holds it, so a case that compares a whole list with the seeded cast does not find another case's record.
+   */
+  readonly addedByCases?: readonly { readonly stream: string; readonly id: string; readonly instanceId: string }[];
 }): KitResourceControls | undefined {
-  const { queryBase, run, session, originals = new Map(), storedInstances, removedByCases = [] } = options;
+  const { queryBase, run, session, originals = new Map(), storedInstances, removedByCases = [], addedByCases = [] } = options;
   validateKit(run);
   const { routes = {}, sourceAliases = {} } = run.parameters;
   const { ingest, ingestDelete } = routes;
@@ -259,6 +264,12 @@ export function kitResourceControls(options: {
     for (const entry of removedByCases) {
       const key = recordKey(entry.instanceId, entry.stream, entry.id);
       if (!touched.has(key) && originals.has(key) && (await ownerRead(entry.stream, entry.id, entry.instanceId)).status === 404) {
+        touched.set(key, entry);
+      }
+    }
+    for (const entry of ingestDelete ? addedByCases : []) {
+      const key = recordKey(entry.instanceId, entry.stream, entry.id);
+      if (!touched.has(key) && !originals.has(key) && (await ownerRead(entry.stream, entry.id, entry.instanceId)).status === 200) {
         touched.set(key, entry);
       }
     }

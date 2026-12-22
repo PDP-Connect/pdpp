@@ -16,6 +16,7 @@ import { baseValues, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsO
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerHistoryView, OwnerLifecycleCapture } from "../owner-lifecycle.ts";
+import { ProductAnswer } from "../product-answer.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { routeRefusal } from "./record-writes.ts";
 
@@ -91,6 +92,31 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
     }
     return answer;
   };
+  /**
+   * A read whose rows a whole-server action must match. The owner's own credential may prove the owner only (401), and
+   * one minted for a source shows that source's grants only, so the read is made under each source's and all are given.
+   */
+  const sendForEverySource = async (route: RouteTemplate): Promise<readonly PdppResponse[]> => {
+    const all = { ...baseValues(run), ...defaultOwnerSourceValues(run) };
+    const context = routeContext(run);
+    const own = (await callRoute(route, all, context)).reply;
+    if (own.status !== 401) return [own];
+    const replies: PdppResponse[] = [];
+    for (const sourceAlias of new Set([all.sourceAlias, ...Object.values(run.parameters.sourceAliases ?? {})])) {
+      const minted = mintedOwner(run, context, { ...all, sourceAlias });
+      if (!minted) return [own];
+      let credential: string;
+      try {
+        credential = await minted.reader();
+      } catch (error) {
+        // A source the product does not hold gives no credential, and it has no grants to list. Any other fault stops the read.
+        if (!(error instanceof ProductAnswer)) throw error;
+        continue;
+      }
+      replies.push((await callRoute(route, all, { ...context, credentials: { ...context.credentials, owner: credential } })).reply);
+    }
+    return replies.length > 0 ? replies : [own];
+  };
   const views = ownerLifecycleViewsOf(run);
   const listOf = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null) : []);
   /** The grants an ending of this scope acts on, as the owner's own review lists them (`effect`: end, or record for one that already ended). */
@@ -133,10 +159,10 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
         return !(decommissionConfirm && ownerDecommission) ? undefined : {
           ...base,
           submit: async (scope, choices) => {
-            const view = await send(ownerDecommission, {});
-            if (view.status !== 200) throw stop.fixture("owner-ending-scope", "The owner's own read of the grants a decommission would end (parameters.routes.ownerDecommission)");
+            const seen = await sendForEverySource(ownerDecommission);
+            if (seen.some(({ status }) => status !== 200)) throw stop.fixture("owner-ending-scope", "The owner's own read of the grants a decommission would end (parameters.routes.ownerDecommission)");
             const inScope = (row: Record<string, unknown>) => ("grantId" in scope ? row.grant_id === scope.grantId : row.client_id === scope.clientId);
-            const others = Object.fromEntries(listOf((view.json as { grants?: unknown } | null)?.grants).filter((row) => !(inScope(row) || row.disposition)).map((row) => [String(row.grant_id), "keep"]));
+            const others = Object.fromEntries(seen.flatMap(({ json }) => listOf((json as { grants?: unknown } | null)?.grants)).filter((row) => !(inScope(row) || row.disposition)).map((row) => [String(row.grant_id), "keep"]));
             return await send(decommissionConfirm, { dispositions: { ...others, ...choices } });
           },
         };
