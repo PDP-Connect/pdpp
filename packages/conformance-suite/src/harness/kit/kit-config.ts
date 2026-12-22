@@ -152,7 +152,7 @@ export interface KitIdentityClient {
  * refuses again, before anything is sent, every name outside the contract's closed lists.
  */
 /** A connection handle, or the handles of the two connections the suite writes for a source of a multi-instance product. */
-export type ConnectionAlias = string | { readonly first: string; readonly second: string };
+export type ConnectionAlias = string | { readonly first: string; readonly second: string; /** The connection of `identities.secondOwner` for this source. */ readonly secondOwner?: string };
 
 /** For each access mode, how the wording of a page that states it can start (the kit's `accessModeWords`). */
 export interface AccessModeWords {
@@ -626,7 +626,7 @@ export function validateKit(run: KitRun): void {
     if (name !== undefined) credentialNames.add(name);
   }
   for (const [source, entry] of Object.entries(connectionAliases).flatMap(([name, value]) =>
-    (typeof value === "string" ? [value] : [value.first, value.second]).map((alias) => [name, alias] as const)
+    (typeof value === "string" ? [value] : [value.first, value.second, ...(value.secondOwner === undefined ? [] : [value.secondOwner])]).map((alias) => [name, alias] as const)
   )) {
     const alias = entry;
     if (alias === "") {
@@ -716,7 +716,7 @@ export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: strin
  * kit's `connectionAliases` entry with its `${NAME}` values filled in, else the suite's own handle. A plain entry names
  * the first connection only. Undefined when the entry names a value the launcher did not give.
  */
-export function connectionOf(run: KitRun, source: string, suiteHandle: string, which: "first" | "second" = "first"): string | undefined {
+export function connectionOf(run: KitRun, source: string, suiteHandle: string, which: "first" | "second" | "secondOwner" = "first"): string | undefined {
   const entry = run.parameters.connectionAliases?.[source];
   const alias = typeof entry === "string" ? (which === "first" ? entry : undefined) : entry?.[which];
   if (alias === undefined) return suiteHandle;

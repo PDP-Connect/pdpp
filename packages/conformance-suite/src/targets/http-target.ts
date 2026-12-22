@@ -72,7 +72,7 @@ import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect, kitIntrospectByScope } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
-import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
+import { otherOwnerServerOpener, sharedOwnerServerOpener, sharesServerBetweenOwners } from "../harness/seed/other-owner-server.ts";
 import { type RevocationInterruption, revocationInterruption } from "../harness/families/revocation-interruption.ts";
 import { caseChannelFromEnv, onProductBoot, onProductRecovery, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
@@ -955,6 +955,25 @@ export class HttpTargetAdapter implements TargetAdapter {
                     try {
                       const cast = await seedResourceCast({ queryBase: base, run: secondRun, session: await journey.ownerSession() });
                       return { ownerToken: await cast.freshOwnerReader(), stream: cast.fixture.cast.streams.primary };
+                    } finally {
+                      await journey.close();
+                    }
+                  },
+                }),
+              }),
+              ...(sharesServerBetweenOwners(kit.parameters) && {
+                openSharedOwnerServer: sharedOwnerServerOpener({
+                  channel: runChannel,
+                  queryBase,
+                  run: kit,
+                  seed: async (server, base) => {
+                    const journey = await AuthorizationJourney.open(server);
+                    try {
+                      const { fixture, freshOwnerReader, originals } = await seedResourceCast({ queryBase: base, run: server, session: await journey.ownerSession() });
+                      const { instances, records, streams } = fixture.cast;
+                      const data = originals.get(`${instances.first}\u0000${streams.primary}\u0000${records.shared}`);
+                      if (data === undefined) throw stop.fixture("first-owner-record", "The first owner's shared record, held as written");
+                      return { ownerToken: await freshOwnerReader(), record: { id: records.shared, data }, source: fixture.sourceId, stream: streams.primary };
                     } finally {
                       await journey.close();
                     }

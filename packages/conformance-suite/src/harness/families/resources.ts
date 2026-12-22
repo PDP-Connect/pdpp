@@ -695,6 +695,25 @@ export interface OtherOwnerServer {
   readonly close?: () => Promise<void>;
 }
 
+/**
+ * One throwaway server that serves two owners, for a deployment whose servers hold several people's stores. Each owner has
+ * an own credential and one record, in the same stream, that only that owner wrote.
+ */
+export interface SharedOwnerServer {
+  /** Absolute URL the server's Core endpoint paths extend (no trailing slash). */
+  readonly queryBase: string;
+  readonly stream: string;
+  /** For each owner, the bearer the server issued to them and the record that only they wrote. */
+  readonly owners: readonly [SharedServerOwner, SharedServerOwner];
+  /** Stops the server. The case that opened it calls this when it is done. */
+  readonly close?: () => Promise<void>;
+}
+
+export interface SharedServerOwner {
+  readonly ownerToken: string;
+  readonly recordId: string;
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
@@ -884,6 +903,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * Null when no such server can be offered.
    */
   readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
+  /**
+   * For a deployment that serves several owners on one server: a throwaway server with two of them, each with an own
+   * record. It lets the suite judge owner isolation inside one server. Null when no such server can be offered.
+   */
+  readonly openSharedOwnerServer?: () => Promise<SharedOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**

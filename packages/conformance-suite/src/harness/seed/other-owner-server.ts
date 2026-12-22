@@ -8,9 +8,10 @@
 
 import type { SecondInstance } from "../case-channel-client.ts";
 import { CaseStop, stop } from "../case-stop.ts";
-import type { OtherOwnerServer } from "../families/resources.ts";
+import type { OtherOwnerServer, SharedOwnerServer } from "../families/resources.ts";
 import type { GrantRequest, IssuedGrant } from "../adapter.ts";
-import { type KitRun, secretOf } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, routeContext, secretOf } from "../kit/kit-config.ts";
+import { callRoute } from "../kit/route-template.ts";
 import { secondRunOf } from "../families/flip-auth-privacy.ts";
 
 /** Reject a repeated endpoint or a reused declared owner before attempting to seed the second instance. */
@@ -83,7 +84,7 @@ export interface SeededOtherOwner {
 
 export interface OtherOwnerChannel {
   readonly abilities: () => Promise<{ readonly secondInstance: boolean }>;
-  readonly secondInstance: () => Promise<SecondInstance>;
+  readonly secondInstance: (options?: { readonly configuration?: Readonly<Record<string, unknown>> }) => Promise<SecondInstance>;
 }
 
 /**
@@ -114,6 +115,95 @@ export function otherOwnerServerOpener(options: {
       throw error;
     }
   };
+}
+
+/** The record the second owner writes on a server shared with the first. No other owner writes a record under this id. */
+export const SECOND_OWNER_RECORD = "second-owner-only";
+
+/** What seeding the first owner of a shared server yields: the cast's stream, and a record of it as the suite wrote it. */
+export interface SeededFirstOwner {
+  readonly ownerToken: string;
+  readonly record: { readonly id: string; readonly data: Readonly<Record<string, unknown>> };
+  readonly source: string;
+  readonly stream: string;
+}
+
+/**
+ * Write one record as the kit's second owner, in the stream and source the first owner's cast already holds, through the
+ * kit's own `ingest` route. The record is the first owner's with an own id, so only the owner tells the two apart.
+ */
+export async function writeAsSecondOwner(run: KitRun, first: SeededFirstOwner): Promise<string> {
+  const { ingest } = run.parameters.routes ?? {};
+  const context = routeContext(run);
+  const token = context.credentials.secondOwner;
+  if (!ingest || token === undefined) {
+    throw stop.control("identities.secondOwner", "A second owner's credential on a server started with the secondOwner configuration, and the ingest route");
+  }
+  const instance = connectionOf(run, first.source, "second-owner-notes", "secondOwner");
+  if (instance === undefined) {
+    throw stop.control("seed", "The launcher values the kit's connection handle for the second owner names (parameters.connectionAliases)");
+  }
+  const sent = await callRoute({ ...ingest, as: "secondOwner" as const }, {
+    ...baseValues(run),
+    source: first.source,
+    sourceAlias: run.parameters.sourceAliases?.[first.source] ?? first.source,
+    stream: first.stream,
+    instance,
+    instanceId: instance,
+    records: [{ id: SECOND_OWNER_RECORD, key: SECOND_OWNER_RECORD, emittedAt: "2026-03-01T00:00:00Z", data: { ...first.record.data, id: SECOND_OWNER_RECORD } }],
+  }, context);
+  if (sent.reply.status < 200 || sent.reply.status > 299) {
+    throw stop.fixture("second-owner-record", `A record the second owner wrote through the ingest route (it answered ${sent.reply.status})`);
+  }
+  return token;
+}
+
+/**
+ * The opener the resources family offers as `openSharedOwnerServer`: a second instance of the kit's launcher, started with
+ * its `secondOwner` configuration, so that one server holds two owners. The run's own server is not touched.
+ */
+export function sharedOwnerServerOpener(options: {
+  readonly channel: OtherOwnerChannel | undefined;
+  readonly queryBase: string;
+  readonly run: KitRun;
+  readonly seed: (server: KitRun, queryBase: string) => Promise<SeededFirstOwner>;
+}): () => Promise<SharedOwnerServer | null> {
+  const { channel, queryBase, run, seed } = options;
+  const path = new URL(queryBase).pathname.replace(/\/+$/u, "");
+  return async () => {
+    if (channel === undefined || !(await channel.abilities()).secondInstance) return null;
+    const server = await channel.secondInstance({ configuration: { secondOwner: true } });
+    try {
+      const sharedRun = secondRunOf(run, server);
+      const root = sharedRun.bases.rs ?? sharedRun.bases.as;
+      if (root === undefined) throw stop.control("second-instance", "the shared server's resource server address in its context");
+      const base = `${root.replace(/\/+$/u, "")}${path}`;
+      const first = await seed(sharedRun, base);
+      const secondToken = await writeAsSecondOwner(sharedRun, first);
+      return {
+        queryBase: base,
+        stream: first.stream,
+        owners: [
+          { ownerToken: first.ownerToken, recordId: first.record.id },
+          { ownerToken: secondToken, recordId: SECOND_OWNER_RECORD },
+        ],
+        close: async () => void (await server.stop()),
+      };
+    } catch (error) {
+      await server.stop().catch(() => undefined);
+      throw error;
+    }
+  };
+}
+
+/** Whether a kit's servers hold several owners and its launcher can start one with two. */
+export function sharesServerBetweenOwners(parameters: KitRun["parameters"]): boolean {
+  return (
+    parameters.ownerSubjects !== "single" &&
+    parameters.identities?.secondOwner !== undefined &&
+    parameters.configurations?.builds.includes("secondOwner") === true &&
+    parameters.routes?.ingest !== undefined
+  );
 }
 
 /**

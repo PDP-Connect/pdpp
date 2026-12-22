@@ -1183,6 +1183,11 @@
               "second": {
                 "type": "string",
                 "minLength": 1
+              },
+              "secondOwner": {
+                "description": "The handle of the connection that identities.secondOwner has for this source on a server started with the secondOwner configuration.",
+                "type": "string",
+                "minLength": 1
               }
             }
           }

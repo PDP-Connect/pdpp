@@ -1007,7 +1007,11 @@ for naming a connection: it must not name any value used as an identity credenti
 credential is never sent as a connection id. A name starts with a letter (`[A-Z][A-Z0-9_]*`); an alias that still
 contains `${` after filling, or is empty, is refused. Without an entry the suite uses its own handle. For the fixture
 source of a multi-instance product the suite writes two connections; the value may then be `{ "first": ..., "second": ... }`,
-and a plain value names the first connection only (the second keeps the suite's own handle).
+and a plain value names the first connection only (the second keeps the suite's own handle). A third member, `secondOwner`,
+names the connection that `identities.secondOwner` has for that source on a server started with the `secondOwner`
+configuration. A kit that builds that configuration and does not state `ownerSubjects: "single"` gets the owner isolation
+cases measured inside one server: the suite starts a throwaway server with both owners, writes one record as the second owner
+with the `ingest` route, and reads as each owner. Without `secondOwner` in the entry the suite writes under its own handle.
 A product may serve a different handle in its rows than it accepts for writing. For a seeded connection, `{instance}` in
 `ingest`, `instanceRegister`, `instanceDisconnect`, and `instanceDelete` uses the applicable `connectionAliases` handle (or the served
 handle when no alias is set), while `{instanceId}` in these controls continues to identify the served row.

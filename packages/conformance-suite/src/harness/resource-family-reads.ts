@@ -77,6 +77,8 @@ export interface ResourceKitParts {
   /** A product that serves one owner per server (the kit's `ownerSubjects`), and the second server the run starts for it. */
   readonly ownerSubjects?: ResourcesFamily["ownerSubjects"];
   readonly openOtherOwnerServer?: ResourcesFamily["openOtherOwnerServer"];
+  /** A product that serves several owners on one server: a second server the run starts with two of them. */
+  readonly openSharedOwnerServer?: ResourcesFamily["openSharedOwnerServer"];
   /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
   readonly introspection?: ResourcesFamily["introspection"];
   /** The co-located observation of a bearer's lifetime, given the family it reads through (kit/local-lifetime.ts). */
@@ -242,6 +244,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
     ...(kit?.ownerSubjects && { ownerSubjects: kit.ownerSubjects }),
     ...(kit?.openOtherOwnerServer && { openOtherOwnerServer: kit.openOtherOwnerServer }),
+    ...(kit?.openSharedOwnerServer && { openSharedOwnerServer: kit.openSharedOwnerServer }),
     ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.coreOnlyDeployment && {
