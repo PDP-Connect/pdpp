@@ -511,7 +511,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     // A product that validates the callback when the owner opens the request shows its refusal there. It counts only with
     // the code and status the page reports, and only while the browser never left the product.
     const shown = left ? undefined : refusedReviewNotes.get(unregistered)?.notice;
-    const refusedOnPage = shown?.code === "invalid_request" && shown.status !== undefined ? [{ status: shown.status, decodedDecision: true as const }] : [];
+    const refusedOnPage = shown?.code === "invalid_request" && shown.status !== undefined && shown.status >= 400 ? [{ status: shown.status, decodedDecision: true as const }] : [];
     return [
       {
         entry: "pushed-request",

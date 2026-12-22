@@ -307,6 +307,14 @@ const originOf = (url: string) => {
   }
 };
 
+/** Which kind of place an undeclared address is, without quoting it: the product chose it, and it can carry a private name. */
+const placeOf = (url: string): string => {
+  if (originOf(url) === "null" || originOf(url) === "(not an address)") return "a blank page or the browser's own error page";
+  const parsed = new URL(url);
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+  return loopback && parsed.pathname === "/callback" ? "a callback of the suite's own app" : loopback ? "another address of this machine" : "another site";
+};
+
 /** Whether the browser is on an origin the product declared. The suite types and clicks nowhere else. */
 function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
   try {
@@ -733,7 +741,7 @@ async function playOwnerInner(options: {
       if (returned()) return { kind: "returned", ...(await record()) };
       return stuck(
         addressOf(url),
-        "The browser is not on an origin the product declared. No command ran and no secret was typed there."
+        `The browser is not on an origin the product declared. No command ran and no secret was typed there. It was on ${placeOf(url)}.`
       );
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));

@@ -206,12 +206,14 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     names.length > 0 && names.length === new Set(names).size,
     reason.fixture("nonempty-complete-stream-inventory", "A nonempty complete stream inventory.")
   );
+  // A stream the suite fills only while other cases run has no fixed inventory: it may be listed, and its walk is not judged.
+  const writtenLater = (family.fixture.ownerStreamsWrittenLater ?? []).filter((name) => !names.includes(name));
+  const listed = decodedStreamListReply(listing) ? dataOf(listing).map(({ name }) => String(name)) : [];
+  const unjudged = listed.filter((name) => writtenLater.includes(name));
   established(
     decodedStreamListReply(listing) &&
       isDeepStrictEqual(
-        dataOf(listing)
-          .map(({ name }) => String(name))
-          .sort(compareCodePoints),
+        listed.filter((name) => !writtenLater.includes(name)).sort(compareCodePoints),
         [...names].sort(compareCodePoints)
       ),
     reason.fixture(
@@ -280,7 +282,7 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     judgeInventoryWalks(seen, observations, finiteWindow);
   }
   seen.cite(
-    `Compared complete walks with an independent inventory of ${names.length} streams${finiteWindow ? " before and after advancing the retention clock" : " with no finite retention window"}.`
+    `Compared complete walks with an independent inventory of ${names.length} streams${unjudged.length > 0 ? ` (not judged, filled by the suite while other cases run: ${unjudged.join(", ")})` : ""}${finiteWindow ? " before and after advancing the retention clock" : " with no finite retention window"}.`
   );
   return seen.outcome();
 });

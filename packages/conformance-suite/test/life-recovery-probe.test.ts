@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { recoveryProbeFromKit, recoveryRows } from "../src/harness/families/flip-life-recovery-probe.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
+import { showsWord } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
@@ -239,3 +240,12 @@ for (const [name, shown, singlesOut] of [
     }
   });
 }
+
+it("finds a grant id on the page only as a word of its own", () => {
+  for (const id of ["grant-1.a", "g1", "urn:x:(1)/[2]"]) {
+    assert.equal(showsWord(`Access ${id}, given today`, id), true, id);
+    assert.equal(showsWord(`Access x${id}`, id), false, id);
+    assert.equal(showsWord(`Access ${id}-2`, id), false, id);
+  }
+  assert.equal(showsWord("grant-1xa", "grant-1.a"), false);
+});

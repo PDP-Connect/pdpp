@@ -33,6 +33,7 @@ export function resourceReadEndpoints({ resource, queryBase, protectedUrl }: Res
 /** What the suite built for itself from the product's kit: the seeded cast and its way to an owner's approval. */
 export interface ResourceKitParts {
   readonly beforeCase?: () => Promise<void>;
+  readonly afterCase?: ResourcesFamily["afterCase"];
   readonly submitRecord?: ResourcesFamily["submitRecord"];
   readonly controls?: ResourcesFamily["controls"];
   /** The controls the suite built from the product's declaration routes (resources-from-routes.ts). */
@@ -185,6 +186,7 @@ export async function resourceFamilyFromReads(
     limits: [],
     ...(kit?.controls && { controls: kit.controls }),
     ...((kit?.beforeCase || ownerCredential) && { beforeCase }),
+    ...(kit?.afterCase && { afterCase: kit.afterCase }),
     ...(kit?.declarationControls?.publishTimeRevision && { publishTimeRevision: kit.declarationControls.publishTimeRevision }),
     ...(kit?.declarationControls?.publishPreset && { publishPreset: kit.declarationControls.publishPreset }),
     ...(kit?.grantFromPreset && { grantFromPreset: kit.grantFromPreset }),

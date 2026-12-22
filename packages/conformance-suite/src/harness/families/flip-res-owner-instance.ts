@@ -23,6 +23,8 @@ export interface OwnerInstanceControl {
   readonly disconnectOwnerInstance: NonNullable<ResourcesFamily["disconnectOwnerInstance"]>;
   /** Put every connection a case ended back, with the records the seed gave it. A no-op when none was ended. */
   readonly restore: () => Promise<void>;
+  /** `restore`, while a connection a case ended is not back yet; undefined otherwise. */
+  readonly owed: () => (() => Promise<void>) | undefined;
 }
 
 /** Undefined unless the kit declares both routes: an ending the suite cannot undo is not offered (the member's own rule). */
@@ -66,10 +68,10 @@ export function ownerInstanceControl(options: {
   const restore = async (): Promise<void> => {
     if (retires) {
       if (copy === undefined) return;
-      const held = copy;
+      // Forgotten only once the store is back: a restore that failed is still owed.
+      await options.wholeStore?.()?.restore(copy);
       copy = undefined;
       ended.clear();
-      await options.wholeStore?.()?.restore(held);
       return;
     }
     for (const instanceId of [...ended]) {
@@ -96,5 +98,5 @@ export function ownerInstanceControl(options: {
     }
   };
 
-  return { disconnectOwnerInstance, restore };
+  return { disconnectOwnerInstance, restore, owed: () => (copy !== undefined || ended.size > 0 ? restore : undefined) };
 }

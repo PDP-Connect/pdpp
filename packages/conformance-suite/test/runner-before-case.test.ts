@@ -53,3 +53,26 @@ test("the runner restores a multi-record case's store once, before the case body
   );
   assert.deepEqual(calls, ["beforeCase", "run"]);
 });
+
+test("what a case still owes the shared store is done when it ends, before a case of another family", async () => {
+  const calls: string[] = [];
+  let ended = false;
+  const adapter = {
+    families: {
+      resources: { afterCase: () => (ended ? async () => { ended = false; calls.push("put back"); } : undefined) },
+      authorization: {},
+    },
+  } as never;
+  const pass = { outcome: "pass", evidence } as const;
+  const ends: FamilyCase<"resources"> = { ...caseOf(["4.6-5b"], calls), run: async () => { ended = true; calls.push("ended"); return pass; } };
+  const next = { ...caseOf(["4.6-5b"], calls), family: "authorization", run: async () => { calls.push(ended ? "broken store" : "seeded store"); return pass; } } as unknown as FamilyCase<"authorization">;
+  assert.equal((await runFamilyCase(ends, adapter)).outcome, "pass");
+  assert.equal((await runFamilyCase(next, adapter)).outcome, "pass");
+  assert.equal((await runFamilyCase(caseOf(["4.6-5b"], calls), adapter)).outcome, "pass");
+  assert.deepEqual(calls, ["ended", "put back", "seeded store", "run"]);
+});
+
+test("a store that could not be put back does not change the ended case's result", async () => {
+  const adapter = { families: { resources: { afterCase: () => () => Promise.reject(new Error("no restart")) } } } as never;
+  assert.equal((await runFamilyCase(caseOf(["4.6-5b"], []), adapter)).outcome, "pass");
+});

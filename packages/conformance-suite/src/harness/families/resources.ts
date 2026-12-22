@@ -701,6 +701,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * an expired attempt can use this boundary before starting a new one.
    */
   readonly beforeCase?: () => Promise<void>;
+  /**
+   * What the case that just ended still owes the store, when it changed something every other family depends on (an owner's
+   * connection it ended). Undefined when nothing is owed. The runner does the work before any other case starts.
+   */
+  readonly afterCase?: () => (() => Promise<void>) | undefined;
   /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
   readonly capturedLocalTokenValidation?: () => Promise<CapturedLocalTokenValidation | null>;
   /** What the store holds, as the adapter declares it. */
@@ -811,7 +816,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly withdrawStream?: (stream: string, withdrawn: boolean) => Promise<readonly string[] | null>;
   /**
    * End one of the owner's connections through the deployment's own owner route and return its answer. Offer it only
-   * on a disposable deployment: a connection ended this way is not restored.
+   * on a disposable deployment, with an `afterCase` that puts the connection back.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
   /**

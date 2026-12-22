@@ -54,10 +54,12 @@ import { startCaseTimeLimit } from "./case-time-limit.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import { controlCallsOf, withControlCallLog } from "./control-calls.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+import type { ResourcesFamily } from "./families/resources.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { withEvidenceRoutes } from "./http.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { ProductAnswer } from "./product-answer.ts";
+import { publishedFailure } from "./published-failure.ts";
 import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
@@ -220,6 +222,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
     let adoptionFailed = false;
+    let used: FamilyAdapters[Kind] | undefined;
     try {
       return await limit.within(async () => {
         if (testCase.receiptOnly) {
@@ -234,7 +237,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
           ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
           : undefined;
         await opened?.arrange?.();
-        const used = opened ? familyFrom(opened.adapter, testCase.family) : family;
+        used = opened ? familyFrom(opened.adapter, testCase.family) : family;
         if (!used) {
           throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
         }
@@ -252,6 +255,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
       throw error;
     } finally {
       limit.end();
+      if (!opened) await settleOwed(testCase.caseId, used);
       await closeDisposable(opened, adoptionFailed);
     }
   };
@@ -938,6 +942,24 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
         }
       : value;
   return { ...recorded, ...controlCallsOf(calls, restoreTimeline) };
+}
+
+/**
+ * Do what the ended case still owes the shared store (`ResourcesFamily.afterCase`), on a clock of its own: the case is
+ * already decided, and the next one, of any family, starts from the store as seeded. A failure stays owed: it is said here and
+ * tried again before the next resources case.
+ */
+async function settleOwed(caseId: string, family: object | undefined): Promise<void> {
+  const owed = family && "afterCase" in family && typeof family.afterCase === "function" ? (family as Pick<ResourcesFamily, "afterCase">).afterCase?.() : undefined;
+  if (!owed) return;
+  const limit = startCaseTimeLimit(`${caseId}#put-back`, undefined, "family");
+  try {
+    await limit.within(owed);
+  } catch (error) {
+    process.stderr.write(`the store was not put back after ${caseId}: ${publishedFailure(error)}\n`);
+  } finally {
+    limit.end();
+  }
 }
 
 async function closeDisposable(opened: { close: () => Promise<void> } | undefined, adoptionFailed: boolean): Promise<void> {

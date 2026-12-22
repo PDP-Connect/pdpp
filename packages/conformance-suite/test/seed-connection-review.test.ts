@@ -179,8 +179,9 @@ it("disconnects with a mint alone, then registers and restores records using min
   for (const _attempt of [1, 2]) {
     assert.equal((await control.disconnectOwnerInstance("c-1")).status, 200);
     assert.equal(connected, false);
-    await control.restore();
+    await control.owed()?.();
     assert.equal(connected, true);
+    assert.equal(control.owed(), undefined);
   }
   const cycle = [
     "POST /api/owner-token Bearer boot",

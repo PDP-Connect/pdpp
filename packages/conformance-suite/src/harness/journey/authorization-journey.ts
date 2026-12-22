@@ -138,6 +138,20 @@ export interface RefusedAuthorization {
   readonly ran?: readonly RanTask[];
 }
 
+/** The page's visible text, then the labels, titles and field values its elements carry. */
+const PAGE_WORDS = `(() => {
+  if (!document.body) return "";
+  const said = [...document.body.querySelectorAll("[aria-label], [title], [alt], input:not([type=hidden]), textarea")]
+    .flatMap((el) => [el.getAttribute("aria-label"), el.getAttribute("title"), el.getAttribute("alt"), el.value])
+    .filter((word) => typeof word === "string" && word !== "");
+  return [document.body.innerText, ...said].join("\\n");
+})()`;
+
+/** Whether the text holds the value as a word of its own: an id inside a longer id or number is not that id. */
+export function showsWord(text: string, value: string): boolean {
+  return new RegExp(`(?<![\\w-])${value.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&")}(?![\\w-])`, "u").test(text);
+}
+
 /**
  * A named kit callback was registered before the run. Never replace that
  * exact loopback address with a dynamically assigned listener.
@@ -483,8 +497,12 @@ export class AuthorizationJourney {
       }
       const arrivedBefore = this.arrivalLog.length;
       const arrival = () => this.callbackSince(arrivedBefore, opened.callback);
-      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, () => arrival() !== undefined, choice);
+      const played = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, () => arrival() !== undefined, choice);
       const arrivalUrl = arrival();
+      // A decision that ended away from the product's pages with no accepted answer says what the callback did receive.
+      const outcome = played.kind === "stuck" && arrivalUrl === undefined && opened.callback !== undefined && !declaredOrigins(this.run).has(played.finalOrigin)
+        ? { ...played, reason: `${played.reason} ${arrivalSummary(this.arrivalLog.slice(arrivedBefore), opened.callback)}` }
+        : played;
       if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
       return { outcome, ...(arrivalUrl !== undefined && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
     });
@@ -549,11 +567,11 @@ export class AuthorizationJourney {
     return next;
   }
 
-  /** Which of these values the page's visible text contains. */
+  /** Which of these values the page shows as whole words, in its visible text or in what it gives a screen reader or a field. */
   async valuesShown(values: readonly string[]): Promise<readonly string[]> {
     const page = await this.page();
-    const text = await page.evaluate<string>("document.body ? document.body.innerText : ''");
-    return values.filter((value) => text.includes(value));
+    const text = await page.evaluate<string>(PAGE_WORDS);
+    return values.filter((value) => showsWord(text, value));
   }
 
   /** The OAuth error the product's page is showing in the browser, when it shows one. */

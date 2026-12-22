@@ -914,6 +914,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.controls && { controls: seeded.controls }),
               ...(seeded.declarationControls && { declarationControls: seeded.declarationControls }),
               ...(seeded.restore && { beforeCase: seeded.restore }),
+              ...(seeded.putBack && { afterCase: seeded.putBack }),
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
@@ -1339,7 +1340,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, putBack: ownerInstance?.owed };
     } catch (error) {
       return {
         controls: undefined,
@@ -1347,6 +1348,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         restore: undefined,
         submitRecord: undefined,
         disconnectOwnerInstance: undefined,
+        putBack: undefined,
         ownerReadScope: undefined,
         fixture: undefined,
         // A stop or the product's own answer is kept as it is; anything else is the suite's own fault, said so.
