@@ -833,6 +833,16 @@ const HELD_WORDING = [
 
 type ReviewRows = readonly DisclosureStatement[];
 
+/** Rejudge the same observed words without the kit's list; only evidence provenance can change. */
+function suiteOnlyReviewRows(rows: ReviewRows): ReviewRows {
+  return rows.map(({ facet, language, text }) => ({ ...(facet === undefined ? {} : { facet }), language, text }));
+}
+
+function recognisedWordingOutcome(wording: ReviewWording, suiteWording: ReviewWording, topic: string, source?: string) {
+  return reviewWordingOutcome(wording, topic, source, wording === "affirmative" && suiteWording !== "affirmative"
+    ? "deployer-template" : "suite");
+}
+
 const normalizeReview = (wording: string) => wording.trim().replaceAll(/\s+/gu, " ").replaceAll("’", "'");
 const englishReview = ({ language }: DisclosureStatement) => language?.split("-")[0]?.toLowerCase() === "en";
 const REVIEW_SENTENCE = /(?<=[.!?])\s+/u;
@@ -3139,11 +3149,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "Captured rendered owner disclosure for the grant without a retention limit"
           )
         );
+        const suiteLimitedRows = suiteOnlyReviewRows(limitedRows);
+        const suiteUnlimitedRows = suiteOnlyReviewRows(unlimitedRows);
+        const suiteLimited = limitedRetentionWording(suiteLimitedRows);
+        const suiteUnlimited = unlimitedRetentionWording(suiteUnlimitedRows);
         const limitedWording = limitedRetentionWording(limitedRows);
         const unlimitedWording = unlimitedRetentionWording(unlimitedRows);
         const held = HELD_WORDING.map((rule) => {
           const reviewed = rule.facet === "outage-keeps-indefinitely" ? [unlimitedRows] : [limitedRows, unlimitedRows];
-          return { rule, wording: combineWording(reviewed.map((rows) => heldFacet(rows, rule))) };
+          return { rule, wording: combineWording(reviewed.map((rows) => heldFacet(rows, rule))),
+            suiteWording: combineWording(reviewed.map((rows) => heldFacet(suiteOnlyReviewRows(rows), rule))) };
         });
         const heldSummary = combineWording([
           ...held.map(({ wording }) => wording),
@@ -3152,31 +3167,38 @@ export const AUTHORIZATION_REVIEW_CASES = [
           unlimitedWording.stated,
           unlimitedWording.decline,
         ]);
+        const suiteSummary = combineWording([
+          ...held.map(({ suiteWording }) => suiteWording), suiteLimited.duration, suiteLimited.disposal,
+          suiteUnlimited.stated, suiteUnlimited.decline,
+        ]);
         return {
           byRecord: {
-            "AS-45": reviewWordingOutcome(
-              heldSummary,
+            "AS-45": recognisedWordingOutcome(
+              heldSummary, suiteSummary,
               "post-ending data use, erasure and the applicable retention terms"
             ),
             // The section must convey what happens, not merely carry a familiar facet label.
-            "6.R1286-1": reviewWordingOutcome(heldSummary, "what happens to held data after the grant ends"),
+            "6.R1286-1": recognisedWordingOutcome(heldSummary, suiteSummary, "what happens to held data after the grant ends"),
             ...Object.fromEntries(
-              held.map(({ rule, wording }) => [rule.record, reviewWordingOutcome(wording, rule.topic)])
+              held.map(({ rule, wording, suiteWording }) => [rule.record, recognisedWordingOutcome(wording, suiteWording, rule.topic)])
             ),
             // Core 6.R1290-1: a stated retention limit, or no stated limit with keeping until a deletion request.
-            "6.R1290-1": reviewWordingOutcome(
+            "6.R1290-1": recognisedWordingOutcome(
               combineWording([limitedWording.duration, limitedWording.disposal, unlimitedWording.stated]),
+              combineWording([suiteLimited.duration, suiteLimited.disposal, suiteUnlimited.stated]),
               "the stated retention limit or keeping until a deletion request when no limit is stated"
             ),
             // Core 6.R1298-1: the owner can decline a grant that states no retention limit, and a stated limit bounds keeping.
-            "6.R1298-1": reviewWordingOutcome(
+            "6.R1298-1": recognisedWordingOutcome(
               combineWording([limitedWording.duration, unlimitedWording.decline]),
+              combineWording([suiteLimited.duration, suiteUnlimited.decline]),
               "the retention limit binding the app and the owner's ability to decline a grant that states no limit"
             ),
             // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it in an example); the AS cannot know
             // whether the app offers deletion, so both reviews state it, and both clauses are adjudicated in full.
-            "6.R1299-1": reviewWordingOutcome(
+            "6.R1299-1": recognisedWordingOutcome(
               combineWording([deletionInstructionWording(limitedRows), deletionInstructionWording(unlimitedRows)]),
+              combineWording([deletionInstructionWording(suiteLimitedRows), deletionInstructionWording(suiteUnlimitedRows)]),
               "that, if the client offers deletion, choosing it inside the client binds it at once as an instruction, not instant physical deletion"
             ),
           },
@@ -3595,15 +3617,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ),
         };
         const restriction = rows
-          ? reviewWordingOutcome(
-              recipientWording(rows),
+          ? recognisedWordingOutcome(
+              recipientWording(rows), recipientWording(suiteOnlyReviewRows(rows)),
               "that ordinary access confers no independent-recipient disclosure authority",
               reviewSource
             )
           : noReview;
         const processors = rows
-          ? reviewWordingOutcome(
-              processorWording(rows),
+          ? recognisedWordingOutcome(
+              processorWording(rows), processorWording(suiteOnlyReviewRows(rows)),
               "the distinction for processors acting on the app's behalf",
               reviewSource
             )

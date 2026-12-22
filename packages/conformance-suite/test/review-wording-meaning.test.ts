@@ -151,6 +151,24 @@ const HELD_RECORDS = [
   "6.R1297-1",
   "6.R1298-1",
 ];
+test("a pass names template dependence only when the suite cannot recognise the same words itself", async () => {
+  const suffix = "Recognised from the wording list that the kit supplies, not from the suite's own.";
+  const check = (wording: string) => observe(HELD, (review) => {
+    assert.ok(review.shown);
+    const limited = (review.shown.disclosureStatements ?? []).some(({ facet }) => facet === "retention-limit-bounds");
+    const rows = firstProductRows(limited, {}).map((entry) => entry.facet === "deletion-any-time"
+      ? { ...entry, text: wording, tested: [wording], recognisedBy: "deployer-template" as const }
+      : entry);
+    return { ...review, shown: { ...review.shown, disclosureStatements: rows } };
+  });
+  const templateOnly = resultFor(await check("The kit's registered deletion phrase."), "6.R1291-1");
+  assert.equal(templateOnly.outcome, "pass");
+  assert.ok(JSON.stringify(templateOnly).includes(suffix));
+  const both = resultFor(await check(FIRST_PRODUCT["deletion-any-time"] as string), "6.R1291-1");
+  assert.equal(both.outcome, "pass");
+  assert.ok(!JSON.stringify(both).includes(suffix));
+});
+
 
 test("The first product's final review wording passes every held-data duty, the two-fact ones included", async () => {
   const results = await held();

@@ -34,6 +34,16 @@ describe("the statements read from the final review", () => {
     ]);
   });
 
+  it("tags a kit-listed statement as deployer-template evidence", () => {
+    const text = "You can ask for deletion at any time.";
+    const statements = disclosureStatementsOf(declaration, { held: { found: true, text } }, {
+      language: "en", accepted: { "deletion-any-time": [text] }, contradicting: {},
+      preventionClaims: [], nonPreventionClaims: [], retention: [],
+    });
+    assert.equal(statements?.[0]?.recognisedBy, "deployer-template");
+    assert.deepEqual(statements?.[0]?.tested, [text]);
+  });
+
   it("reports an observed absence as an empty list when the page was read and no region was shown", () => {
     assert.deepEqual(disclosureStatementsOf(declaration, { held: { found: false } }), []);
   });
