@@ -10,6 +10,7 @@
 
 import { publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
+import { containsFinalReviewMarker } from "./final-review-marker.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
 export type PageCommand =
@@ -620,6 +621,10 @@ export async function runCommands(
   beforeFinalClick?: () => Promise<string>,
   decisionReturned?: () => boolean,
 ): Promise<void> {
+  // An unsplit script must never play any part of a choice marked for a separate final review.
+  if (containsFinalReviewMarker(commands)) {
+    throw new SuiteStepError("A final-review marker requires a separate final review before running this task.");
+  }
   let settled = false;
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
