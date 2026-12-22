@@ -724,7 +724,7 @@ async function servedOwnAuthorizationServer(
     },
     {
       source: `GET ${metadataUrl}`,
-      observation: `That authorization server's metadata, served from the same origin, answered HTTP 200 with issuer ${listed[0]}: the one process serves both roles and names no other authorization server.`,
+      observation: `That authorization server's metadata, served from the same origin, answered HTTP 200 with issuer ${listed[0]}, and names no other authorization server.`,
     },
   ];
 }
@@ -781,7 +781,7 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
           ...own.evidence,
           {
             source,
-            observation: `From its start until it had served an unrevoked client grant and refused a revoked one, that process connected to nothing but its own two listeners (DNS excepted; ${all.length} connections to itself), so no other server decided about either token.`,
+            observation: `From its start until it had served an unrevoked client grant and refused a revoked one, that process connected to nothing but its own two listeners (DNS and the run's own client-document host excepted; ${all.length} connections to itself), so no other server decided about either token.`,
           },
         ],
       };
@@ -798,7 +798,7 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
         {
           source,
           observation:
-            "While the server served an unrevoked client grant and refused a revoked one, its process opened no outbound connection (DNS excepted), so it asked no introspection endpoint.",
+            "While the server served an unrevoked client grant and refused a revoked one, its process opened no new outbound connection (DNS and the run's own client-document host excepted). With its metadata, which names no other authorization server, this agrees with the co-location the product declares. A connection opened before these reads would not show.",
         },
       ],
     };

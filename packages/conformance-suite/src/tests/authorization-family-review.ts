@@ -844,10 +844,19 @@ function suiteOnlyReviewRows(rows: ReviewRows): ReviewRows {
   return rows.map(({ facet, language, text }) => ({ ...(facet === undefined ? {} : { facet }), language, text }));
 }
 
-/** The words each review shows about `facets`, as a signer reads them. Words that both reviews share are written once. */
+/**
+ * What a signer reads: the words the kit files under `facets`, and then everything else each review shows about held data
+ * and recipients. A qualifier that the kit files elsewhere, or does not file at all, is then in front of the signer too.
+ */
 function wordsAbout(reviews: readonly ReviewRows[], facets: readonly DisclosureFacet[]): string {
-  const words = reviews.flatMap((rows) => rows.filter(({ facet }) => facet !== undefined && facets.includes(facet)).map(({ text }) => text.trim()));
-  return [...new Set(words)].filter(Boolean).join("\n");
+  const about = ({ facet }: DisclosureStatement) => facet !== undefined && facets.includes(facet);
+  const lines = (rows: ReviewRows) => [...new Set(rows.map(({ text }) => text.trim()))].filter(Boolean).join("\n");
+  return reviews.map((rows, index) => [
+    `Review ${index + 1} of ${reviews.length}:`,
+    lines(rows.filter(about)),
+    "The rest of what this review shows about held data and recipients:",
+    lines(rows.filter((row) => !about(row))),
+  ].join("\n")).join("\n\n");
 }
 
 /**

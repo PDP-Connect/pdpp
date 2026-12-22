@@ -8,7 +8,7 @@ import { judgeCapturedOwnerScope } from "../harness/resource-read-provenance.ts"
 import { withReferenceReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
 function ownerReferenceRecord(testCase: ConformanceCase): ConformanceCase {
@@ -117,6 +117,10 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
       }
       const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld, words } = transaction.disclosure;
+      if (words && !(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
+        return notRun(reason.input(INPUT.review("owner-review-wording"),
+          "The review shows words about the record's identifiers that the kit's patterns do not match, so a person has to read them."));
+      }
       if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
         return fail(
           "Owner review omitted the fixture record identifier or its availability outside the data projection."

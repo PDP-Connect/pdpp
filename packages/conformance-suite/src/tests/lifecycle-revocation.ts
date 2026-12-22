@@ -707,16 +707,10 @@ export function judgeInRequestOrdering(allSamples: readonly InRequestSample[]): 
   if (Math.max(...before) > Math.min(...after)) {
     return sweepRemainder(samples, SWEEP_ORDER_STATEMENT);
   }
-  // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies. A sweep
-  // samples, so the published pass says how finely: a reader sees the gap in which a split would not have been seen.
+  // Kills on both sides of the commit and none between them show no wrong order, but a sweep samples: a split that began
+  // and ended between two kills would not have been seen. That remainder is the implementer's statement as well.
   const [last, first] = [Math.max(...before), Math.min(...after)];
-  return {
-    outcome: "pass",
-    observation: {
-      kind: "adapter-observed",
-      provenanceNote: `Sampled: ${inside.length} kills landed inside the request. It was untouched up to ${last} ms and complete from ${first} ms, and no kill found the family ended without its disposition. A split that began and ended between two kills would not have been seen.`,
-    },
-  };
+  return sweepRemainder(samples, `${SWEEP_ORDER_STATEMENT} The family was untouched up to ${last} ms and complete from ${first} ms, and no kill found it ended without its disposition.`);
 }
 
 /**

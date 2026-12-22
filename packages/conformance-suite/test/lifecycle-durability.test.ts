@@ -442,10 +442,10 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   }
   // The bound records state the build comparison, not the case's note that its replies may describe a fixture, and
   // carry the isolated-control label of the kills they rest on.
-  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
-    assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
-  }
-  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+  assert.match(JSON.stringify(equal["S10-revocation-16"]), EQUAL_BUILD_NOTE, JSON.stringify(equal["S10-revocation-16"]));
+  // The order between two kills is not observed, so S10-revocation-17 waits for the implementer's statement.
+  assert.match(JSON.stringify(equal["S10-revocation-17"]), /"outcome":"not-verified","missingInput":"The AS's account that it records a conveyed disposition before/u);
+  for (const id of ["P4-7", "S10-revocation-16"]) {
     assert.match(
       JSON.stringify(equal[id]),
       /Isolated control: a throwaway server killed/u,
@@ -1183,10 +1183,13 @@ const killAt = (afterMs: number, answered: boolean, state: InRequestSample["stat
   detail: state,
 });
 
-it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of the commit decide, a split fails", () => {
+it("S10-revocation-16 and -17 on the in-request kills: kills on both sides decide retention and leave the order to a statement, a split fails", () => {
   const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete"), killAt(160, true, "complete")];
-  assert.equal(judgeInRequestOrdering(straddled).outcome, "pass");
-  assert.match(judgeInRequestOrdering(straddled).observation?.provenanceNote ?? "", /Sampled: \d+ kills landed inside the request\..*would not have been seen/u);
+  // A sweep samples: what it saw of the order is kept, and the order between two kills is the implementer's statement.
+  const sampled = judgeInRequestOrdering(straddled);
+  assert.ok(sampled.outcome === "not-run" && "observedPass" in sampled && sampled.observedPass, JSON.stringify(sampled));
+  assert.equal(sampled.reason.code, "input:statement-list");
+  assert.match(sampled.reason.text, /untouched up to 0 ms and complete from 5 ms/u);
   assert.equal(judgeInRequestRetention(straddled).outcome, "pass");
   // Every kill before the request took effect, or every answer already sent: no kill landed inside, nothing decided.
   const early = [killAt(0, false, "untouched"), killAt(5, false, "untouched")];

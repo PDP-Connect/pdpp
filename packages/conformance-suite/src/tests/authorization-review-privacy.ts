@@ -262,12 +262,12 @@ export function compareBeyondControl(control: TranscriptControl, a: Authorizatio
   return compareWithControl(a, b, control);
 }
 
-/** `prompt` and `login_hint` with their values, plain or percent-encoded inside another URL. */
-const PROBE_PARAMETERS = /(?:[?&]|%(?:25)*(?:26|3F))(?:prompt|login_hint)(?:=|%(?:25)*3D)(?:(?!%(?:25)*26)[^&\s;"'])*/giu;
+/** The probe's own `prompt=none` and its `login_hint`, plain or percent-encoded inside another URL. */
+const PROBE_PARAMETERS = /(?:&|%(?:25)*26)(?:prompt(?:=|%(?:25)*3D)none(?=&|%(?:25)*26|#|$)|login_hint(?:=|%(?:25)*3D)(?:(?!%(?:25)*26)[^&#\s])*)/giu;
 
-/** A redirect that repeats the request's own query repeats the probe's two parameters; that echo is not a decision. */
+/** A redirect that repeats the request's own query repeats the probe's two parameters; that echo is not a decision. No other header is changed. */
 function withoutProbeParameters(capture: AuthorizationPrivacyTranscript): AuthorizationPrivacyTranscript {
-  const headers = Object.fromEntries(Object.entries(capture.headers).map(([name, value]) => [name, value.replace(PROBE_PARAMETERS, "")]));
+  const headers = Object.fromEntries(Object.entries(capture.headers).map(([name, value]) => [name, name.toLowerCase() === "location" ? value.replace(PROBE_PARAMETERS, "") : value]));
   return { ...capture, headers };
 }
 

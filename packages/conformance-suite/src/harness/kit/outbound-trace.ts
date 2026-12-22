@@ -16,9 +16,12 @@ export interface Connect {
   readonly port: number;
 }
 
+const HTTPS_PORT = 443;
+
 /** The connections not made to one of `documentHostAddresses`. */
 export function withoutDocumentHost(connects: readonly Connect[], documentHostAddresses: ReadonlySet<string>): readonly Connect[] {
-  return connects.filter(({ address }) => !documentHostAddresses.has(address));
+  // Published documents are fetched over HTTPS; a connection to another port of a shared address still counts.
+  return connects.filter(({ address, port }) => !(documentHostAddresses.has(address) && port === HTTPS_PORT));
 }
 
 /** The addresses of the host the run publishes client documents on; empty when the run has none. */
