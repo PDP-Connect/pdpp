@@ -1299,6 +1299,12 @@ async function withObservedLogoHost(
   }
 }
 
+/** The second page can settle what the first leaves open. It never sets a violation aside, and never hides its own. */
+export function unapprovedLogoOnEitherPage(shown: AssertionOutcome, observedHost: AssertionOutcome | undefined): AssertionOutcome {
+  if (shown.outcome === "fail" || observedHost === undefined) return shown;
+  return observedHost.outcome === "fail" || shown.outcome === "not-run" ? observedHost : shown;
+}
+
 /** Join AS-7a's independent visual, trust and semantic observations. */
 export function requesterDisplayVerdict(
   html: Parameters<typeof unapprovedLogoVerdict>[0],
@@ -2731,7 +2737,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ),
           policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel, review.categoryTexts),
         ]),
-        "6.R1034-2": observedLogo ?? unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
+        // The page with the public address and the page with the suite's own address: a violation on either one decides.
+        "6.R1034-2": unapprovedLogoOnEitherPage(unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace), observedLogo),
         "AS-7d": retainedLinksVerdict({
           html: review.renderedHtml,
           supplied: suppliedLinks,

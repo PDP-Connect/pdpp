@@ -105,7 +105,7 @@ import type { IntrospectedIssuance } from "../harness/separated-introspection.ts
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Evidence } from "../report/result.ts";
 import { observeBoundTopology } from "../harness/kit/topology-evidence.ts";
-import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
+import { type ApplicabilityDeclarations, validTopologyEvidence } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { AbsenceProbeRow } from "../harness/absence-probes.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
@@ -354,18 +354,25 @@ export class HttpTargetAdapter implements TargetAdapter {
   private checkedDiscoveryTopology?: Awaited<ReturnType<typeof observeBoundTopology>>;
   private checkedDiscoveryUrl?: string;
 
-  private async observeTopology(): Promise<void> {
-    const kit = this.config.kit;
-    const declaration = this.config.declaration;
-    if (!(kit && declaration && this.roles.includes("authorization-server") && this.roles.includes("resource-server"))) return;
-    const metadataIssuer = kit.bases.as ?? this.baseUrl;
+  /** The two discovery documents, and the process behind them, as the running instance shows them now. */
+  private async boundTopology(): ReturnType<typeof observeBoundTopology> {
+    const metadataIssuer = this.config.kit?.bases.as ?? this.baseUrl;
     const authorizationServerUrl = rfc8414MetadataUrl(metadataIssuer);
-    if (!authorizationServerUrl) return;
-    const topology = await observeBoundTopology({
+    if (!authorizationServerUrl) return undefined;
+    return await observeBoundTopology({
       authorizationServerUrl,
       authorizationServerIssuer: metadataIssuer,
       resourceServerUrl: new URL(this.wellKnownPath ?? "/.well-known/oauth-protected-resource", this.baseUrl).href,
     });
+  }
+
+  private async observeTopology(): Promise<void> {
+    const kit = this.config.kit;
+    const declaration = this.config.declaration;
+    if (!(kit && declaration && this.roles.includes("authorization-server") && this.roles.includes("resource-server"))) return;
+    const authorizationServerUrl = rfc8414MetadataUrl(kit.bases.as ?? this.baseUrl);
+    if (!authorizationServerUrl) return;
+    const topology = await this.boundTopology();
     this.checkedDiscoveryTopology = topology;
     this.checkedDiscoveryUrl = authorizationServerUrl;
     // The declaration's word for two servers is "separate" (adapter-declaration-3).
@@ -652,6 +659,15 @@ export class HttpTargetAdapter implements TargetAdapter {
             // The suite's own log (not a verdict): which connections the trace saw, so a refused measurement can be read.
             if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
             return counted;
+          },
+          ownListeners: async () => {
+            await trace();
+            const topology = await this.boundTopology();
+            const ports = [kit.bases.as, kit.bases.rs].map((base) => Number(URL.parse(base ?? "")?.port));
+            const evidence = topology?.state === "co-located" && topology.evidence.every(({ kind }) => kind === "observed-process")
+              ? validTopologyEvidence(topology.evidence, "co-located")
+              : undefined;
+            return evidence && ports.every((port) => port > 0) ? { ports, evidence } : undefined;
           },
         };
       }

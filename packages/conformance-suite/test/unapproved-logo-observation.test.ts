@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requesterDisplayVerdict, unapprovedLogoVerdict } from "../src/tests/authorization-family-review.ts";
+import { requesterDisplayVerdict, unapprovedLogoOnEitherPage, unapprovedLogoVerdict } from "../src/tests/authorization-family-review.ts";
 import { witnessedLogoHostHits } from "../src/harness/logo-host-recorder.ts";
 
 const logo = "https://fixture.invalid/logo.png";
@@ -67,4 +67,17 @@ test("a server's own monogram image under a denied policy is not a failure, and 
   // A logo told apart by its query is not every address under the same path, nor is one at the root of its origin.
   assert.notEqual(unapprovedLogoVerdict(page, `${logo}?id=1`, { ...trace, requestedUrls: [`${logo}?id=2`] }).outcome, "fail");
   assert.notEqual(unapprovedLogoVerdict(page, "https://fixture.invalid/", { ...trace, requestedUrls: ["https://fixture.invalid/?a=1"] }).outcome, "fail");
+});
+
+test("a violation on either consent page decides, and the second page only settles what the first leaves open", () => {
+  const clean = unapprovedLogoVerdict(page, logo, trace);
+  const violation = unapprovedLogoVerdict(page, logo, { ...trace, requestedUrls: [logo] });
+  const open = unapprovedLogoVerdict(page, logo, undefined);
+  assert.deepEqual([clean.outcome, violation.outcome, open.outcome], ["pass", "fail", "not-run"]);
+  assert.equal(unapprovedLogoOnEitherPage(violation, clean).outcome, "fail");
+  assert.equal(unapprovedLogoOnEitherPage(clean, violation).outcome, "fail");
+  assert.equal(unapprovedLogoOnEitherPage(open, violation).outcome, "fail");
+  assert.equal(unapprovedLogoOnEitherPage(open, clean).outcome, "pass");
+  assert.equal(unapprovedLogoOnEitherPage(clean, open).outcome, "pass");
+  assert.equal(unapprovedLogoOnEitherPage(clean, undefined).outcome, "pass");
 });

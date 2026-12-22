@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Evidence } from "../../report/result.ts";
+import type { AssertionEvidence, Evidence } from "../../report/result.ts";
 import type { EvidenceProfileFixture, TargetEvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
@@ -432,6 +432,8 @@ export interface ResourceIntrospectionFacet {
   readonly outbound?: {
     readonly mark: () => Promise<number>;
     readonly since: (mark: number) => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[]>;
+    /** On the traced instance: the two listener ports the suite saw one process hold, with that observation. Undefined otherwise. */
+    readonly ownListeners?: () => Promise<{ readonly ports: readonly number[]; readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] } | undefined>;
   };
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */

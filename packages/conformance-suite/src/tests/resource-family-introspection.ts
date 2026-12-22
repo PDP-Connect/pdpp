@@ -38,7 +38,7 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
-import { observedConditionAbsent, oneProcessEvidence, topologyEvidence } from "./resource-topology-evidence.ts";
+import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const TRAILING_SLASH = /\/$/u;
 const FORM = "application/x-www-form-urlencoded";
@@ -729,7 +729,13 @@ async function servedOwnAuthorizationServer(
   ];
 }
 
-const measuredColocation = new WeakMap<object, Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined>>();
+interface MeasuredCoLocation {
+  readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
+  /** The server connected to its own listener while it decided the reads: it may have asked itself about a token. */
+  readonly askedItself: boolean;
+}
+
+const measuredColocation = new WeakMap<object, Promise<MeasuredCoLocation | undefined>>();
 
 /** A connect to a name server is not a request to an authorization server. */
 const DNS_PORT = 53;
@@ -740,30 +746,62 @@ const DNS_PORT = 53;
  * bearer would have opened a connection. No connection (other than DNS) is the observation that the server resolves
  * tokens itself, so the duties that apply only to a separate authorization server's answer do not apply to it. Without
  * the trace, or with any connection, nothing is selected and the records keep their reason.
+ *
+ * A product may give its two roles one port each. Then the suite must also see, on the traced instance, one process hold
+ * both listeners, and that process may connect only to those two ports from the moment it starts. A process that only
+ * forwards to separate servers has to connect to them, so it never passes.
  */
-export function measuredCoLocation(family: ResourcesFamily): Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined> {
+export async function measuredCoLocation(family: ResourcesFamily): Promise<MeasuredCoLocation["evidence"] | undefined> {
+  return (await coLocationOf(family))?.evidence;
+}
+
+const asksItself = async (family: ResourcesFamily): Promise<boolean> => (await coLocationOf(family))?.askedItself === true;
+
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | undefined> {
   const key = family as object;
   const known = measuredColocation.get(key);
   if (known) return known;
-  const measured = (async () => {
+  const measured = (async (): Promise<MeasuredCoLocation | undefined> => {
     const outbound = family.introspection?.outbound;
     if (!(outbound && resolvesLocally(family))) return undefined;
     const mark = await outbound.mark();
     const reads = await localRevokedRead(family);
     if (reads.outcome !== "pass") return undefined;
+    const source = "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)";
+    const own = await outbound.ownListeners?.();
+    if (own) {
+      const all = (await outbound.since(0)).filter(({ port }) => port !== DNS_PORT);
+      const toItself = ({ address, port }: { readonly address: string; readonly port: number }) => LOOPBACK_ADDRESSES.has(address) && own.ports.includes(port);
+      if (!all.every(toItself)) return undefined;
+      return {
+        askedItself: all.length > 0,
+        evidence: [
+          ...own.evidence,
+          {
+            source,
+            observation: `From its start until it had served an unrevoked client grant and refused a revoked one, that process connected to nothing but its own two listeners (DNS excepted; ${all.length} connections to itself), so no other server decided about either token.`,
+          },
+        ],
+      };
+    }
     const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
     if (connects.length > 0) return undefined;
     // The product's own replies say which authorization server it names: a trace alone is the launcher's word.
     const served = await servedOwnAuthorizationServer(family);
     if (!served) return undefined;
-    return [
-      ...served,
-      {
-        source: "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)",
-        observation:
-          "While the server served an unrevoked client grant and refused a revoked one, its process opened no outbound connection (DNS excepted), so it asked no introspection endpoint.",
-      },
-    ] as const;
+    return {
+      askedItself: false,
+      evidence: [
+        ...served,
+        {
+          source,
+          observation:
+            "While the server served an unrevoked client grant and refused a revoked one, its process opened no outbound connection (DNS excepted), so it asked no introspection endpoint.",
+        },
+      ],
+    };
   })().catch(() => undefined);
   measuredColocation.set(key, measured);
   return measured;
@@ -977,16 +1015,10 @@ const GRANT_CONTEXT_RECORDS = [
 const grantContextFromAnswer = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   SEPARATED_GRANT_CONTEXT_RECORDS,
-  async (family, context) => {
-    const local = !family.openSeparatedResources && family.resourceTopology !== "separated";
-    const oneProcess = local ? oneProcessEvidence(context) : undefined;
-    if (oneProcess) {
-      return {
-        byRecord: Object.fromEntries(SEPARATED_GRANT_CONTEXT_RECORDS.map((id) => [id, observedConditionAbsent(id, oneProcess)])),
-      };
-    }
+  async (family) => {
     // Measured, not declared: the server's outbound connections were traced while it decided client reads.
-    const measured = local ? await measuredCoLocation(family) : undefined;
+    const measured =
+      family.openSeparatedResources || family.resourceTopology === "separated" ? undefined : await measuredCoLocation(family);
     const facet = facetOf(family);
     // A co-located server whose outbound connections were measured absent asked no authorization server about any bearer,
     // so the separated RS's duty to enforce only from that answer has no answer to bind it. Without the measurement the
@@ -1250,9 +1282,7 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
     const measured =
-      !family.openSeparatedResources && family.resourceTopology !== "separated"
-        ? (oneProcessEvidence(context) ?? (await measuredCoLocation(family)))
-        : undefined;
+      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
     if (measured) {
       return {
         byRecord: {
@@ -1313,8 +1343,11 @@ export const CACHED_INTROSPECTION_RESTORE_CASE: FamilyCase<"resources"> = define
   "restore-keeps-cached-introspection-limits",
   ["D1a-6"],
   async (family) => {
+    // A server that asks itself over the network may keep the answer, so only a server that asked nobody is excused.
     const measured =
-      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
+      !family.openSeparatedResources && family.resourceTopology !== "separated" && !(await asksItself(family))
+        ? await measuredCoLocation(family)
+        : undefined;
     return measured
       ? observedConditionAbsent("D1a-6", measured)
       : {

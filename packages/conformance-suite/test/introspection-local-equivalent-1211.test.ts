@@ -307,6 +307,37 @@ test("a measured co-located target leaves the separated-only handle records not 
   }
 });
 
+test("two listeners of one process are one deployment only while that process connects to nothing but itself", async () => {
+  const PORTS = [4101, 4102] as const;
+  const own = { ports: PORTS, evidence: [{ source: "observed-process: fixture", observation: "One process holds both listeners." }] as const };
+  const at = (port: number, address = "127.0.0.1") => ({ family: "inet", address, port });
+  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true) => {
+    const resources = await startResourceStandIn();
+    try {
+      const asked = new Set<number>();
+      const outbound = {
+        mark: async () => 7,
+        since: async (mark: number) => { asked.add(mark); return connects; },
+        ownListeners: async () => (owns ? own : undefined),
+      };
+      const families = { resources: await colocated(resources, true, outbound) };
+      const outcome = async (probe: typeof SEPARATED_HANDLE_CASE, id: string) =>
+        (await runFamilyAssertions(probe, { families, applicability: APPLICABILITY })).find(({ caseId }) => caseId.includes(id))?.outcome;
+      return { handle: await outcome(SEPARATED_HANDLE_CASE, "@8.3-17a"), cached: await outcome(CACHED_INTROSPECTION_RESTORE_CASE, "D1a-6"), asked: [...asked] };
+    } finally {
+      await resources.close();
+    }
+  };
+  // The whole life of the traced process counts: a pool opened at the start to another server is a connection too.
+  assert.deepEqual(await handles([]), { handle: "not-applicable", cached: "not-applicable", asked: [0] });
+  // It asked itself: still one deployment, but it may hold a cached answer.
+  assert.deepEqual(await handles([at(4101)]), { handle: "not-applicable", cached: "not-run", asked: [0] });
+  // A forwarding process connects to the servers behind it, on this machine or elsewhere.
+  assert.equal((await handles([at(4101), at(5000)])).handle, "not-run");
+  assert.equal((await handles([at(4101, "192.0.2.7")])).handle, "not-run");
+  assert.equal((await handles([at(4101)], false)).handle, "not-run");
+});
+
 test("8.L1957a is decided by the co-located server resolving a revoked bearer itself", async () => {
   // A one-record case reports its row under the case id alone.
   assert.equal((await outcomes(BEARER))[""], "pass");
