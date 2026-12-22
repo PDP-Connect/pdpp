@@ -22,12 +22,14 @@ import type {
   PassThroughErasureRecord,
   PassThroughGrant,
 } from "../harness/held-data-pass-through.ts";
+import type { DisclosureSurface } from "../harness/held-data-deployment.ts";
 import { servedPage } from "../harness/held-data-pass-through.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { heldDataStorageStatementInput } from "../report/held-data-storage-statement.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 import { CLOCK_SLACK_MS } from "./lifecycle-real-expiry.ts";
 
@@ -1611,7 +1613,11 @@ function lateRecordVerdict(
  * never passes, and a no-copy statement never closes this behavioural part.
  */
 export const missingSurfaceScenario =
-  (control: string, need: string): PassThroughScenario =>
+  (
+    control: string,
+    need: string,
+    surface?: DisclosureSurface
+  ): PassThroughScenario =>
   async (scene) => {
     const grant = await baseline(scene);
     if (!isGrant(grant)) {
@@ -1621,12 +1627,17 @@ export const missingSurfaceScenario =
     readback(
       `Baseline wire read served through the application route; the peer log shows ${served} served record pages. No ${control} operation is exposed by the pass-through declaration.`
     );
-    return notRun(reason.control(control, need));
+    // Only O2 is conditional in the pinned inventory; O1/O3/O5 remain unconditional.
+    const absent = surface === undefined || surface === "record"
+      ? undefined
+      : absentCapability(scene.declared, surface, [], DISCLOSURE_SURFACE);
+    return absent ?? notRun(reason.control(control, need));
   };
 
 /** Ordinary analytics access must not authorize release of a surface to an independent recipient. */
-export const independentRecipientScenario = (surface: string): PassThroughScenario =>
+export const independentRecipientScenario = (surface: DisclosureSurface): PassThroughScenario =>
   missingSurfaceScenario(
     "discloseIndependentRecipient",
-    `An application operation that would disclose the ${surface} to an independent recipient, with egress observation, to show ordinary analytics access does not authorize it.`
+    `An application operation that would disclose the ${surface} to an independent recipient, with egress observation, to show ordinary analytics access does not authorize it.`,
+    surface
   );

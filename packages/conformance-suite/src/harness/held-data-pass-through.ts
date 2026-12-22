@@ -8,6 +8,7 @@
 // it asked of the authorization server is a request in the suite peer's log.
 
 import type { ClientActionResult } from "./client-adapter.ts";
+import type { HeldDataCapabilities } from "./held-data-deployment.ts";
 
 /** What an application tells a pass-through client about one erasure instruction. */
 export interface PassThroughErasureReport {
@@ -84,6 +85,8 @@ export interface PassThroughReapproval {
 export interface HeldDataPassThrough {
   /** The target this declaration belongs to, as a report label. */
   readonly adapterId: string;
+  /** Sourced claims about optional capabilities; no entry means unverified. */
+  readonly capabilities?: HeldDataCapabilities;
   /** Take a fresh grant through the product's owner approval flow when available. */
   readonly approveGrant?: () => Promise<PassThroughGrant>;
   /** The grant the client holds at the start, issued by the suite's authorization server peer. */

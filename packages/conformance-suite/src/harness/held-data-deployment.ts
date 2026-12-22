@@ -308,28 +308,30 @@ export interface HeldDataFixture {
   use: (id: string, mode: UseMode) => Promise<void>;
 }
 
-export interface HeldDataDeployment extends DeploymentObservation {
-  /**
-   * Explicit sourced capabilities; an absent entry is unverified. A negative
-   * disconnect-or-end-access claim covers both ways an owner can end access.
-   */
-  readonly capabilities?: Readonly<
-    Partial<
-      Record<
-        | DisclosureSurface
-        | "processor"
-        | "backup"
-        | "packages"
-        | "learned-parameters"
-        | "client-disconnect"
-        | "disconnect-or-end-access",
-        {
-          readonly supported: boolean;
-          readonly source: string;
-        }
-      >
+/** Explicit sourced capabilities shared by storing and pass-through clients. An absent entry is unverified.
+ * A negative disconnect-or-end-access claim covers both ways an owner can end access.
+ */
+export type HeldDataCapabilities = Readonly<
+  Partial<
+    Record<
+      | DisclosureSurface
+      | "processor"
+      | "backup"
+      | "packages"
+      | "learned-parameters"
+      | "client-disconnect"
+      | "disconnect-or-end-access",
+      {
+        readonly supported: boolean;
+        readonly source: string;
+      }
     >
-  >;
+  >
+>;
+
+export interface HeldDataDeployment extends DeploymentObservation {
+  /** Explicit sourced capabilities; an absent entry is unverified. */
+  readonly capabilities?: HeldDataCapabilities;
   /**
    * Declare the probe labels for the whole run. The suite asks once and passes nothing, so the product never learns
    * which case is running. A function that still declares a case-id parameter receives none.

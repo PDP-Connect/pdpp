@@ -6,14 +6,14 @@
 // reported as not applicable, with claim or metadata evidence, never passed. Each condition below
 // is the trigger of the inventory records the row cites.
 
-import type { HeldDataDeployment } from "../harness/held-data-deployment.ts";
+import type { HeldDataCapabilities } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, notRun, suiteError } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 
 type Claim = { readonly supported: boolean; readonly source: string } | undefined;
-type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
+type Capability = keyof HeldDataCapabilities;
 
 export const DOWNSTREAM_HOLDERS = {
   coreLine: 2683,
@@ -74,7 +74,7 @@ const evidenceOf = (name: string, claim: { readonly source: string }): Assertion
 
 /** The client declares the one capability this case needs absent: not applicable only if every capability that triggers the row is absent. */
 export function absentCapability(
-  deployment: HeldDataDeployment,
+  deployment: { readonly capabilities?: HeldDataCapabilities },
   needs: Capability,
   also: readonly Capability[],
   condition: { readonly coreLine: number; readonly condition: string }

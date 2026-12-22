@@ -6,6 +6,14 @@ independent recipient. A wire result needs the real application route and
 fixture AS/RS observations. A missing route or instrument names the missing
 input; the suite does not ask this topology for `heldDataDeployment` instead.
 
+For an optional O2 independent-disclosure surface that the client does not offer,
+kit authors may declare `heldDataPassThrough.capabilities` (for example,
+`summary: { supported: false, source: "client_metadata:summary-disclosure" }`).
+The suite first witnesses a real baseline page at both the application and peer;
+only a sourced absence then yields Not applicable, never a measured pass.
+No declaration, support, or an unresolvable source leaves missing evidence.
+Unconditional O1/O3/O5 records still require their own observations.
+
 A few cases ask for the exact no-storage statement shown by the report. It
 is scoped to this build, deployment and client, including copies held by a
 party acting for it. It does not certify the receiver. Only the existing
@@ -54,7 +62,7 @@ passes. Test for every row: `test/held-data-pass-through-1207.test.ts`,
 | Case | Core | Pass-through route |
 | --- | --- | --- |
 | CL-29/O1 independent record blocked | O1 | Wire baseline, then `control:discloseIndependentRecipient` |
-| CL-30/O2 independent summary/score/embedding/shared-link/tool-call blocked (5) | O2 | Wire baseline, then `control:discloseIndependentRecipient` per surface |
+| CL-30/O2 independent summary/score/embedding/shared-link/tool-call blocked (5) | O2 | Wire baseline, then sourced optional-surface absence or `control:discloseIndependentRecipient` per surface |
 | CL-31/O3 expired-keep/single-use-closed/active/fresh-assessment confers no disclosure (4) | O3 | Wire baseline, then `control:discloseIndependentRecipient` per read state |
 | CL-31/O4 purpose claim and owner instruction | O4 | Wire baseline, then `control:discloseOnOwnerInstruction` |
 | CL-30/O5 independent reuse is not processor use | O5 | Wire baseline, then `control:processorIndependentReuse` |

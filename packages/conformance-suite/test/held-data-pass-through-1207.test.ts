@@ -250,3 +250,46 @@ test("every remaining held-data-family case has a decided pass-through route", a
     }
   }
 });
+
+async function runDisclosureCapability(
+  claim: { readonly supported: boolean; readonly source: string } | undefined,
+  reachesPeer = true
+) {
+  const entry = INDEPENDENT_RECIPIENT_CASES.find(({ caseId }) => caseId === "CL-30/O2-independent-summary-blocked");
+  assert.ok(entry);
+  const client = await createPassThroughStandIn().openClient();
+  try {
+    const declaration = client.heldDataPassThrough;
+    assert.ok(declaration);
+    const wrapped = {
+      ...client,
+      heldDataPassThrough: {
+        ...declaration,
+        ...(claim ? { capabilities: { summary: claim } } : {}),
+        async grant() {
+          const grant = await declaration.grant();
+          return reachesPeer ? grant : { ...grant, readPage: async () => ({ ok: true, status: 200 }) };
+        },
+      },
+    };
+    return await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client: wrapped });
+  } finally {
+    await client.fixture.close();
+  }
+}
+
+test("pass-through disclosure absence is not applicable only after a witnessed baseline and sourced claim", async () => {
+  const source = "client_metadata:summary-disclosure";
+  const absent = await runDisclosureCapability({ supported: false, source });
+  assert.equal(absent.outcome, "not-applicable");
+  assert.ok(JSON.stringify(absent).includes(source));
+  const unsourced = await runDisclosureCapability({ supported: false, source: "trust me" });
+  assert.equal(unsourced.outcome, "not-run");
+  assert.equal(unsourced.reason?.code, "input:capability:summary");
+  const supported = await runDisclosureCapability({ supported: true, source });
+  assert.equal(supported.reason?.code, "control:discloseIndependentRecipient");
+  const undeclared = await runDisclosureCapability(undefined);
+  assert.equal(undeclared.reason?.code, "control:discloseIndependentRecipient");
+  const unwitnessed = await runDisclosureCapability({ supported: false, source }, false);
+  assert.equal(unwitnessed.outcome, "inconclusive");
+});
