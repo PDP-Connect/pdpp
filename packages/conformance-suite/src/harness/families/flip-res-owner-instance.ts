@@ -59,10 +59,10 @@ export function ownerInstanceControl(options: {
       copy = await backup.capture();
     }
     const owner = minted ? await minted.mintOnlyWriter(instanceId) : context;
-    const sent = await callRoute(instanceDisconnect, valuesFor(instanceId), owner);
-    // Marked even when the product refused: a restore of a connection that is still there answers 409, which is allowed.
+    // Marked before it is sent: the product may end the connection and its answer be lost. A restore of a connection that
+    // is still there answers 409, which is allowed.
     ended.add(instanceId);
-    return sent.reply;
+    return (await callRoute(instanceDisconnect, valuesFor(instanceId), owner)).reply;
   };
 
   const restore = async (): Promise<void> => {

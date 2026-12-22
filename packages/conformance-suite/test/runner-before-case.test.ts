@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 
 const evidence = [{ source: "synthetic", observation: "held" }] as const;
@@ -73,6 +73,39 @@ test("what a case still owes the shared store is done when it ends, before a cas
 });
 
 test("a store that could not be put back does not change the ended case's result", async () => {
-  const adapter = { families: { resources: { afterCase: () => () => Promise.reject(new Error("no restart")) } } } as never;
-  assert.equal((await runFamilyCase(caseOf(["4.6-5b"], []), adapter)).outcome, "pass");
+  let ended = false;
+  const afterCase = () => (ended ? () => Promise.reject(new Error("no restart")) : undefined);
+  const ends = { ...caseOf(["4.6-5b"], []), run: async () => { ended = true; return { outcome: "pass", evidence } as const; } };
+  assert.equal((await runFamilyCase(ends, { families: { resources: { afterCase } } } as never)).outcome, "pass");
+});
+
+test("a put-back that failed is tried again before the next case of any kind, which is not judged while it still fails", async () => {
+  const calls: string[] = [];
+  let owed = true;
+  let works = false;
+  const putBack = async () => {
+    if (!works) throw new Error("no restart");
+    owed = false;
+    calls.push("put back");
+  };
+  const adapter = { families: { resources: { afterCase: () => (owed ? putBack : undefined) }, authorization: {} } } as never;
+  const next = { ...caseOf(["4.6-5b"], calls), family: "authorization" } as unknown as FamilyCase<"authorization">;
+  const legacy = {
+    assertion: "synthetic",
+    caseId: "AS-34/legacy",
+    requirementId: "AS-34",
+    run: () => {
+      calls.push("legacy run");
+      return Promise.resolve({ outcome: "pass", evidence });
+    },
+  } as never;
+  const refused = await runFamilyCase(next, adapter);
+  assert.equal(refused.outcome, "not-run", JSON.stringify(refused));
+  assert.match(JSON.stringify(refused), /could not be put back/);
+  assert.equal((await runCase(legacy, makeContext(adapter, []))).outcome, "not-run");
+  assert.deepEqual(calls, []);
+  works = true;
+  assert.equal((await runCase(legacy, makeContext(adapter, []))).outcome, "pass");
+  assert.equal((await runFamilyCase(next, adapter)).outcome, "pass");
+  assert.deepEqual(calls, ["put back", "legacy run", "run"]);
 });

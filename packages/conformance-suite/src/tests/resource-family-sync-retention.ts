@@ -180,6 +180,21 @@ function judgeInventoryWalks(
   }
 }
 
+/** Each inventoried stream listed once, and nothing else but a stream written later, itself listed at most once. */
+export function listsInventoryOnce(
+  listed: readonly string[],
+  inventory: readonly string[],
+  writtenLater: readonly string[]
+): boolean {
+  return (
+    listed.length === new Set(listed).size &&
+    isDeepStrictEqual(
+      listed.filter((name) => !writtenLater.includes(name)).sort(compareCodePoints),
+      [...inventory].sort(compareCodePoints)
+    )
+  );
+}
+
 const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", ["RS-7a"], async (family) => {
   const fixture = await history(family, true);
   const token = needed(
@@ -211,11 +226,7 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
   const listed = decodedStreamListReply(listing) ? dataOf(listing).map(({ name }) => String(name)) : [];
   const unjudged = listed.filter((name) => writtenLater.includes(name));
   established(
-    decodedStreamListReply(listing) &&
-      isDeepStrictEqual(
-        listed.filter((name) => !writtenLater.includes(name)).sort(compareCodePoints),
-        [...names].sort(compareCodePoints)
-      ),
+    decodedStreamListReply(listing) && listsInventoryOnce(listed, names, writtenLater),
     reason.fixture(
       "ordinary-owner-stream-listing-matching",
       `An ordinary owner stream listing matching the independently established inventory (listed: ${

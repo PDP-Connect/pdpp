@@ -208,3 +208,21 @@ test("a product that retires removed handles is offered the connection ending wh
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("a connection ending whose answer is lost is still owed: the product may have ended the connection", async () => {
+  const server = createServer((request) => request.socket.destroy());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const route = { method: "DELETE", url: "{rs}/x/{instanceId}", as: "none" } as const;
+    const routes = { instanceDisconnect: route, instanceRegister: route, ingest: route };
+    const kit = { bases: { rs: origin }, multiInstance: true, parameters: { ...parametersFor(), routes }, secrets: {} } as unknown as KitRun;
+    const control = ownerInstanceControl({ originals: new Map(), run: kit, sourceAlias: "a", sourceId: "b" });
+    assert.ok(control);
+    assert.equal(control.owed(), undefined);
+    await assert.rejects(control.disconnectOwnerInstance("i1"));
+    assert.ok(control.owed());
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -215,9 +215,11 @@ function familyFrom<Kind extends keyof FamilyAdapters>(
 function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   family: FamilyAdapters[Kind],
-  context: FamilyRunContext
+  context: FamilyRunContext & Pick<TargetAdapter, "families">
 ) {
   const run = async () => {
+    const shared = !(testCase.receiptOnly || context.disposableTarget?.matches(testCase.caseId));
+    if (shared) await requireSeededStore(testCase.caseId, context);
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
     const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
@@ -255,7 +257,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
       throw error;
     } finally {
       limit.end();
-      if (!opened) await settleOwed(testCase.caseId, used);
+      if (shared) await settleOwed(testCase.caseId, context);
       await closeDisposable(opened, adoptionFailed);
     }
   };
@@ -945,20 +947,39 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 }
 
 /**
- * Do what the ended case still owes the shared store (`ResourcesFamily.afterCase`), on a clock of its own: the case is
- * already decided, and the next one, of any family, starts from the store as seeded. A failure stays owed: it is said here and
- * tried again before the next resources case.
+ * Do what an ended case still owes the shared store (`ResourcesFamily.afterCase`), on a clock of its own. The store itself
+ * says what is owed, so work that failed, or that a case's time limit cut short, is still owed when the next case asks.
  */
-async function settleOwed(caseId: string, family: object | undefined): Promise<void> {
-  const owed = family && "afterCase" in family && typeof family.afterCase === "function" ? (family as Pick<ResourcesFamily, "afterCase">).afterCase?.() : undefined;
+async function putBack(caseId: string, adapter: Pick<TargetAdapter, "families">): Promise<void> {
+  const owed = adapter.families?.resources?.afterCase?.();
   if (!owed) return;
   const limit = startCaseTimeLimit(`${caseId}#put-back`, undefined, "family");
   try {
     await limit.within(owed);
-  } catch (error) {
-    process.stderr.write(`the store was not put back after ${caseId}: ${publishedFailure(error)}\n`);
   } finally {
     limit.end();
+  }
+}
+
+/** After a case on the shared store: it is already decided, so a failure here is said and left to the next case. */
+async function settleOwed(caseId: string, adapter: Pick<TargetAdapter, "families">): Promise<void> {
+  try {
+    await putBack(caseId, adapter);
+  } catch (error) {
+    process.stderr.write(`the store was not put back after ${caseId}: ${publishedFailure(error)}\n`);
+  }
+}
+
+/** Before a case on the shared store: a case is never judged on a store another case changed and nobody put back. */
+async function requireSeededStore(caseId: string, adapter: Pick<TargetAdapter, "families">): Promise<void> {
+  try {
+    await outsideCaseLog(() => putBack(caseId, adapter));
+  } catch (error) {
+    throw stop.fixture(
+      "store-as-seeded",
+      `The store as seeded: a connection an earlier case ended could not be put back (${publishedFailure(error)}).`,
+      error
+    );
   }
 }
 
@@ -1061,6 +1082,8 @@ async function runCaseOn(
       };
     }
 
+    // An opened disposable server owes nothing; the shared one is judged only as seeded.
+    await requireSeededStore(conformanceCase.caseId, rawContext.adapter);
     verdict = await withEvidenceRoutes(
       context.adapter.baseUrl,
       context.adapter.queryBase,
