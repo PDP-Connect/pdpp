@@ -38,7 +38,7 @@ import { fetchSubjects } from "./subject-fetch.ts";
 import { builtFromPrepare, builtProblem, pinsOf } from "./built-pins.ts";
 import { type ForegroundVerb, launcherEnv, runVerb, startForeground, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
-import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
+import { inRequirementText, MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
 import {
   countVerdicts,
   coverage,
@@ -209,6 +209,11 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
   const tooShort = passEnv.find((name) => (process.env[name] ?? "").length > 0 && (process.env[name] ?? "").length < MIN_SECRET);
   if (tooShort) {
     say(`--pass-env ${tooShort} is refused: its value is shorter than ${MIN_SECRET} characters, which cannot be hidden in a log. Pass a longer value.\n`);
+    return EXIT.usage;
+  }
+  const ownWord = passEnv.find((name) => (process.env[name] ?? "") !== "" && inRequirementText(process.env[name] ?? ""));
+  if (ownWord) {
+    say(`--pass-env ${ownWord} is refused: its value is also part of the suite's own requirement text, so hiding it would change that text. Pass a value that is not an ordinary word.\n`);
     return EXIT.usage;
   }
   if (!isEmptyDirectory(outDir)) {
@@ -668,6 +673,9 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       if (allowedEnv.has(name) && !RESERVED.has(name)) {
         if (typeof value !== "string" || value.length < MIN_SECRET) {
           throw new Refusal(`The launcher's ${source} gave ${name} as ${typeof value === "string" ? `a string of ${value.length} characters` : "something that is not a string"}. Each value is a string of at least ${MIN_SECRET} characters, because a shorter one cannot be hidden in logs.`);
+        }
+        if (inRequirementText(value)) {
+          throw new Refusal(`The launcher's ${source} gave ${name} a value that is also part of the suite's own requirement text, so hiding it would change that text. Give a value that is not an ordinary word.`);
         }
         output[name] = value;
       } else {

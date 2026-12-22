@@ -401,3 +401,17 @@ test("every recursive delete, in the sources and in the tests, goes through Root
 });
 
 export type { ChildProcess };
+
+test("a passed value that is an ordinary word of the suite's own requirement text is refused before anything starts", async () => {
+  // Hiding it would rewrite the requirement text of the finished assessment, which a join then refuses.
+  process.env.WP8_PROFILE = "bounded";
+  try {
+    const refused = await runDirect(["WP8_PROFILE"]);
+    assert.equal(refused.exit, EXIT.usage);
+    assert.match(refused.printed, /WP8_PROFILE is refused: its value is also part of the suite's own requirement text/u);
+    process.env.WP8_PROFILE = "bounded-reads";
+    assert.doesNotMatch((await runDirect(["WP8_PROFILE"])).printed, /WP8_PROFILE is refused/u);
+  } finally {
+    delete process.env.WP8_PROFILE;
+  }
+});

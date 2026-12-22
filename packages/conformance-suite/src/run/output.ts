@@ -20,11 +20,20 @@
 
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { unlinkEntry } from "./safe-remove.ts";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 export const REDACTED = "«redacted»";
 export const MIN_SECRET = 4;
+
+/**
+ * True for a value that is part of the suite's own requirement text. Hiding it would rewrite that text, and the finished
+ * assessment would then be refused as not worded as in the catalogue, so a run refuses such a value before it starts.
+ */
+export function inRequirementText(value: string): boolean {
+  return CORE_RECORDS.some(({ text }) => text.includes(value));
+}
 
 /** Every form a secret is hidden in. Longest first, so a form that contains another is replaced whole. */
 export function variantsOf(secret: string): string[] {
