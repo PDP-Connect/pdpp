@@ -548,6 +548,10 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
 const ORDER_STATEMENT =
   "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that after the interruption and restart the family was never found ended without its disposition recorded; the interruption lands after the AS answered, so the state read is the final, post-commit one and shows no order between the two writes.";
 
+/** S10-revocation-17, where the kills inside the request do not show the order of its two writes. */
+const SWEEP_ORDER_STATEMENT =
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the kills do not show on which side of the commit each one landed.";
+
 /** S10-revocation-16 and P4-7, where no kill landed between the first effect and the answer. */
 const RETENTION_STATEMENT =
   "The AS's account that it durably retains the request's complete grant scope, its reported_at and its conveyed disposition before it applies any effect, naming the code that does it (one transaction, or the retained record first). The case observed that every kill left the family untouched or ended with the request's own values, and that they survived a kill once the AS had acknowledged the request; no kill landed between the first effect and that acknowledgement.";
@@ -694,9 +698,9 @@ function sweepRemainder(samples: readonly InRequestSample[], remainder: string):
 /**
  * S10-revocation-17 on the sweep. A kill that lands inside the request shows the order of its writes from outside:
  * ended without the disposition is the order Core 2783 forbids. The record is decided only when unanswered kills fell
- * on both sides of the commit (some untouched, some complete), so at least one kill landed inside the request. Where a
- * kill found the request complete and none found it split, but they fell on one side only, the order is the implementer's
- * statement. A kill at the acknowledgement lands on neither side.
+ * on both sides of the commit (some untouched, some complete), in order of time, so at least one kill landed inside the
+ * request. Where a kill found the request complete and none found it split, but they fell on one side only or out of
+ * order, the order is the implementer's statement. A kill at the acknowledgement lands on neither side.
  */
 export function judgeInRequestOrdering(samples: readonly InRequestSample[]): CaseVerdict {
   const split = samples.find((sample) => sample.state === "ended-without-disposition");
@@ -720,7 +724,7 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
   const before = inside.filter((sample) => sample.state === "untouched").map((sample) => sample.afterMs);
   const after = inside.filter((sample) => sample.state === "complete").map((sample) => sample.afterMs);
   if (before.length === 0 || after.length === 0) {
-    if (samples.some((sample) => sample.state === "complete")) return sweepRemainder(samples, ORDER_STATEMENT);
+    if (samples.some((sample) => sample.state === "complete")) return sweepRemainder(samples, SWEEP_ORDER_STATEMENT);
     return notRun(
       reason.fixture(
         "in-request-kills-straddle-commit",
@@ -728,12 +732,11 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
       )
     );
   }
-  // A later kill that still found the family untouched than one that found it complete: the kills do not order the
-  // request's writes, so they do not show which side of the commit each landed on.
+  // A later kill found the family untouched after an earlier one found it complete: the requests did not take the same
+  // time, so the kills do not show which side of the commit each landed on. No kill found a split, so the order is the
+  // implementer's statement, as it is for kills that fell on one side only.
   if (Math.max(...before) > Math.min(...after)) {
-    return inconclusive(
-      `An unanswered kill at ${Math.max(...before)} ms found the family untouched after one at ${Math.min(...after)} ms found it complete, so the kills do not order the request's writes.`
-    );
+    return sweepRemainder(samples, SWEEP_ORDER_STATEMENT);
   }
   // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies.
   return pass();

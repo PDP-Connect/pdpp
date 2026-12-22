@@ -1216,8 +1216,18 @@ it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of th
   // The ending is seen but not whether a disposition was recorded before it, so the order is not decided.
   assert.equal(judgeInRequestOrdering(other).outcome, "inconclusive");
   // A kill that found the family complete before a later one found it untouched: the kills do not order the writes.
-  const unordered = [killAt(0, false, "complete"), killAt(160, false, "untouched")];
-  assert.equal(judgeInRequestOrdering(unordered).outcome, "inconclusive");
+  // None found a split, so the order is the implementer's statement, never a pass; a split among them still fails.
+  const unordered = [killAt(6, false, "complete"), killAt(7, false, "untouched")];
+  const undecidedOrder = judgeInRequestOrdering(unordered);
+  assert.ok(
+    undecidedOrder.outcome === "not-run" && "observedPass" in undecidedOrder && undecidedOrder.observedPass,
+    JSON.stringify(undecidedOrder)
+  );
+  assert.equal(undecidedOrder.reason.code, "input:statement-list");
+  assert.equal(
+    judgeInRequestOrdering([...unordered, killAt(8, false, "ended-without-disposition")]).outcome,
+    "fail"
+  );
 });
 
 it("the consumed-grant sweep adds kills between the last untouched kill and the first answered one", () => {
