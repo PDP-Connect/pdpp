@@ -17,11 +17,18 @@ import {
   selection,
 } from "./authorization-family-support.ts";
 
-function usableEndpoint(value: unknown): boolean {
-  if (typeof value !== "string" || !URL.canParse(value)) {
-    return false;
-  }
-  return new URL(value).protocol === "https:";
+const LOCAL_HOSTS: readonly string[] = ["127.0.0.1", "[::1]", "localhost"];
+
+/**
+ * An address a client can push to. RFC 8414 endpoints are absolute https URLs. A server under test that is itself reached over
+ * http on this machine publishes local http addresses for all its endpoints; that is how the run is set up, not the server's defect.
+ */
+export function usableEndpoint(value: unknown, metadataUrl: string): boolean {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  if (url === null) return false;
+  if (url.protocol === "https:") return true;
+  const local = (at: URL | null) => at?.protocol === "http:" && LOCAL_HOSTS.includes(at.hostname);
+  return local(url) && local(URL.parse(metadataUrl));
 }
 
 function usableDeploymentSource(value: string): boolean {
@@ -44,8 +51,8 @@ async function pushedRequestOutcome(family: AuthorizationFamily): Promise<Assert
     );
   }
   // An advertisement a client cannot use is the server's defect, not a missing input: RFC 8414 endpoints are
-  // absolute https URLs.
-  if (!usableEndpoint(metadata.pushed_authorization_request_endpoint)) {
+  // absolute https URLs (local http only where the server under test is itself local).
+  if (!usableEndpoint(metadata.pushed_authorization_request_endpoint, family.metadataUrl)) {
     return observed(
       "RFC 8414 metadata",
       false,

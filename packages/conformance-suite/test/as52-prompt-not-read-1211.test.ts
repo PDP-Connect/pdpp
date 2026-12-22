@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript } from "../src/harness/adapter.ts";
+import { promptProbesOf } from "../src/harness/families/prompt-probes.ts";
 import { recordProductExchange, withExchangeLog } from "../src/harness/case-exchanges.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
@@ -158,4 +159,69 @@ test("an answer cut at the recorder's limit does not count when the reported bod
   );
   assert.equal(verdict.outcome, "not-run");
   assert.match(JSON.stringify(verdict), /recorded-prompt-probes/u);
+});
+
+/** A server that takes pushed requests; `reads` makes it answer `prompt=none` with the interaction error at both entry points. */
+function pushedServer(options: { readonly reads?: boolean; readonly refuses?: boolean } = {}) {
+  const issuer = "https://as.example";
+  let count = 0;
+  const send = async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? "GET";
+    const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      const reply = body === null ? new Response(null, { status, headers }) : Response.json(body, { status, headers });
+      recordProductExchange({ method, url: url.href, status, headers: Object.fromEntries(reply.headers), body: body === null ? "" : JSON.stringify(body) });
+      return reply;
+    };
+    count += 1;
+    if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return answer(200, { authorization_servers: [issuer] });
+    if (url.pathname.startsWith("/.well-known/")) return answer(200, { issuer, authorization_endpoint: `${issuer}/authorize`, pushed_authorization_request_endpoint: `${issuer}/par` });
+    if (url.pathname === "/par") {
+      const form = new URLSearchParams(String(init.body));
+      assert.equal(form.get("response_type"), "code");
+      if (options.refuses) return answer(400, { error: "invalid_request" });
+      return options.reads && form.get("prompt") === "none" ? answer(400, { error: "login_required" }) : answer(201, { request_uri: `urn:request:${count}`, expires_in: 60 });
+    }
+    return answer(302, null, { location: `/login?next=${encodeURIComponent(url.search)}` });
+  };
+  return send as typeof fetch;
+}
+
+const probed = async (server: typeof fetch) => {
+  const own = globalThis.fetch;
+  globalThis.fetch = server;
+  try {
+    return await scenario.run({
+      adapter: {
+        authorizationPrivacyFixture: async () => {
+          const promptProbes = await promptProbesOf({
+            bases: { as: "https://as.example" },
+            client: { id: "https://client.example/id", redirectUri: "https://client.example/cb" },
+            details: [{ type: "example" }],
+            entryOf: (requestUri) => `https://as.example/authorize?request_uri=${encodeURIComponent(requestUri)}`,
+            send: server,
+            wait: async () => undefined,
+          });
+          return { ...(promptProbes && { promptProbes }) };
+        },
+      },
+    } as unknown as CaseContext);
+  } finally {
+    globalThis.fetch = own;
+  }
+};
+
+test("the suite's own probes show that neither entry point of a pushed-request server reads prompt", async () => {
+  const verdict = await probed(pushedServer());
+  assert.equal(verdict.outcome, "not-applicable", JSON.stringify(verdict).slice(0, 400));
+  assert.match(JSON.stringify(verdict), /pushed authorization request endpoint/u);
+  assert.match(JSON.stringify(verdict), /authorization page/u);
+});
+
+test("a server that answers prompt=none with an interaction error handles such requests, so its rules stay open", async () => {
+  assert.equal((await probed(pushedServer({ reads: true }))).outcome, "inconclusive");
+});
+
+test("a server that refuses the ordinary pushed request shows nothing about prompt", async () => {
+  assert.equal((await probed(pushedServer({ refuses: true }))).outcome, "not-run");
 });

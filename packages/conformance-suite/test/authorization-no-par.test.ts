@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS } from "../src/harness/families/authorization.ts";
+import { usableEndpoint } from "../src/tests/authorization-family-pushed-requests.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -236,3 +237,14 @@ for (const advertised of ["", "   ", "not a url", "/par", "ftp://as.example/par"
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   });
 }
+
+test("a pushed endpoint on plain http is usable only on this machine, and only when the server under test is itself local", () => {
+  const remote = "https://as.example/.well-known/oauth-authorization-server";
+  const local = "http://127.0.0.1:8080/.well-known/oauth-authorization-server";
+  assert.equal(usableEndpoint("https://as.example/par", remote), true);
+  assert.equal(usableEndpoint("http://localhost:3000/par", local), true);
+  assert.equal(usableEndpoint("http://localhost:3000/par", remote), false);
+  assert.equal(usableEndpoint("http://as.example/par", local), false);
+  assert.equal(usableEndpoint("/par", local), false);
+  assert.equal(usableEndpoint(undefined, local), false);
+});

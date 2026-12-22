@@ -43,6 +43,7 @@ import { ownerSignerEntry } from "../browser/flip-pages-owner-browser.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
 import { endPairedReview, type PageEnding } from "./paired-review-ending.ts";
+import { promptProbesOf } from "./prompt-probes.ts";
 import { clientHandleOf, successfulOf } from "./privacy-successful.ts";
 import { kitIntrospect } from "../seed/token-introspect.ts";
 import { authorizationOriginsOf } from "../authorization-origins.ts";
@@ -501,6 +502,8 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       // Both instances, before the second stops: the ineligible flow's redirect comes from the second instance's origin.
       const authorizationOrigins = [...new Set([...await authorizationOriginsOf(run.bases), ...await authorizationOriginsOf(ineligibleRun.bases)])];
       const approvalState = randomBytes(12).toString("base64url");
+      const client = owner.client();
+      const promptProbes = await promptProbesOf({ bases: run.bases, client, details, entryOf: (requestUri) => entryOf(run, { ...baseValues(run), clientId: client.id }, requestUri) }).catch(() => undefined);
       const successful = await approvedFlow(run, owner, approvalState, details, seeded.instanceId).catch(() => undefined);
       return {
         ...(archive && { archive }),
@@ -509,6 +512,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
         ...(ineligible?.callback && { ineligible: ineligible.callback }),
         ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events, authorizationOrigins, ...(control && { control }) } }),
         ...(successful && { successful }),
+        ...(promptProbes && { promptProbes }),
       };
     } finally {
       await journey?.close();
