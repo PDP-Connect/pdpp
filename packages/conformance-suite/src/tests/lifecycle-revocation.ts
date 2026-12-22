@@ -1249,7 +1249,8 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
             `the single-use access tokens last until ${new Date(closesAt).toISOString()}, longer than the real wait this case may take`
           );
         }
-        await fixture.advanceTo(closesAt + 1000);
+        // The kills below restart the server, and its windows must still be closed on the clock it then reads.
+        await fixture.advanceTo(closesAt + 1000, { acrossRestarts: true });
         const choseAt = Date.now();
         const request = {
           disposition: "delete" as const,

@@ -105,6 +105,17 @@ test("a product refuses an instant before the fixture opened, whether or not the
   assert.equal(await notRunCode(() => movable.advanceTo(Date.now() + 10_000)), "no stop");
 });
 
+test("an instant that must hold across a restart is reached by a real wait, since a clock move ends with its process", async () => {
+  const { calls, channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.ok(fixture);
+  calls.length = 0;
+  const at = Date.now() + 300;
+  await fixture.advanceTo(at, { acrossRestarts: true });
+  assert.ok(Date.now() >= at);
+  assert.deepEqual(calls, []);
+});
+
 test("with no lifetime control (no lifetimes build, no clock verb) every expiry case is not-run for that one reason, and nothing is restarted", async () => {
   const { calls, channel } = recordingChannel();
   const deployment = runLifecycleDeployment({ abilities: { ...ALL, clock: false, lifetimes: false }, adapterId: "t", channel, metadataUrl: "http://as/m" });

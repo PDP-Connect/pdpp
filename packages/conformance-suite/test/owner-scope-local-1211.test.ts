@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import { ownerQueryNow } from "../src/harness/seed/owner-scopes.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
@@ -69,4 +70,13 @@ test("8.L1960a on a co-located target is not decided when no source or connectio
   });
   assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   assert.notEqual(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("a case is given the first-connection owner credential minted for it, not the one the seed held", () => {
+  const seed = { token: "seed", excludedInstance: "b" };
+  const fresh = { token: "fresh", excludedInstance: "b" };
+  const seeded = { sessionScope: seed, pageCursor: { equivalentView: { stream: "notes" }, narrowerScope: seed } } as unknown as Parameters<typeof ownerQueryNow>[0];
+  const now = ownerQueryNow(seeded, { sessionScope: fresh });
+  assert.deepEqual([now.sessionScope, now.pageCursor?.narrowerScope], [fresh, fresh]);
+  assert.equal(ownerQueryNow(seeded, {}).pageCursor?.narrowerScope, seed, "with no new credential the seed's stays");
 });

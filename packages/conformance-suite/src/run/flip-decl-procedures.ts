@@ -77,21 +77,27 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
     return { request, answer: send(request) };
   };
 
-  /** Write one record of the second cast instance, read the owner's list, take the record out again. */
+  /**
+   * Write one record of the second cast instance, read the owner's list, take the record out again. Only a record whose
+   * key the first instance does not use is written: a product that keeps one instance stores the row in it, and a shared
+   * key would replace the first instance's record for every case that follows.
+   */
   const secondInstance: ProbeProcedure = async () => {
     const { kit } = input;
     const ingest = kit?.parameters.routes?.ingest;
     if (!(kit && ingest && input.ownerToken)) return undefined;
     const second = DEFAULT_NAMES.instances.second;
     const alias = kit.parameters.sourceAliases?.[input.sourceId] ?? input.sourceId;
-    const rows = planned
-      .initialRecords()
-      .filter((record) => record.stream === stream.name && record.instance_id === second)
+    const inStream = planned.initialRecords().filter((record) => record.stream === stream.name);
+    const firstKeys = new Set(inStream.filter((record) => record.instance_id !== second).map(({ id }) => id));
+    const rows = inStream
+      .filter((record) => record.instance_id === second && !firstKeys.has(record.id))
       .map(({ data, id }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
     if (rows.length === 0) return undefined;
     const context = routeContext(kit, input.session);
     const values = { ...baseValues(kit), source: input.sourceId, sourceAlias: alias, stream: stream.name, instance: second, instanceId: second, records: rows };
     const steps: Json = { register: null };
+    const heldBefore = new Set(rowsOf(await ownerRead(scope).answer).map((row) => row.id));
     try {
       const register = kit.parameters.routes?.instanceRegister;
       // A write the product refused says nothing of a second instance, so the list read after it shows nothing.
@@ -109,7 +115,10 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
       return { request: read.request, answer: answerFor(answer.status, { data: rowsOf(answer), instanceCount: handles.size, steps }) };
     } finally {
       const remove = kit.parameters.routes?.ingestDelete;
-      if (remove) await callRoute(remove, values, context).catch(() => undefined);
+      // The removal route takes one record at a time. A row the seed itself had stored stays.
+      for (const record of remove ? rows.filter(({ id }) => !heldBefore.has(id)) : []) {
+        await callRoute(remove as NonNullable<typeof remove>, { ...values, record, records: [record] }, context).catch(() => undefined);
+      }
     }
   };
 

@@ -85,7 +85,7 @@ import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
-import { ownerScopes } from "../harness/seed/owner-scopes.ts";
+import { ownerQueryNow, ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
 import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
@@ -269,6 +269,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly targetVersion: string;
   readonly baseUrl: string;
   families?: NonNullable<TargetAdapter["families"]>;
+  /** What the product needs on an owner-token read, from the kit's `ownerReadScope`; absent when the kit declares none. */
+  ownerReadParams?: Readonly<Record<string, string>>;
   queryBase: string | undefined;
   readonly queryBaseRequired = true;
   readonly wellKnownPath: string | undefined;
@@ -860,6 +862,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
       const kit = this.config.kit;
       const seeded = kit ? await this.seedOnce(kit, queryBase) : undefined;
+      if (seeded?.ownerReadScope && Object.keys(seeded.ownerReadScope).length > 0) this.ownerReadParams = seeded.ownerReadScope;
       const grantFor: ResourceKitParts["grant"] = async (selection) => {
         if (!(kit && seeded) || seeded.error || !seeded.fixture) {
           throw seeded?.error;
@@ -1329,7 +1332,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(productSourceId(kit, cast.fixture.sourceId) !== cast.fixture.sourceId && { productSourceId: productSourceId(kit, cast.fixture.sourceId) }),
         get ownerQuery() {
           const order = legacy.ownerOrder();
-          return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };
+          return { ...ownerQueryNow(cast.fixture.ownerQuery, scopes?.current()), ...(order && { order }) };
         },
       };
       const restoreDeclaration = cast.declarationControls.restore;

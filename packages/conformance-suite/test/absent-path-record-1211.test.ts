@@ -335,3 +335,44 @@ test("a second instance is only looked for when the product took the write of it
   assert.equal(await run(201, 500), undefined);
   assert.equal(await run(409, 201), undefined);
 });
+
+test("the second-instance probe never writes over a record the first instance holds, and takes its own record out again", async () => {
+  const seen: string[] = [];
+  const server = createServer(async (incoming, reply) => {
+    let body = "";
+    for await (const chunk of incoming) body += String(chunk);
+    seen.push(`${incoming.url} ${body.trim()}`);
+    reply.setHeader("content-type", "application/json");
+    reply.end("{}");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { records, streams } = DEFAULT_NAMES;
+  const run = async (held: string) => {
+    seen.length = 0;
+    await declProcedures({
+      addresses: { rs: origin }, queryBase: origin, sourceId: "https://source.example", stream: { name: streams.primary, fields: ["id"] },
+      ownerToken: "owner", send: async () => ({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ data: [{ id: held, instance_id: "one" }] }) }),
+      kit: {
+        bases: { rs: origin },
+        parameters: {
+          origins: { rs: origin, as: origin },
+          routes: {
+            ingest: { method: "POST", url: `${origin}/ingest`, as: "none", body: { $lines: "records", as: "record", body: { key: "{record.key}" } } },
+            ingestDelete: { method: "POST", url: `${origin}/delete`, as: "none", body: { key: "{record.key}" } },
+          },
+        },
+        secrets: {},
+      } as never,
+    }).secondInstance?.();
+    return seen.map((line) => line.replace(/\s+/gu, " "));
+  };
+  try {
+    const only = JSON.stringify({ key: records.secondOnly });
+    assert.deepEqual(await run(records.shared), [`/ingest ${only}`, `/delete ${only}`]);
+    assert.deepEqual(await run(records.secondOnly), [`/ingest ${only}`], "a record the seed had stored stays");
+  } finally {
+    server.close();
+  }
+});

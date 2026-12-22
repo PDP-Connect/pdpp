@@ -60,6 +60,19 @@ test("a refusal at the owner's review of a direct request's inline page stays th
   assert.ok(lacks.includes("the owner review's refusal"), "the refusal is kept as the review's, to be attributed");
 });
 
+test("a review that sends the browser back to the client with an OAuth error is a refusal; the server's own trouble is not", async () => {
+  const lacksOf = async (error: string) => {
+    const family = {
+      client: { id: "c", redirectUri: "https://client.fixture.invalid/callback" },
+      observeReviewEntry: () => Promise.reject(new ProductAnswer("authorization.review", { status: 302, body: { error } })),
+    } as unknown as AuthorizationFamily;
+    const { deferral } = await observeDeferral(family, [sentOn(false)], [], "fixture");
+    return deferral.outcome === "undecided" ? deferral.undecided.map((item) => item.lacks).join() : "";
+  };
+  assert.ok((await lacksOf("invalid_authorization_details")).includes("the owner review's refusal"));
+  assert.ok((await lacksOf("server_error")).includes("no observed owner review"));
+});
+
 test("a review the owner's pages opened counts as reached, though it carries no revision to send back", async () => {
   const family = {
     client: { id: "c", redirectUri: "https://client.fixture.invalid/callback" },

@@ -375,7 +375,11 @@ export interface LifecycleFixture {
   readonly lifetimes?: DeploymentLifetimes;
   /** The product's clock now, with every move `advanceTo` made. Offered by a fixture the run built. */
   readonly now?: () => number;
-  advanceTo: (time: number) => Promise<void>;
+  /**
+   * `acrossRestarts`: the case stops or kills the product after this instant. A move by the launcher's clock verb ends
+   * with the process it was made in, so the instant is reached by a real wait.
+   */
+  advanceTo: (time: number, needs?: { readonly acrossRestarts?: boolean }) => Promise<void>;
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
   authorizeDetails?: (
     details: readonly Readonly<Record<string, unknown>>[]

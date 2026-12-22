@@ -2128,6 +2128,19 @@ async function followToOwner(
     ) {
       return reloaded ? reloadRefused(responses) : { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
     }
+    // The owner's review showed no review and sent the browser back to the client's registered callback with an OAuth error
+    // (RFC 6749 §4.1.2.1): the same refusal, told to the client. A server's own trouble is no decision on the request.
+    if (
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      isRedirectStatus(error.status) &&
+      error.errorCode !== undefined &&
+      !["server_error", "temporarily_unavailable"].includes(error.errorCode)
+    ) {
+      return reloaded
+        ? reloadRefused(responses)
+        : { hop: "review-refused", responses, said: `the callback carried ${error.errorCode} after the owner's review showed no review` };
+    }
     const missing = stopOutcomeOf(error);
     return unanswered(
       responses,

@@ -40,6 +40,21 @@ export interface OwnerScopes {
   refresh(): Promise<void>;
 }
 
+/**
+ * The owner-query fixture as of now. The page-cursor part names the same first-connection credential as `sessionScope`, so
+ * it takes the one just minted: the seed's own may have ended by then (expired, spoiled by a case, or lost to a restart).
+ */
+export function ownerQueryNow(
+  seeded: OwnerQueryFixture | undefined,
+  current: Pick<OwnerQueryFixture, "blobScope" | "scope" | "sessionScope"> | undefined
+): OwnerQueryFixture {
+  return {
+    ...seeded,
+    ...current,
+    ...(seeded?.pageCursor && current?.sessionScope && { pageCursor: { ...seeded.pageCursor, narrowerScope: current.sessionScope } }),
+  } as OwnerQueryFixture;
+}
+
 /** Undefined when the kit declares no way to mint a scoped owner credential, or the product keeps one instance. */
 export function ownerScopes(options: {
   readonly cast: ResourceCast;

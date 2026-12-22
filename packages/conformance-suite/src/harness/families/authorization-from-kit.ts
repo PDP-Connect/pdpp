@@ -282,7 +282,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // The product sent this request back to its registered client before any owner decision.
       throw new ProductAnswer("authorization.review", {
         status: 302,
-        body: Object.fromEntries(arrival),
+        // A callback that also carries a code is not a refusal, whatever else it says.
+        body: Object.fromEntries([...arrival].filter(([name]) => name !== "error" || !arrival.has("code"))),
         request: { method: "GET", url: location },
       });
     }

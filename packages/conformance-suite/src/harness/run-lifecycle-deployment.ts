@@ -268,7 +268,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             sample: sampleWallClock,
           },
         }),
-        advanceTo: async (at) => {
+        advanceTo: async (at, needs) => {
           const ahead = at - (Date.now() + offsetMs);
           // A product on its real clock cannot be taken back to an instant before the fixture opened: the case then
           // starts at now and waits in real time (`lifecycleClock`). Taking the instant as already reached would let
@@ -282,7 +282,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           if (ahead <= 0) {
             return;
           }
-          if (abilities.clock) {
+          if (abilities.clock && !needs?.acrossRestarts) {
             const move = Math.ceil(ahead / 1000);
             // The launcher moves the clock of a running product: one the suite killed is started first, and the restart the
             // case then asks for is already done.
