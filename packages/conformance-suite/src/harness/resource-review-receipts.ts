@@ -3,7 +3,6 @@
 // biome-ignore-all lint/suspicious/noUnnecessaryConditions: a receipt is runtime data from an adapter, so its members are checked even where the type says they exist.
 
 import type { AssertionOutcome } from "../report/result.ts";
-import type { OwnerRemovalReceipt } from "./collection-removal-receipts.ts";
 import type { BlobRangeReceipt, SeparatedSignedBlobDeadlineReceipt } from "./captured-blob-delivery.ts";
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { FieldLookupCapture } from "./field-lookup-trace.ts";
@@ -131,7 +130,6 @@ export interface ResourceReviewReceipts {
   readonly lookupWire?: LookupWireReceipt;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
-  readonly ownerRemoval?: OwnerRemovalReceipt;
   readonly blobRange?: BlobRangeReceipt;
   readonly separatedSignedBlobDeadline?: SeparatedSignedBlobDeadlineReceipt;
 }

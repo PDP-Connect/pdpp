@@ -18,6 +18,7 @@ import type { MultiInstanceFixtureWithOwnerScope } from "../harness/multi-instan
 import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { ownerPageNoticeText } from "../harness/owner-page-notice.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
@@ -272,7 +273,7 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
   if (!attempt) {
     return undefined;
   }
-  const { refusal, grantsBefore, grantsAfter, instanceIds, stream } = attempt;
+  const { refusal, refusedOnPage, grantsBefore, grantsAfter, instanceIds, stream } = attempt;
   const evidence = [refusal, grantsBefore.evidence, grantsAfter.evidence];
   if (new Set(instanceIds).size < 2) {
     return notRun(
@@ -280,7 +281,8 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
       evidence
     );
   }
-  const status = refusal.response.status;
+  // A refusal on the owner's page is a decision only when the page names the client error the server gave.
+  const status = refusedOnPage ? (refusedOnPage.status ?? 0) : refusal.response.status;
   if (isNonDecision(status) || status >= 500) {
     return inconclusive(`The two-instance selection answered ${status === 0 ? "no HTTP response" : `HTTP ${status}`}, so no decision was observed.`, evidence);
   }
@@ -306,10 +308,15 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
     {
       condition: FAN_IN_DUTY_CONDITION,
       evidence: [
-        {
-          source: `${refusal.request.method} ${refusal.request.url}`,
-          observation: `HTTP ${status} to an owner selection of stream ${stream} listing ${instanceIds.length} handles.`,
-        },
+        refusedOnPage
+          ? {
+              source: "Owner's page (UI only)",
+              observation: `${ownerPageNoticeText(refusedOnPage)}, for a selection of stream ${stream} listing ${instanceIds.length} handles.`,
+            }
+          : {
+              source: `${refusal.request.method} ${refusal.request.url}`,
+              observation: `HTTP ${status} to an owner selection of stream ${stream} listing ${instanceIds.length} handles.`,
+            },
         {
           source: `${grantsAfter.evidence.request.method} ${grantsAfter.evidence.request.url}`,
           observation: `The owner's grant list holds the same ${before.size} grant ids after the refusal as before it.`,

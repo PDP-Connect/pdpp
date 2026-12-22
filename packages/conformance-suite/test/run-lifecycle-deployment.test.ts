@@ -21,10 +21,11 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
   const calls: string[] = [];
   const channel: CaseChannelClient = {
     abilities: async () => ALL,
-    crash: async () => {
-      calls.push("crash");
+    crash: async (scope) => {
+      calls.push(scope === undefined ? "crash" : `crash ${scope}`);
       return { killed: 1 };
     },
+    prepareServingCrash: async () => void calls.push("prepare"),
     startAgain: async (configuration) => void calls.push(`start ${JSON.stringify(configuration)}`),
     stopProduct: async () => {
       calls.push("stop");
@@ -353,14 +354,14 @@ test("a revocation crash is the run's own kill: in the request a kill follows th
 
   await fixture.crashDuringRevocation(5);
   assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), 200, "an answer that came first reaches the caller");
-  assert.deepEqual(calls, ["crash"]);
+  assert.deepEqual(calls, ["prepare", "crash serving"]);
   await fixture.restartAfterRevocationCrash();
   assert.equal(calls.at(-1)?.startsWith("start "), true);
 
   calls.length = 0;
   await fixture.crashAfterRetainingRevocation();
   assert.equal(await fixture.revokeToken("t", "refresh_token"), null, "the acknowledgement is dropped");
-  assert.deepEqual(calls, ["crash"]);
+  assert.deepEqual(calls, ["crash serving"]);
   await fixture.restartAfterRevocationCrash();
 
   calls.length = 0;
@@ -439,7 +440,7 @@ test("an answer that reaches the suite after the in-request kill began is not de
   calls.length = 0;
   await fixture.crashDuringRevocation(0);
   assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), null, "the kill began first: the late answer is dropped");
-  assert.deepEqual(calls, ["crash"]);
+  assert.deepEqual(calls, ["prepare", "crash serving"]);
 });
 
 test("a clock move asked while the product is killed starts it first, and the restart the case asks for next is not made twice", async () => {
@@ -484,5 +485,5 @@ test("a 202 acknowledgement is dropped like a 200, and a refusal that arrives af
   delay = 40;
   await fixture.crashDuringRevocation(5);
   assert.equal(await fixture.revokeToken("t", "refresh_token"), 401);
-  assert.deepEqual(calls, ["crash"]);
+  assert.deepEqual(calls, ["prepare", "crash serving"]);
 });

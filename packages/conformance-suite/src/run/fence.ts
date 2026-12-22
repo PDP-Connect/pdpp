@@ -204,6 +204,7 @@ interface Found {
 interface Proc {
   readonly ppid: number;
   readonly pid: number;
+  readonly session: number;
   readonly start: number;
   readonly state: string;
 }
@@ -212,7 +213,7 @@ function readProc(pid: number): Proc | undefined {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    return { pid, state: fields[0] ?? "", ppid: Number(fields[1]), start: Number(fields[19]) };
+    return { pid, state: fields[0] ?? "", ppid: Number(fields[1]), session: Number(fields[3]), start: Number(fields[19]) };
   } catch {
     return undefined;
   }
@@ -528,6 +529,52 @@ export async function crashProduct(ledgerPath: string, key: string): Promise<Kil
     await sleep(50);
   }
   return killed;
+}
+
+/** The processes of the server that answers on one port, found before they are killed. */
+export interface ServingProcesses {
+  readonly found: readonly { readonly command: string; readonly pid: number; readonly reason: string; readonly start: number }[];
+  readonly sessions: ReadonlySet<number>;
+}
+
+/**
+ * The run's own processes in the session of the process that listens on `port`: the server itself and what it runs, not
+ * the product's other servers. Reading them takes longer than a request does, so a kill that must land inside a request
+ * finds them first. Empty when no process of the run listens there.
+ */
+export function servingProcesses(ledgerPath: string, key: string, port: number): ServingProcesses {
+  const ledger = readLedger(ledgerPath, key);
+  const sockets = HAS_PROC ? listeningInodes(new Set([port])) : new Set<string>();
+  if (sockets.size === 0) return { found: [], sessions: new Set() };
+  const protectedPids = new Set(ledger.protectedPids);
+  const own = readProc(process.pid)?.session;
+  const tied = sweepFind(ledger).tied.filter((item) => !protectedPids.has(item.pid));
+  const sessionOf = (pid: number) => readProc(pid)?.session;
+  const sessions = new Set(
+    tied
+      .filter((item) => tiesOf(item.pid, ledger, [], sockets).listens)
+      .map((item) => sessionOf(item.pid))
+      .filter((session): session is number => session !== undefined && session > 1 && session !== own)
+  );
+  return { found: tied.filter((item) => sessions.has(sessionOf(item.pid) ?? -1)), sessions };
+}
+
+/** Kill what `servingProcesses` found, at once. Synchronous, so the signals leave before anything else runs. */
+export function killServing(serving: ServingProcesses): Killed[] {
+  return serving.found
+    .filter((item) => signalIfSame(item, "SIGKILL"))
+    .map((item) => ({ pid: item.pid, reason: item.reason, command: item.command, signal: "SIGKILL" as const }));
+}
+
+/** After `killServing`: kill what the run still has in those sessions (a child started since), until nothing is left. */
+export async function finishServingKill(ledgerPath: string, key: string, sessions: ReadonlySet<number>): Promise<void> {
+  const ledger = readLedger(ledgerPath, key);
+  const left = () => sweepFind(ledger).tied.filter((item) => sessions.has(readProc(item.pid)?.session ?? -1));
+  const deadline = Date.now() + KILL_GRACE_MS;
+  for (let rest = left(); rest.length > 0 && Date.now() < deadline; rest = left()) {
+    for (const item of rest) signalIfSame(item, "SIGKILL");
+    await sleep(50);
+  }
 }
 
 export interface CleanupOptions {

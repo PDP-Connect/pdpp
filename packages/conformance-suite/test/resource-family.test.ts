@@ -19,7 +19,6 @@ import {
   ALSO_FAILS,
   LEFT_TO_STATEMENT,
   LEGACY_RESOURCE_FAULTS,
-  OWNER_REMOVAL_STAND_IN_GAP,
   RENAMED,
   RESOURCE_FAULT_SHARDS,
   VERSION_INVENTORY_STAND_IN_GAP,
@@ -55,12 +54,6 @@ test("every fault keys a case and every case cites a fault", () => {
     );
   }
   for (const { caseId, receiptOnly, requirements } of RESOURCE_CASES) {
-    if (caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
-      // 7a32a07bb3: the case also runs on a disposable server when the target offers one, so it is not receipt-only.
-      assert.equal(receiptOnly, undefined);
-      assert.deepEqual(requirements.map(({ id }) => id), ["RS-20d", "8.14-3"]);
-      continue;
-    }
     assert.ok(
       requirements.some(({ id }) =>
         LEGACY_RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))
@@ -85,12 +78,6 @@ const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
   for (const result of results) {
-    if (result.caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
-      assert.ok(result.outcome === "not-run", JSON.stringify(result));
-      assert.equal(result.reason.code, "control:resources.reviewReceipts.ownerRemoval");
-      assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
-      continue;
-    }
     if (result.caseId === VERSION_INVENTORY_STAND_IN_GAP[0]) {
       assert.ok(result.outcome === "not-run", JSON.stringify(result));
       assert.equal(result.reason.code, VERSION_INVENTORY_STAND_IN_GAP[2]);
@@ -111,12 +98,6 @@ test("each resource case passes on the clean stand-in", async () => {
 test("the cases take every identity from the family's fixture", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
   for (const result of results) {
-    if (result.caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
-      assert.ok(result.outcome === "not-run", JSON.stringify(result));
-      assert.equal(result.reason.code, "control:resources.reviewReceipts.ownerRemoval");
-      assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
-      continue;
-    }
     if (result.caseId === VERSION_INVENTORY_STAND_IN_GAP[0]) {
       assert.ok(result.outcome === "not-run", JSON.stringify(result));
       assert.equal(result.reason.code, VERSION_INVENTORY_STAND_IN_GAP[2]);

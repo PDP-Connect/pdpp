@@ -30,4 +30,11 @@ test("the fan-in case names its missing grant if the selection answered without 
   } } as never);
   assert.equal(outcome.outcome, "not-run");
   if (outcome.outcome === "not-run") assert.equal(outcome.reason.code, "fixture:issued-fan-in-grant");
+  // The same accepted request, refused on the owner's page with a client error, is a refusal; one with no status is not a decision.
+  const shown = (refusedOnPage: Record<string, unknown>) => candidate.run({ adapter: {
+    issueMultiInstanceGrant: async () => null,
+    fanInSelectionAttempt: async () => ({ refusal: response, refusedOnPage: { via: "owner-page", ...refusedOnPage }, grantsBefore: list, grantsAfter: list, instanceIds: ["one", "two"], stream: "sample" }),
+  } } as never);
+  assert.equal((await shown({ stage: "review", kind: "http", status: 400, code: "invalid_request" })).outcome, "not-applicable");
+  assert.equal((await shown({})).outcome, "inconclusive");
 });

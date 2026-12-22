@@ -425,6 +425,9 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           // Core 1816, 1822: a kill of the product from outside, in the middle of a revocation or right after it was acknowledged.
           crashDuringRevocation: async (afterMs: number) => {
             armRecovery();
+            // Only the server the request goes to is killed, and it is found before the request, so the kill lands within
+            // milliseconds of its time and the restart does not start the product's other servers again.
+            await channelAction("crash", async () => await channel.prepareServingCrash?.());
             revocationCrash = { afterMs };
             revocationCrashed = false;
           },
@@ -505,7 +508,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             // Acknowledged first, then killed, and the answer never reaches the caller; a refusal retained nothing and is relayed.
             const status = await send(...request);
             if (status === null || status < 200 || status >= 300) return status;
-            await channelAction("crash", () => channel.crash());
+            await channelAction("crash", () => channel.crash("serving"));
             revocationCrashed = true;
             return null;
           }
@@ -520,7 +523,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           const killing = timer.then(async () => {
             if (!sent) return;
             killBegan = true;
-            await channelAction("crash", () => channel.crash());
+            await channelAction("crash", () => channel.crash("serving"));
             revocationCrashed = true;
           });
           const result = await answered;

@@ -22,6 +22,7 @@ import type { ResourceGrant, ResourceStreamSelection } from "../families/resourc
 import { DATA_ACCESS } from "../client-selection.ts";
 import { productSourceId } from "../journey/api-approval.ts";
 import type { MultiInstanceFixtureWithOwnerScope, OwnerScopeOverStream } from "../multi-instance-owner-scope.ts";
+import { OwnerPageRefusal, type OwnerPageNotice } from "../owner-page-notice.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import type { FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import type { SelectionFixture } from "../selection-fixture.ts";
@@ -147,18 +148,20 @@ export function kitMultiInstance(parts: MultiInstanceParts): Members | undefined
       request: { method: outcome.request.method, url: outcome.request.url, headers: {} },
       response: { status: outcome.status, headers: {}, body: JSON.stringify(outcome.body ?? null) },
     };
+    let refusedOnPage: OwnerPageNotice | undefined;
     if (outcome.status > 0 && outcome.status < 400) {
       try {
         await parts.grant([selection(pair.map(({ instanceId }) => instanceId))], { sourceId: OPERATOR_SOURCE.id });
         return null; // The product issues such a grant, so there is no refusal to report.
       } catch (error) {
-        if (!(error instanceof ProductAnswer && error.status >= 400)) throw error;
-        refusal = error.exchange;
+        if (error instanceof OwnerPageRefusal) refusedOnPage = error.notice;
+        else if (error instanceof ProductAnswer && error.status >= 400) refusal = error.exchange;
+        else throw error;
       }
     }
     const after = await listing();
     if (!(before && after)) return null;
-    return { instanceIds: pair.map(({ instanceId }) => instanceId), grantsBefore: before, grantsAfter: after, refusal, stream };
+    return { instanceIds: pair.map(({ instanceId }) => instanceId), grantsBefore: before, grantsAfter: after, refusal, ...(refusedOnPage && { refusedOnPage }), stream };
   };
 
   return { issueMultiInstanceGrant, multiInstanceOwnerScope, fanInSelectionAttempt };

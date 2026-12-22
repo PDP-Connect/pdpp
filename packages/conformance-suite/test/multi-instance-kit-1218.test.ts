@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RecordOperatorFixture } from "../src/harness/record-operator-fixture.ts";
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { kitMultiInstance } from "../src/harness/seed/multi-instance.ts";
 import { OPERATOR_SOURCE } from "../src/harness/seed/operator-fixture.ts";
@@ -132,6 +133,12 @@ describe("fan-in fixtures from a kit's routes", () => {
       });
       assert.equal(attempt?.refusal.response.status, 400);
       assert.equal(attempt?.refusal.request.method, "GET");
+      // A refusal the owner's page alone showed is reported as that, beside the exchange that took the request.
+      const shown = await attemptWith(async () => {
+        throw new OwnerPageRefusal("issueGrant", { stage: "review", kind: "http", status: 400, code: "invalid_request" });
+      });
+      assert.equal(shown?.refusal.response.status, 201);
+      assert.equal(shown?.refusedOnPage?.status, 400);
       // A product that issues the grant refused nothing, and an answer that is no refusal is not one.
       assert.equal(await attemptWith(async () => ({ grantId: "g", token: "t" })), null);
       await assert.rejects(async () => attemptWith(async () => { throw new ProductAnswer("issueGrant", { status: 302, body: { error: "access_denied" } }); }));

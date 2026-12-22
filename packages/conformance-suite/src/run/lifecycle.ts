@@ -17,6 +17,8 @@ import type { Executor, ExecResult, InstanceView, PeerSet } from "./executor.ts"
 import {
   cleanup,
   crashProduct,
+  finishServingKill,
+  killServing,
   FENCE_PREFIX,
   HAS_PROC,
   keyFileOf,
@@ -27,6 +29,7 @@ import {
   rawLogDirOf,
   SCRATCH_PREFIX,
   secretsFileOf,
+  servingProcesses,
   TOKEN_VARIABLE,
   uptimeMs,
   writeLedger,
@@ -886,6 +889,11 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     phase = "product-start";
     const first = options.executor.needsProduct === false ? undefined : await bringUp();
     const execDir = folder.dir("executor");
+    let servingFound: { readonly n: number; readonly serving: ReturnType<typeof servingProcesses> } | undefined;
+    const healthPort = (health: string) => {
+      const { port, protocol } = new URL(health);
+      return port === "" ? (protocol === "https:" ? 443 : 80) : Number(port);
+    };
     const live = () => {
       if (!(current && currentLedger)) {
         throw new Error("no instance is running");
@@ -895,7 +903,27 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     phase = "executor";
     result = await options.executor.run({
       caseTimeoutMs: options.caseTimeoutMs,
-      crash: async () => {
+      prepareServingCrash: () => {
+        persist();
+        servingFound = { n: live().entry.n, serving: servingProcesses(ledgerPath, key, healthPort(live().view.health)) };
+      },
+      crash: async (scope) => {
+        const prepared = servingFound;
+        servingFound = undefined;
+        if (scope === "serving" && foreground) {
+          const { entry, view } = live();
+          const serving = prepared?.n === entry.n ? prepared.serving : servingProcesses(ledgerPath, key, healthPort(view.health));
+          const gone = killServing(serving);
+          if (gone.length > 0) {
+            const up = running.get(entry.n)?.up;
+            running.delete(entry.n);
+            await up?.kill();
+            await up?.exited;
+            await finishServingKill(ledgerPath, key, serving.sessions);
+            notes.push(`crash: the suite killed ${gone.length} process(es) of the serving process of instance ${entry.n} by process id`);
+            return gone.length;
+          }
+        }
         persist();
         const crashed = foreground ? running.get(live().entry.n) : undefined;
         if (crashed) {

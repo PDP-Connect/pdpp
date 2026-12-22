@@ -69,6 +69,45 @@ test("a case crashes, restarts, stops, copies and restores state, moves the cloc
   assert.equal(result.manifest.cleanup.ok, true);
 });
 
+test("a crash of the serving process kills only what serves the health address, found beforehand or not", async () => {
+  const killed: number[] = [];
+  let refused = "";
+  const result = await runCaptured(
+    withClock(),
+    throughChannel(async (client) => {
+      await client.prepareServingCrash?.();
+      killed.push((await client.crash("serving")).killed);
+      await client.startAgain();
+      killed.push((await client.crash("serving")).killed);
+      await client.startAgain();
+      refused = await client.crash("everything" as "serving").then(() => "accepted", (error: Error) => error.message);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.ok(killed.length === 2 && killed.every((count) => count > 0), JSON.stringify(killed));
+  const notes = JSON.stringify(result.manifest);
+  assert.equal(notes.match(/process\(es\) of the serving process of instance/gu)?.length, 2, notes);
+  assert.match(refused, /no scope, or the scope serving/u);
+  assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("broken twin: a serving process that something starts again at once is killed with the whole product", async () => {
+  const scopes: (string | undefined)[] = [];
+  const run = await fakeRun({
+    crash: async (scope) => {
+      scopes.push(scope);
+      if (scope === undefined) await new Promise<void>((done) => { run.product.close(() => done()); run.product.closeAllConnections(); });
+      return 1;
+    },
+  });
+  try {
+    assert.deepEqual(await run.client.crash("serving"), { killed: 2 });
+    assert.deepEqual(scopes, ["serving", undefined]);
+  } finally {
+    await run.close();
+  }
+});
+
 test("broken twin: a product that does not start again on its state folder is an error, not a restart", async () => {
   let said = "";
   const result = await runCaptured(

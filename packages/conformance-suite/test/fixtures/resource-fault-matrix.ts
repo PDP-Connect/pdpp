@@ -263,17 +263,11 @@ export const LEFT_TO_STATEMENT: readonly (readonly [string, string])[] = [
   ["RS-2a/grant-constraints-bound-every-read", "also bind every client request on every route"],
 ];
 
-// The ordinary stand-in serves one contract and supplies no independent release-owner inventory.
+// The ordinary stand-in serves one contract; what no exchange shows about its release is left to a statement.
 export const VERSION_INVENTORY_STAND_IN_GAP = [
   "RS-11a/version-selection-and-rejection",
-  "A separately attributed, complete owner-approved two-contract mapping for the exact release.",
-  "control:reviewReceipts.contractInventory.approved",
-] as const;
-
-// The ordinary resource stand-ins do not provide a sealed owner/removal receipt, even when they have live query rows.
-export const OWNER_REMOVAL_STAND_IN_GAP = [
-  "RS-20d/captured-owner-removal-reasons",
-  "Matched owner query, live-store and tombstone readbacks of both removal reasons",
+  "That every contract this release serves that is incompatible with 0.1 has its own identifier.",
+  "input:statement-list",
 ] as const;
 
 /** How many files the fault matrix is split over. Each holds about 1/RESOURCE_FAULT_SHARDS of the cells. */
@@ -314,7 +308,6 @@ export function testResourceFaultShard(shard: number): void {
         ...[...LEFT_TO_STATEMENT, VERSION_INVENTORY_STAND_IN_GAP].filter(
           ([caseId]) => !failing.includes(caseId) && !own.some(([id]) => id === caseId)
         ),
-        OWNER_REMOVAL_STAND_IN_GAP,
       ];
       const ids = unverified.map(([caseId]) => caseId).sort();
       assert.deepEqual(ids, expected.map(([caseId]) => caseId).sort(), JSON.stringify(unverified));

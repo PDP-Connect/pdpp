@@ -27,8 +27,14 @@ export interface InstanceView {
 }
 
 export interface ExecContext {
-  /** The suite kills what the instance runs, by process id, and waits until nothing is left. Not the launcher's report. */
-  readonly crash: () => Promise<number>;
+  /**
+   * The suite kills what the instance runs, by process id, and waits until nothing is left. Not the launcher's report.
+   * With `serving`, only the server that answers at the health address (and the launcher's foreground group): the
+   * product's other servers stay up, as after a clean stop. A server the suite cannot find that way is killed whole.
+   */
+  readonly crash: (scope?: "serving") => Promise<number>;
+  /** Find the serving processes now, so that the next `crash("serving")` only has to send its signals. */
+  readonly prepareServingCrash?: () => void;
   readonly caseTimeoutMs?: number | undefined;
   readonly execDir: string;
   /** A folder of the private fence (0700, outside the result folder) for what an executor's child writes before it is checked. */

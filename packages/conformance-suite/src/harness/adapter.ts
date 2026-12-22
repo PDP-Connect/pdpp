@@ -55,6 +55,7 @@ import type {
   UnrecognizedSemanticsFixture,
 } from "./record-operator-fixture.ts";
 import type { SelectionFixture } from "./selection-fixture.ts";
+import type { OwnerPageNotice } from "./owner-page-notice.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
 import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
@@ -1313,8 +1314,10 @@ export interface FanInSelectionAttempt {
   readonly grantsAfter: OwnerGrantListing;
   /** The owner's grant listing read immediately before the attempt. */
   readonly grantsBefore: OwnerGrantListing;
-  /** The exchange in which the authorization server refused the selection. */
+  /** The exchange in which the authorization server refused the selection, or took the request it refused on the owner's page. */
   readonly refusal: Evidence;
+  /** The refusal as the owner's page showed it, when the server took the request and refused it at the owner's review. */
+  readonly refusedOnPage?: OwnerPageNotice;
   /** The stream the selection named. */
   readonly stream: string;
 }

@@ -30,7 +30,7 @@ import {
 } from "./lifecycle-case.ts";
 import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 import { longestCaseWaitMs } from "./lifecycle-real-expiry.ts";
-import { missingLifetime } from "./real-lifetime.ts";
+import { missingLifetime, sleep } from "./real-lifetime.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -65,6 +65,26 @@ async function recordedReceipt(
   const { value, exchanges } = await withExchangeLog(() => observeReceipt(fixture, grant, expected));
   log.push(...exchanges);
   return exchanges.length === 0 ? "missing" : value;
+}
+
+/** How often, one second apart, a kill point reads for the state its grant must be in before the kill. */
+const STAGED_STATE_READS = 5;
+
+/**
+ * Whether the grant reads as the state a kill point starts from. The point before restarted the server, whose first
+ * answers can lag, and a state that follows from a clock can arrive a moment late. Nothing is judged on these reads.
+ */
+export async function reachesStagedState(
+  query: (grant: LifecycleGrantFixture) => Promise<Parameters<typeof entry>[0]>,
+  grant: LifecycleGrantFixture,
+  readState: string,
+  pause: (ms: number) => Promise<void> = sleep
+): Promise<boolean> {
+  for (let read = 1; ; read += 1) {
+    if (matches(entry(await query(grant), grant), readState, "permitted")) return true;
+    if (read === STAGED_STATE_READS) return false;
+    await pause(1000);
+  }
 }
 
 const decodedLifecycle = (answer: ReturnType<typeof entry>) =>
@@ -221,6 +241,12 @@ function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   };
 }
 
+/**
+ * The crash case's own time limit. It restarts the server about 20 times (the first interruption, the retained-values
+ * check and every kill point of two sweeps), and each restart is a whole start of the server.
+ */
+const CRASH_CASE_LIMIT_MS = 1_500_000;
+
 const crashAndRetry = disruptiveCase(lifecycleCase(
   "AS-44",
   "P4-revocation-completes-after-durable-request-crash",
@@ -366,7 +392,8 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
           : isolatedControl(boundToBuild(both(ordering, sweep.ordering), build))
       ),
     };
-  }
+  },
+  { timeLimitMs: CRASH_CASE_LIMIT_MS }
 ));
 
 /** Report only the existing stage verdicts, not identifiers, wire messages, or timing. */
@@ -691,6 +718,31 @@ export function judgeInRequestRetention(samples: readonly InRequestSample[]): Ca
   return pass();
 }
 
+/** Milliseconds after the request was sent, or the moment its answer arrives, which the kill keeps from the caller. */
+type KillPoint = number | "acknowledged";
+
+/**
+ * The points a sweep adds once its coarse points are spent, until an unanswered kill found the delete: the milliseconds
+ * between the last untouched kill and the first answered one, then the boundary again; and, where the deployment can
+ * place it, one kill at the acknowledgement instead of the later rounds, which is past the commit by the AS's own word.
+ */
+export function pointsAfterCoarse(
+  fixture: Pick<LifecycleFixture, "crashAfterRetainingRevocation">,
+  samples: readonly InRequestSample[],
+  points: readonly KillPoint[],
+  round: number
+): KillPoint[] {
+  if (points.includes("acknowledged") || samples.some((sample) => !sample.answered && sample.state === "complete")) return [];
+  if (!fixture.crashAfterRetainingRevocation) return nextKillPoints(samples, round, REFINED_POINTS_ROOM);
+  const interior = round === 0 ? refineKillPoints(samples, REFINED_POINTS_ROOM) : [];
+  return interior.length > 0 ? interior : ["acknowledged"];
+}
+
+async function armKill(fixture: LifecycleFixture, point: KillPoint): Promise<void> {
+  if (point === "acknowledged") await fixture.crashAfterRetainingRevocation?.();
+  else await fixture.crashDuringRevocation?.(point);
+}
+
 async function inRequestSweep(
   fixture: LifecycleFixture,
   query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
@@ -707,7 +759,7 @@ async function inRequestSweep(
   const deciding: Evidence[][] = [];
   const sent: Evidence[] = [];
   let short = false;
-  const points: number[] = [...IN_REQUEST_KILL_MS];
+  const points: KillPoint[] = [...IN_REQUEST_KILL_MS];
   let round = 0;
   let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
@@ -717,24 +769,28 @@ async function inRequestSweep(
     }
     const pointStartedAt = Date.now();
     if (index === points.length) {
-      // The coarse points are spent: add the milliseconds between the last untouched kill and the first answered one,
-      // then the boundary again, until an unanswered kill found the delete.
-      points.push(...nextKillPoints(samples, round, REFINED_POINTS_ROOM));
+      points.push(...pointsAfterCoarse(fixture, samples, points, round));
       round += 1;
       if (index === points.length) break;
     }
-    const afterMs = points[index] as number;
-    const grant = await fixture.issue({ refresh: true });
-    if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+    const point = points[index] as KillPoint;
+    let grant = await fixture.issue({ refresh: true });
+    // One failed issuance after a restart does not end the sweep: the point is staged once more.
+    if (samples.length > 0 && !(grant?.refreshToken && (await reachesStagedState(query, grant, "active")))) {
+      grant = await fixture.issue({ refresh: true });
+    }
+    if (!(grant?.refreshToken && (await reachesStagedState(query, grant, "active")))) {
       // The kills already taken are still judged: a split or wrong sample fails; a pass needs every kill point.
       short = true;
       break;
     }
-    await crashDuringRevocation(afterMs);
+    await armKill(fixture, point);
     const { refreshToken } = grant;
+    const sentAt = Date.now();
     const { value: status, exchanges: revoking } = await withExchangeLog(() =>
       revokeToken(refreshToken, "refresh_token", request)
     );
+    const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -908,7 +964,7 @@ async function inRequestEndedSweep(
   const samples: InRequestSample[] = [];
   const deciding: Evidence[][] = [];
   const sent: Evidence[] = [];
-  const points: number[] = [...IN_REQUEST_KILL_MS];
+  const points: KillPoint[] = [...IN_REQUEST_KILL_MS];
   let round = 0;
   let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
@@ -928,13 +984,12 @@ async function inRequestEndedSweep(
     }
     const pointStartedAt = Date.now();
     if (index === points.length) {
-      // As in the crash case: the milliseconds where the commit lies, then the boundary again, until an unanswered kill
-      // found the delete.
-      points.push(...nextKillPoints(samples, round, REFINED_POINTS_ROOM));
+      // As in the crash case.
+      points.push(...pointsAfterCoarse(fixture, samples, points, round));
       round += 1;
       if (index === points.length) break;
     }
-    const afterMs = points[index] as number;
+    const point = points[index] as KillPoint;
     const grant = await fixture.issue({ refresh: true, clientAuthentication: "confidential" });
     if (!(grant?.refreshToken && grant.lifecycleAuthentication)) {
       return shortSweep(
@@ -967,11 +1022,13 @@ async function inRequestEndedSweep(
         )
       );
     }
-    await crashDuringRevocation(afterMs);
+    await armKill(fixture, point);
     const { refreshToken } = grant;
+    const sentAt = Date.now();
     const { value: status, exchanges: revoking } = await withExchangeLog(() =>
       revokeToken(refreshToken, "refresh_token", confidential)
     );
+    const afterMs = point === "acknowledged" ? Date.now() - sentAt : point;
     sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
@@ -1155,8 +1212,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           }
           const point = points[index] as number | "acknowledged";
           const grant = grants[index] as LifecycleGrantFixture;
-          const consumed = entry(await query(grant), grant);
-          if (!matches(consumed, "window_closed", "permitted")) {
+          if (!(await reachesStagedState(query, grant, "window_closed"))) {
             return isolatedControl(
               shortSweep(
                 samples,

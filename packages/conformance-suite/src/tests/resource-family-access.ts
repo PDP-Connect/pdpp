@@ -1597,7 +1597,20 @@ const versioning = defineCase(
     const malformedOmissionOutcome = malformedOmission.outcome();
     const releaseReceipt = family.reviewReceipts?.contractInventory;
     const observedInventoryLegs = joinOutcomes([identity.outcome(), exactOutcome]);
-    const inventory = judgeReleaseInventory(releaseReceipt);
+    // Without a release receipt the requests above still decide every identifier the case asked for; which other
+    // contracts the release holds, and what it did inside one request, no exchange shows, so the implementer states it.
+    const inventory = releaseReceipt
+      ? judgeReleaseInventory(releaseReceipt)
+      : withStatementPart(
+          observedInventoryLegs,
+          "That every contract this release serves that is incompatible with 0.1 has its own identifier. The case asked for 0.1 and a sample of other identifiers only."
+        );
+    const originalRoute = releaseReceipt?.routing
+      ? judgeCapturedOriginalRoute(releaseReceipt, originalRequests)
+      : withStatementPart(
+          joinOutcomes([exactOutcome, alternate.outcome(), identity.outcome()]),
+          "That the server never retries a request internally under another contract. The case saw each requested identifier selected exactly or refused."
+        );
     return {
       byRecord: {
         "RS-11a": joinOutcomes([
@@ -1619,7 +1632,7 @@ const versioning = defineCase(
         "8.L2482e": identity.outcome(),
         // An outward contradiction stands. Outward successes alone do not prove the full release inventory.
         "8.L2498c": inventory.outcome === "fail" || observedInventoryLegs.outcome === "pass" ? inventory : observedInventoryLegs,
-        "8.17-9": judgeCapturedOriginalRoute(releaseReceipt, originalRequests),
+        "8.17-9": originalRoute,
         "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),

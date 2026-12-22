@@ -94,7 +94,9 @@ export interface CaseChannelClient {
    */
   readonly unresolvedFor?: (epoch: string) => boolean;
   /** The run kills the product by process id and confirms its health address no longer answers. */
-  readonly crash: () => Promise<{ readonly killed: number }>;
+  readonly crash: (scope?: "serving") => Promise<{ readonly killed: number }>;
+  /** Find the serving processes before a request, so that `crash("serving")` can land inside it. */
+  readonly prepareServingCrash?: () => Promise<void>;
   /** The run starts the same state folder and ports again and confirms the health address answers. */
   readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<void>;
   /** As `startAgain`, for a product that may not come up: a start that ends before the product is ready answers `started: false` with the launcher's own output. */
@@ -370,7 +372,8 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       const on = (name: keyof CaseChannelAbilities) => said[name] === true;
       return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance"), fault: on("fault") };
     },
-    crash: async () => ({ killed: Number((await call("crash")).killed) }),
+    crash: async (scope) => ({ killed: Number((await call("crash", scope === undefined ? {} : { scope })).killed) }),
+    prepareServingCrash: async () => void (await call("prepare-serving-crash")),
     startAgain: async (configuration) => {
       await restoreStage("start", () => call("start-again", configuration === undefined ? {} : { configuration }));
       await booted();

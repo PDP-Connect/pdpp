@@ -29,7 +29,7 @@ async function outcomesOf(prefix: string, fault?: ResourceFault): Promise<Readon
     if (prefix === VERSIONS && fault === undefined) {
       const originalRoute = results.find(({ caseId }) => caseId.endsWith("@8.17-9"));
       assert.equal(originalRoute?.outcome, "not-run");
-      assert.equal(originalRoute.reason.code, "control:reviewReceipts.contractInventory.routing");
+      assert.equal(originalRoute.reason.code, "input:statement-list");
     }
     // A multi-record case names each assertion `<case>@<record>`.
     return Object.fromEntries(

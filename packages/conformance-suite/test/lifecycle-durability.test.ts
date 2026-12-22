@@ -27,6 +27,8 @@ import {
   type InRequestSample,
   judgeInRequestEndedScope,
   nextKillPoints,
+  pointsAfterCoarse,
+  reachesStagedState,
   refineKillPoints,
   judgeInRequestOrdering,
   judgeInRequestRetention,
@@ -1236,6 +1238,34 @@ it("the kill sweeps take the boundary again, both bounds included, until an unan
   assert.deepEqual(nextKillPoints(coarse, 4, 8), []);
   assert.deepEqual(nextKillPoints([...coarse, killAt(7, false, "complete")], 1, 8), []);
   assert.deepEqual(nextKillPoints(coarse.slice(0, 2), 1, 8), []);
+});
+
+it("after the coarse kills one kill at the acknowledgement replaces the later rounds, where the deployment can place it", () => {
+  const coarse = [killAt(0, false, "untouched"), killAt(5, false, "untouched"), killAt(10, true, "complete")];
+  const placed = { crashAfterRetainingRevocation: async () => undefined };
+  assert.deepEqual(pointsAfterCoarse(placed, coarse, [0, 5, 10], 0), [6, 7, 8, 9]);
+  assert.deepEqual(pointsAfterCoarse(placed, coarse, [0, 5, 10, 6, 7, 8, 9], 1), ["acknowledged"]);
+  // Nothing between the bounds, or no untouched kill at all: the acknowledgement is next.
+  assert.deepEqual(pointsAfterCoarse(placed, [killAt(5, false, "untouched"), killAt(6, true, "complete")], [5, 6], 0), ["acknowledged"]);
+  // It is placed once, and not after an unanswered kill found the delete.
+  assert.deepEqual(pointsAfterCoarse(placed, coarse, [0, 5, 10, "acknowledged"], 2), []);
+  assert.deepEqual(pointsAfterCoarse(placed, [...coarse, killAt(7, false, "complete")], [0, 5, 10, 7], 1), []);
+  // Without that control the boundary is tried again.
+  assert.deepEqual(pointsAfterCoarse({}, coarse, [0, 5, 10], 1), nextKillPoints(coarse, 1, 8));
+});
+
+it("a kill point waits a bounded time for the state its grant starts from, and never takes another state for it", async () => {
+  const grant = { grantId: "g1" } as Parameters<typeof reachesStagedState>[1];
+  const reading = (...states: (string | undefined)[]) => {
+    let read = 0;
+    return async () => {
+      const state = states[Math.min(read++, states.length - 1)];
+      return { status: state === undefined ? 503 : 200, json: { grants: [{ grant_id: "g1", read_state: state, held_data: "permitted", assessed_at: "2026-12-21T00:00:00Z" }] } } as never;
+    };
+  };
+  const pause = async () => undefined;
+  assert.equal(await reachesStagedState(reading(undefined, "active", "window_closed"), grant, "window_closed", pause), true);
+  assert.equal(await reachesStagedState(reading("active"), grant, "window_closed", pause), false);
 });
 
 it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {

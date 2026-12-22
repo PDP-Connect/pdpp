@@ -143,6 +143,32 @@ describe("the staged recovery a kit's routes give", () => {
     }
   });
 
+  it("asks once more after a page failure that names nothing, and keeps a refusal that names its code", async () => {
+    const p = await product();
+    try {
+      const open = owner(p.origin);
+      const stuck = { kind: "stuck" as const, reason: "the page showed nothing", finalOrigin: p.origin, ran: [], captures: [] };
+      const ready = (await open.openReview("")).outcome;
+      const details = [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }];
+      const staging = (notice: Record<string, unknown>, failures: number) => {
+        let opens = 0;
+        const probe = recoveryProbeFromKit({ run: p.run, owner: async () => ({ ...open, shownRefusal: async () => ({ via: "owner-page", ...notice }), openReview: async () => ({ outcome: ++opens <= failures ? stuck : ready, arrivedBefore: 0 }) }) as unknown as PushedOwner });
+        return { result: Promise.resolve(probe?.stage("c1", "owner-1", details)), opens: () => opens };
+      };
+      const once = staging({}, 1);
+      assert.equal((await once.result)?.status, 201);
+      assert.equal(once.opens(), 2);
+      const always = staging({}, 9);
+      await assert.rejects(always.result, OwnerPageRefusal);
+      assert.equal(always.opens(), 2);
+      const named = staging({ code: "invalid_authorization_details" }, 9);
+      await assert.rejects(named.result, OwnerPageRefusal);
+      assert.equal(named.opens(), 1);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("does not retry when the history is current, and keeps the stop", async () => {
     const p = await product();
     try {

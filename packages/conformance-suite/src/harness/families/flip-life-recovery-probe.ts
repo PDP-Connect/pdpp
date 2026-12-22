@@ -205,6 +205,8 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
         // A product restored from a backup refuses the owner's pages until the owner re-establishes its history: the
         // owner's declared recovery, then the same request once more. A product whose history is current has nothing to recover.
         if (error instanceof CaseStop && (await historyNotCurrent(run)) && (await reestablishHistory(run))) return await stageOnce(clientId, ownerId, details);
+        // A page that failed and names no code, stage or status answers nothing about the request: the owner tries once more.
+        if (error instanceof OwnerPageRefusal && Object.keys(error.notice).length === 1) return await stageOnce(clientId, ownerId, details);
         throw error;
       }
     },

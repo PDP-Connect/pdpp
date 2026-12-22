@@ -49,7 +49,7 @@ export type ChannelContext = Pick<
   ExecContext,
   "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startAgainMayRefuse" | "startSecond" | "stopProduct" | "token"
 > &
-  Partial<Pick<ExecContext, "fault">>;
+  Partial<Pick<ExecContext, "fault" | "prepareServingCrash">>;
 
 export interface CaseChannel {
   /** `unix:<path>` or `http://127.0.0.1:<port>`: the value of {@link CASE_CHANNEL_VARIABLE}. */
@@ -153,9 +153,19 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
     abilities: async () => ({ ...channelAbilities(context) }),
-    crash: async () => {
+    "prepare-serving-crash": async () => {
+      await expectUp("the suite was asked to prepare a crash of the serving process");
+      context.prepareServingCrash?.();
+      return {};
+    },
+    crash: async (body) => {
+      if (body.scope !== undefined && body.scope !== "serving") {
+        throw new ChannelError(400, "crash takes no scope, or the scope serving");
+      }
       stoppedClean = false;
-      const killed = await context.crash();
+      let killed = await context.crash(body.scope as "serving" | undefined);
+      // A server something else started again at once: the whole product is killed, as without a scope.
+      if (body.scope === "serving" && (await answers(context.instance().health)).up) killed += await context.crash();
       await expectDown(`the suite crashed the product (${killed} process(es) killed)`);
       return { killed };
     },

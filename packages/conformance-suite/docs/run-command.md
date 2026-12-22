@@ -148,7 +148,8 @@ Unix socket in the executor's private folder (0700), named in the child's `PDPP_
 | Action | Body | What the run does, and what it checks itself |
 |---|---|---|
 | `abilities` | none | Says which actions this run offers: `stopProduct`, `clock` and `secondInstance` need a version 3 kit, `clock` also the launcher's `clock` verb |
-| `crash` | none | Kills the product by process id; the health address must then not answer |
+| `crash` | `scope` (optional, `serving`) | Kills the product by process id; the health address must then not answer. With `serving`, kills only the server that answers at the health address and the launcher's foreground group; the product's other servers stay up, as after a `stop`. Where that server cannot be found or still answers, the whole product is killed |
+| `prepare-serving-crash` | none | Finds that server's processes now, so that the next `crash` with `serving` lands within milliseconds |
 | `start-again` | `configuration` (optional object, passed as `up --config`) | Starts the same state folder and ports; the health address must answer |
 | `stop` | none | SIGTERM, then SIGKILL; answers `clean`; the health address must then not answer |
 | `save-state`, `restore-state` | none; `handle` | Copies the stopped product's state folder, named by an opaque handle; copies a handle back |
