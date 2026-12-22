@@ -17,6 +17,7 @@ import type {
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { OwnerPageRefusal } from "../harness/owner-page-notice.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type {
   DisclosureFacet,
@@ -1006,6 +1007,10 @@ async function openedByOwner(
     await reviewFrom(family, response);
     return "reviewed";
   } catch (error) {
+    // The owner's page showing the product's refusal by its code is that refusal; without a code it says nothing.
+    if (error instanceof OwnerPageRefusal) {
+      return error.notice.code === "invalid_request" ? "refused" : undefined;
+    }
     // A client error that names the request as invalid. A sign-in demand, a timeout, a rate limit or the owner-ineligible
     // refusal (access_denied) says nothing about the callback.
     return error instanceof ProductAnswer &&

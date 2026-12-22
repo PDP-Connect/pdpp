@@ -8,7 +8,7 @@
 // There is no approval shortcut inside the product, and a product whose pages cannot be driven gets "not run", never
 // a verdict.
 
-import { SuiteStepError } from "../published-failure.ts";
+import { publishedCode, SuiteStepError } from "../published-failure.ts";
 import { recordProductExchange } from "../case-exchanges.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -89,6 +89,21 @@ export function matchingOwnerCallback(arrivals: readonly URL[], since: number, e
   // A browser may deliver one redirect twice (a reload, a preconnect). Identical receipts are one answer; two different
   // answers to one request are ambiguous.
   return new Set(matches.map(({ href }) => href)).size === 1 ? matches[0] : undefined;
+}
+
+/** Which part of a returned callback did not match its request. No state, code or address is quoted. */
+export function arrivalSummary(arrivals: readonly URL[], expected: OwnerCallbackExpectation): string {
+  if (arrivals.length === 0) return "The app's callback received nothing for this request.";
+  const said = arrivals.map((url) => {
+    const states = url.searchParams.getAll("state");
+    const state = states.length === 0 ? "no state" : states.length > 1 ? "more than one state" : states[0] === expected.state ? "this request's state" : "another state";
+    const error = url.searchParams.get("error");
+    const answer = url.searchParams.has("code") ? "a code" : error === null ? "neither a code nor an error" : `error ${publishedCode(error)}`;
+    const address = matchingOwnerCallback([url], 0, { ...expected, state: states[0] ?? "" }) !== undefined || states.length !== 1
+      ? "" : ", at an address other than the registered callback";
+    return `${state} and ${answer}${address}`;
+  });
+  return `The app's callback received ${arrivals.length} return${arrivals.length === 1 ? "" : "s"}, none accepted as this request's one answer: ${said.join("; ")}.`;
 }
 
 /** The displayed review and its independently captured callback, when a request supplied its exact tuple. */
@@ -534,6 +549,13 @@ export class AuthorizationJourney {
     return next;
   }
 
+  /** Which of these values the page's visible text contains. */
+  async valuesShown(values: readonly string[]): Promise<readonly string[]> {
+    const page = await this.page();
+    const text = await page.evaluate<string>("document.body ? document.body.innerText : ''");
+    return values.filter((value) => text.includes(value));
+  }
+
   /** The OAuth error the product's page is showing in the browser, when it shows one. */
   async shownRefusal(): Promise<OwnerPageNotice | undefined> {
     return this.refusalShown();
@@ -780,7 +802,9 @@ export class AuthorizationJourney {
     if (outcome.kind !== "returned" || arrival === undefined) {
       if (!declaredOrigins(run).has(outcome.finalOrigin)) {
         // An origin refusal is final. Do not start another page action or a review read from that page.
-        throw kitFault("pages", "The browser ended on an origin that is not one of the origins the product declared.");
+        const place = URL.parse(redirectUri)?.origin === outcome.finalOrigin
+          ? "the app's own callback address" : "an origin that is not one of the origins the product declared";
+        throw kitFault("pages", `The browser ended on ${place}. ${arrivalSummary(this.arrivalLog.slice(arrivedBefore), { state, redirectUri })}`);
       }
       // A product that refuses the request itself answers with an OAuth error, not a page the owner can act on.
       // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.

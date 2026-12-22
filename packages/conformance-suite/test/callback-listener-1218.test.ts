@@ -11,7 +11,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { EventEmitter } from "node:events";
 import { createServer as http, type Server } from "node:http";
 import { describe, it } from "node:test";
-import { listenOnCallbackPort, matchingOwnerCallback } from "../src/harness/journey/authorization-journey.ts";
+import { arrivalSummary, listenOnCallbackPort, matchingOwnerCallback } from "../src/harness/journey/authorization-journey.ts";
 import { declaredOrigins } from "../src/harness/kit/kit-config.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 
@@ -79,4 +79,15 @@ describe("declaredOrigins", () => {
     const origins = declaredOrigins({ bases: { as: "http://127.0.0.1:1", callback: "http://127.0.0.1:2" }, multiInstance: false, parameters: {} as never, secrets: {} });
     assert.deepEqual([...origins], ["http://127.0.0.1:1"]);
   });
+});
+
+it("a callback that was not accepted is described by what did not match, with no state or code quoted", () => {
+  const expected = { redirectUri: "http://127.0.0.1:9/callback", state: "secret-state" };
+  assert.match(arrivalSummary([], expected), /received nothing/u);
+  const said = arrivalSummary([
+    new URL("http://127.0.0.1:9/callback?state=secret-state&code=secret-code"),
+    new URL("http://127.0.0.1:9/callback?state=other-secret&error=access_denied"),
+    new URL("http://localhost:9/callback?state=secret-state"),
+  ], expected);
+  assert.equal(said, "The app's callback received 3 returns, none accepted as this request's one answer: this request's state and a code; another state and error access_denied; this request's state and neither a code nor an error, at an address other than the registered callback.");
 });

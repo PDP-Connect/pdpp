@@ -5,6 +5,7 @@
 // handles, and an AS that refuses the two-instance pick but issues each instance alone has the uniqueness part recorded
 // as not applicable on that measured refusal, with the handle checks observed. Pattern: pdpp-suite-r2-grant-issuance-shape.
 
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
@@ -16,7 +17,10 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 type Detail = Record<string, unknown>;
 
 /** A stand-in whose second-instance control answers both eligible handles; optionally its review refuses a pair. */
-function twoInstances(refusePair = false): AuthorizationFamily {
+function twoInstances(
+  refusePair = false,
+  refusal: Error = new ProductAnswer("authorization.review", { status: 400, body: { error: "invalid_request" } })
+): AuthorizationFamily {
   const base = createAuthorizationStandIn(undefined, { listsSecondInstance: true });
   return refusePair
     ? {
@@ -24,7 +28,7 @@ function twoInstances(refusePair = false): AuthorizationFamily {
         review: async (location: string, choice?: Parameters<NonNullable<AuthorizationFamily["review"]>>[1]) => {
           const picks = Object.values(choice?.streams ?? {}).flatMap((wanted) => wanted?.instanceIds ?? []);
           if (picks.length > 1) {
-            throw new ProductAnswer("authorization.review", { status: 400, body: { error: "invalid_request" } });
+            throw refusal;
           }
           return (await base.review?.(location, choice)) ?? null;
         },
@@ -75,4 +79,15 @@ test("7-1398-4: a refused two-instance pick, with each instance issued alone, na
   const said = JSON.stringify(own.evidence);
   assert.match(said, /Observed: every issued stream lists non-empty instance handles/u);
   assert.match(said, /Not applicable, measured: the AS refused the two-instance pick \(authorization\.review answered HTTP 400 invalid_request\)/u);
+});
+
+test("7-1398-4: a two-instance pick refused on the owner's page is the same measured refusal", async () => {
+  const own = await handleOutcome(twoInstances(true, new OwnerPageRefusal("authorization.review", { code: "invalid_request" })));
+  assert.equal(own.outcome, "pass", JSON.stringify(own));
+  assert.match(JSON.stringify(own.evidence), /refused the two-instance pick \(Refusal shown on the owner's page \(code invalid_request\)\)/u);
+});
+
+test("7-1398-4: an owner's page notice with no code is not a measured refusal", async () => {
+  const own = await handleOutcome(twoInstances(true, new OwnerPageRefusal("authorization.review", {})));
+  assert.equal(own.outcome, "not-run", JSON.stringify(own));
 });

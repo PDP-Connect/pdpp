@@ -87,7 +87,9 @@ export function ownerPageNoticeText(value: OwnerPageNotice): string {
 export class OwnerPageRefusal extends CaseStop {
   readonly notice: OwnerPageNotice;
   readonly member: string;
-  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice) {
+  /** The page named some, but not all, of the identifiers the refused request carried. The identifiers are never kept. */
+  readonly singlesOut: boolean;
+  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice, options: { readonly singlesOut?: boolean } = {}) {
     const notice = ownerPageNotice(raw);
     const label = validProductMember(member) ? member : "request";
     const text = ownerPageNoticeText(notice);
@@ -99,5 +101,6 @@ export class OwnerPageRefusal extends CaseStop {
     this.name = "OwnerPageRefusal";
     this.notice = notice;
     this.member = label;
+    this.singlesOut = options.singlesOut ?? false;
   }
 }

@@ -33,6 +33,20 @@ export interface RecoveryProbeParts {
   readonly reviewWaitMs?: number;
 }
 
+/**
+ * The refusal the owner's page shows for this request. Core 1806 forbids revealing which grant failed, so the page is also
+ * read for the request's own grant ids: showing some of them, but not all, singles one out.
+ */
+async function pageRefusal(
+  owner: PushedOwner,
+  refusal: NonNullable<Awaited<ReturnType<PushedOwner["shownRefusal"]>>>,
+  details: readonly Readonly<Record<string, unknown>>[]
+): Promise<OwnerPageRefusal> {
+  const named = [...new Set(details.flatMap(({ grant_ids: ids }) => strings(ids)).filter((id) => id !== ""))];
+  const shown = named.length > 1 ? await owner.valuesShown?.(named) : undefined;
+  return new OwnerPageRefusal("authorization.review", refusal, { singlesOut: shown !== undefined && shown.length > 0 && shown.length < named.length });
+}
+
 type Stage = Awaited<ReturnType<LifecycleRecoveryProbe["stage"]>>;
 type Approval = NonNullable<Awaited<ReturnType<NonNullable<Stage["approve"]>>>>;
 
@@ -129,7 +143,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
         const error = arrival?.get("error");
         if (error) return { status: 302, body: { error }, request: pushed };
         const refusal = await owner.shownRefusal();
-        if (refusal !== undefined) throw new OwnerPageRefusal("authorization.review", refusal);
+        if (refusal !== undefined) throw await pageRefusal(owner, refusal, details);
         throw stop.control("owner-review", `The product's own pages did not open the recovery review: ${opened.outcome.kind === "stuck" ? opened.outcome.reason : "the owner was sent back to the client with no error"}`);
       }
       // The page may name the session at the kit's ordinary review address before it fetches the recovery
@@ -138,7 +152,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
       if (sessionId === undefined) {
         // A request the product refuses at its authorize route opens no session; the page then shows its refusal, which is the product's answer.
         const refusal = await owner.shownRefusal();
-        if (refusal !== undefined) throw new OwnerPageRefusal("authorization.review", refusal);
+        if (refusal !== undefined) throw await pageRefusal(owner, refusal, details);
         throw stop.control("owner-review", "The session the product's page opened for the recovery request, named by the page's location or the recoveryReview address it fetched");
       }
       const read = await callRoute(recoveryReview, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession()));

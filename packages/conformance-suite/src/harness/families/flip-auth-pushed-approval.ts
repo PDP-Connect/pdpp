@@ -63,6 +63,8 @@ export interface PushedOwner {
   pageAddresses?(): Promise<readonly string[]>;
   /** What the page the owner is on says, shortened, for a stop that names the page. */
   pageWords?(): Promise<string>;
+  /** Which of these values the page the owner is on shows in its text. Optional: only the count and choice are used, never published. */
+  valuesShown?(values: readonly string[]): Promise<readonly string[]>;
   /** Read one region of the page the owner is on (the open review). Optional: without it a stream's row is not read. */
   readRegion?(selector: string): Promise<CapturedRegion>;
 }

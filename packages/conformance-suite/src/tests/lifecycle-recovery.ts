@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
+import { OwnerPageRefusal } from "../harness/owner-page-notice.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -211,7 +212,17 @@ const requestShapes = lifecycleCase(
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
-      const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
+      let denied: Awaited<ReturnType<typeof probe.stage>>;
+      try {
+        denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
+      } catch (error) {
+        // The refusal can be shown to the owner instead of the app. Only the required code counts as the required refusal.
+        if (!(error instanceof OwnerPageRefusal && error.notice.code === "invalid_authorization_details")) throw error;
+        if (error.singlesOut) {
+          return fail("The owner's page named which grant of a refused recovery request failed.");
+        }
+        continue;
+      }
       staged.push(denied);
       const named = authorizationDetails
         .flatMap((row) => (Array.isArray(row.grant_ids) ? row.grant_ids : []))

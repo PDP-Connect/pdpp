@@ -5,6 +5,7 @@
 // Protected risk: the recovery cases ended "No staged recovery review" on a kit that declares the routes; or a review row, an
 // approval or a foreign redemption was made up instead of read from the product's own replies.
 
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -209,3 +210,32 @@ describe("the staged recovery a kit's routes give", () => {
     ]);
   });
 });
+
+for (const [name, shown, singlesOut] of [
+  ["one of two requested grants", ["g1"], true],
+  ["both requested grants", ["g1", "g2"], false],
+  ["no requested grant", [], false],
+] as const) {
+  it(`marks an owner's page refusal that names ${name} as ${singlesOut ? "" : "not "}singling one out`, async () => {
+    const p = await product();
+    try {
+      const refusing = {
+        ...owner(p.origin), pageAddresses: async () => [],
+        shownRefusal: async () => ({ via: "owner-page", code: "invalid_authorization_details" }),
+        valuesShown: async (values: readonly string[]) => values.filter((value) => (shown as readonly string[]).includes(value)),
+      } as unknown as PushedOwner;
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => refusing, reviewWaitMs: 0 });
+      await assert.rejects(
+        Promise.resolve(probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1", "g2"] }])),
+        (error: unknown) => {
+          assert.ok(error instanceof OwnerPageRefusal);
+          assert.equal(error.singlesOut, singlesOut);
+          assert.doesNotMatch(error.message, /g1|g2/u);
+          return true;
+        }
+      );
+    } finally {
+      await p.close();
+    }
+  });
+}

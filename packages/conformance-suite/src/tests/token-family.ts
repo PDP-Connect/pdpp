@@ -20,6 +20,7 @@ import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { disruptiveCase, arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
@@ -373,9 +374,13 @@ export async function oauth(
       matchesRedirect && hasExpectedState,
       reason.fixture("authorization-response-bound-transaction", "Authorization response bound to this transaction")
     );
+    const callbackError = callback.searchParams.get("error");
     const code = needed(
       callback.searchParams.get("code"),
-      reason.fixture("approved-authorization-code", "Approved authorization code")
+      reason.fixture(
+        "approved-authorization-code",
+        `Approved authorization code (the callback carried ${callbackError === null ? "no error" : `error ${publishedCode(callbackError)}`})`
+      )
     );
     lastRedemption = {
       grant_type: "authorization_code",

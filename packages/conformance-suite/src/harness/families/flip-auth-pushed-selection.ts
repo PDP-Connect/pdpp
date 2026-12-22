@@ -297,6 +297,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const declined = notice.code !== undefined && typeof owner.decideOpenReview === "function"
         ? await owner.decideOpenReview("deny", opened).catch(() => undefined)
         : undefined;
+      if (declined !== undefined) onOpened?.(declined.outcome);
       const observation = capturedCallback(declined?.arrivalUrl);
       refusedReviewNotes.set(observation, { route: note, notice });
       return observation;
@@ -503,12 +504,19 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const approved = chosen && "review" in chosen ? await chosen.review.approve() : undefined;
     const callback = approved ? browserReceipts.get(approved.outcome) : undefined;
     if (callback === undefined) return null;
-    const unregistered = await send([detail], undefined, UNREGISTERED_CALLBACK);
+    let left = false;
+    const unregistered = await send([detail], undefined, UNREGISTERED_CALLBACK, false, ({ finalOrigin }) => {
+      left ||= !declaredOrigins(run).has(finalOrigin);
+    });
+    // A product that validates the callback when the owner opens the request shows its refusal there. It counts only with
+    // the code and status the page reports, and only while the browser never left the product.
+    const shown = left ? undefined : refusedReviewNotes.get(unregistered)?.notice;
+    const refusedOnPage = shown?.code === "invalid_request" && shown.status !== undefined ? [{ status: shown.status, decodedDecision: true as const }] : [];
     return [
       {
         entry: "pushed-request",
         registered: { redirectUri: owner.client().redirectUri, responses: [answer(registered.outcome), { status: 302, location: callback, decodedDecision: true }] },
-        unregistered: { redirectUri: UNREGISTERED_CALLBACK, responses: [answer(unregistered.outcome)] },
+        unregistered: { redirectUri: UNREGISTERED_CALLBACK, responses: [answer(unregistered.outcome), ...refusedOnPage] },
       },
     ];
   };

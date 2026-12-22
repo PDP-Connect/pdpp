@@ -6,6 +6,7 @@
 // an empty status or a service error decides nothing; an undecodable introspection answer is
 // not evidence that a credential is inactive.
 
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
@@ -256,4 +257,26 @@ it("a passing review-facts verdict cites the owner's read of the review page whe
       (row as { request: { method: string } }).request.method === "GET"
   );
   assert.equal(pageReads.length, 1, "the page read is cited as the exchange the verdict rests on");
+});
+
+/** Every refusal of the app's request is shown on the owner's page instead. */
+const refusedOnPage = (code: string, singlesOut = false) =>
+  stagedAs((staged) => {
+    if (staged.status === 400 && !staged.review) throw new OwnerPageRefusal("authorization.review", { code }, { singlesOut });
+    return staged;
+  });
+
+it("a recovery refusal shown on the owner's page with the required code is the required refusal", async () => {
+  const result = await outcome(SHAPES, targetWith(refusedOnPage("invalid_authorization_details")));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("an owner's page that names only the failing grant fails", async () => {
+  const result = await outcome(SHAPES, targetWith(refusedOnPage("invalid_authorization_details", true)));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
+it("an owner's page that shows another code does not decide the recovery refusal", async () => {
+  const result = await outcome(SHAPES, targetWith(refusedOnPage("temporarily_unavailable")));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

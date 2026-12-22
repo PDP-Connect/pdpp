@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { evidenceOfElection, judgeElectionContinuity, judgeInitialElection } from "../harness/identifier-election-receipt.ts";
@@ -1488,6 +1489,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         try {
           await reviewFrom(family, response);
         } catch (error) {
+          if (error instanceof OwnerPageRefusal) {
+            ownerStep.push(ownerPageNoticeText(error.notice));
+            return error.notice.code;
+          }
           if (error instanceof ProductAnswer) {
             ownerStep.push(`the owner's page refused (HTTP ${error.status}, code ${error.errorCode ?? "none"}, ${error.member})`);
             return error.errorCode;

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
@@ -258,4 +259,40 @@ test("AS-7 never returns Not applicable: its identity-rendering duty is uncondit
   // An entry published without the mode is not Not applicable: the duty may bind it, so the case stays Not verified.
   published = { pdpp_pre_registered_public_clients: [{}] };
   assert.equal(legacyOutcomeName((await runCase(find, makeContext(target, []))).outcome), "not-verified");
+});
+
+/** The product accepts every request and refuses on the owner's page, by the client the request names. */
+async function hostedRefusedOnPage(codes: { readonly invalid?: string; readonly policyDenied?: string }) {
+  const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-hosted-identity-and-policy"));
+  assert.ok(probe);
+  const base = createAuthorizationStandIn();
+  const page = "https://authorization.conformance.invalid/owner-page";
+  const authorization: AuthorizationFamily = {
+    ...base,
+    async request(request) {
+      const params = (await submitted(request.clone())) ?? new URL(request.url).searchParams;
+      const client = params.get("client_id");
+      const asked = client === base.hostedClients?.invalid.id ? "invalid" : client === base.hostedClients?.policyDenied.id ? "policyDenied" : undefined;
+      if (!asked) return await base.request(request);
+      return new URL(request.url).pathname === "/par"
+        ? Response.json({ request_uri: `urn:synthetic:${asked}`, expires_in: 60 }, { status: 201 })
+        : new Response(null, { status: 302, headers: { location: `${page}?${asked}` } });
+    },
+    async review(location, choice) {
+      const asked = location.startsWith(page) ? (new URL(location).search.slice(1) as keyof typeof codes) : undefined;
+      if (asked) throw new OwnerPageRefusal("authorization.review", { code: codes[asked] });
+      return (await base.review?.(location, choice)) ?? null;
+    },
+  };
+  const verdicts = await runLegacyFamilyAssertions(probe, { families: { authorization } });
+  return Object.fromEntries(verdicts.map(({ caseId, outcome }) => [caseId.includes("@") ? caseId.split("@").at(-1) : caseId.split("/")[0], outcome]));
+}
+
+test("hosted identity and policy refusals shown on the owner's page are read by their codes", async () => {
+  const apart = await hostedRefusedOnPage({ invalid: "invalid_request", policyDenied: "unauthorized_client" });
+  assert.equal(apart["AS-50a"], "pass");
+  assert.equal(apart["6.R1023-1"], "pass");
+  assert.equal(apart["AS-50b"], "pass");
+  assert.equal((await hostedRefusedOnPage({ invalid: "unauthorized_client", policyDenied: "unauthorized_client" }))["AS-50b"], "fail");
+  assert.equal((await hostedRefusedOnPage({ policyDenied: "unauthorized_client" }))["AS-50b"], "not-verified");
 });

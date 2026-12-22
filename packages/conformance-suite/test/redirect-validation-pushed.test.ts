@@ -114,3 +114,36 @@ describe("the redirect validation of a pushed-request product", () => {
     }
   });
 });
+
+describe("a product that refuses an unregistered callback when the owner opens the request", () => {
+  for (const [name, notice, finalOrigin, decided] of [
+    ["the page's code and status are the refusal", { code: "invalid_request", status: 400 }, undefined, true],
+    ["a refusal with no status is not", { code: "invalid_request" }, undefined, false],
+    ["an ineligible owner is not", { code: "access_denied", status: 403 }, undefined, false],
+    ["a browser that left the product is not", { code: "invalid_request", status: 400 }, "null", false],
+  ] as const) {
+    it(name, async () => {
+      const p = await product(true);
+      try {
+        const base = owner(p.origin, p.state);
+        const stuck = (at: string) => ({ kind: "stuck" as const, reason: "refused", url: `${p.origin}/consent?x`, captures: [], finalOrigin: at, ran: [] });
+        let refusing = false;
+        const one = {
+          ...base,
+          openReview: async (location: string, picks: unknown, callback?: OwnerCallbackExpectation) => {
+            refusing = callback?.redirectUri !== REGISTERED;
+            return refusing ? { outcome: stuck(p.origin), arrivedBefore: 0 } : base.openReview(location, picks as never, callback);
+          },
+          decideOpenReview: async (decision: string, opened: OpenedReview) =>
+            refusing ? { outcome: stuck(finalOrigin ?? p.origin) } : base.decideOpenReview(decision as never, opened),
+          shownRefusal: async () => (refusing ? { via: "owner-page", ...notice } : undefined),
+        } as unknown as PushedOwner;
+        const fixture = await pushedSelectionMembers({ run: p.run, owner: async () => one, sourceId: async () => "src", selectionSource: async () => ({ instanceId: "inst" }) as never })?.selectionFixture();
+        const traces = await fixture?.redirectValidation?.();
+        assert.equal(traces?.[0]?.unregistered.responses.some(({ decodedDecision }) => decodedDecision === true), decided);
+      } finally {
+        await p.close();
+      }
+    });
+  }
+});

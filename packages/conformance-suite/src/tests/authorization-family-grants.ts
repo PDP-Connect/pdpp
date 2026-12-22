@@ -23,6 +23,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { judgePairwiseEntities, pairwiseGrantDigest } from "../harness/pairwise-entity-table.ts";
+import { OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../harness/retained-consent-binding.ts";
 import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
@@ -2160,13 +2161,18 @@ async function multipleInstanceHandles(
       return {};
     }
     const picked = eligible.slice(0, 2);
-    let refusal: ProductAnswer | undefined;
+    let refusal: string | undefined;
     let both: Awaited<ReturnType<typeof attempt>> | undefined;
     try {
       both = await attempt(family, detail, picking(picked));
     } catch (error) {
-      if (!(error instanceof ProductAnswer && error.status >= 400 && error.status < 500)) throw error;
-      refusal = error;
+      if (error instanceof OwnerPageRefusal && error.notice.code !== undefined) {
+        refusal = ownerPageNoticeText(error.notice);
+      } else if (error instanceof ProductAnswer && error.status >= 400 && error.status < 500) {
+        refusal = `${error.member} answered HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}`;
+      } else {
+        throw error;
+      }
     }
     if (both?.issued) {
       const row = streamOf(both.grant);
@@ -2186,11 +2192,9 @@ async function multipleInstanceHandles(
     }
     // A refusal is the product's 4xx on a review step, or an OAuth error the approval returned instead of a code.
     const callbackError = both?.query?.get("error") ?? undefined;
-    const refused = refusal
-      ? `${refusal.member} answered HTTP ${refusal.status}${refusal.errorCode ? ` ${refusal.errorCode}` : ""}`
-      : both && !both.query?.get("code") && callbackError
+    const refused = refusal ?? (both && !both.query?.get("code") && callbackError
         ? `the approval returned error=${callbackError} instead of a code`
-        : undefined;
+        : undefined);
     if (!refused) {
       // The pick ended without a grant and without a refusal: not a measured refusal.
       return {};

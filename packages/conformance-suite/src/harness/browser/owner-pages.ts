@@ -338,6 +338,8 @@ const MAX_TASKS = 12;
  * slow approval as a page that offered no decision.
  */
 export const DECISION_WAIT_MS = 30_000;
+/** How long a browser that has left the product's origins is given for its return to reach the suite's own callback. */
+const RETURN_WAIT_MS = 2000;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
 export function addressMatches(pattern: string, url: string): boolean {
@@ -722,6 +724,13 @@ async function playOwnerInner(options: {
     }
     const url = await page.url();
     if (!onDeclared(url, origins)) {
+      // The app's own callback is never a declared product origin, so a correct return passes through here. The browser can
+      // name the callback before the suite's listener has noted the arrival: wait briefly for it before calling the page stuck.
+      const deadline = Date.now() + RETURN_WAIT_MS;
+      while (originOf(url) !== "null" && !returned() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (returned()) return { kind: "returned", ...(await record()) };
       return stuck(
         addressOf(url),
         "The browser is not on an origin the product declared. No command ran and no secret was typed there."
