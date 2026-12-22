@@ -27,6 +27,8 @@ import type {
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { suiteReadsFacet } from "./authorization-family-review.ts";
+import { caseReading } from "./reading-statement.ts";
 import { detail } from "./selection-request-shape.ts";
 import { both, exactMinimum, object, select } from "./selection-resolution.ts";
 
@@ -241,11 +243,17 @@ function hasUntestedWording(statements: readonly DisclosureStatement[], template
   return statements.some(({ language, text }) => language !== template.language || !known.has(text));
 }
 
-/** A pass that rests on sentences the deployer's own template lists says so, for the reader of the report. */
-function passInDeployerWording(label: string): CaseVerdict {
-  const provenanceNote = `${label}: the requirement was met in wording the deployer's template lists.`;
-  return { ...pass(), observation: { kind: "adapter-observed", provenanceNote } };
-}
+/** What each facet has to say, for the person who reads words that only the deployer's own list accepts. */
+const FACET_ASKS: Readonly<Partial<Record<DisclosureFacet, string>>> = {
+  "independent-recipient-restriction": "that ordinary access gives the app no authority to disclose data to an independent recipient",
+  "processor-acting-for-client": "that processing on the app's behalf is not disclosure to an independent recipient",
+  "retention-limit-bounds": "the retention limit the app committed to and what happens to the data when it is reached",
+  "no-retention-limit": "that there is no retention limit and the app may keep the data until it receives a deletion request",
+  "owner-can-decline-unlimited": "that the owner can decline a request with no retention limit",
+  "offered-deletion-instruction": "that deletion offered inside the app binds the app at once, as an instruction and not as instant physical deletion",
+};
+
+const waitsForSignature = (verdict: CaseVerdict): verdict is ReturnType<typeof caseReading> => "readings" in verdict;
 
 function judge(
   statements: readonly DisclosureStatement[],
@@ -298,7 +306,21 @@ function judge(
   }
   return unresolved.length > 0
     ? notRun(reason.input("capability:live-passthrough", `${label}: ${unresolved.join(" ")}`))
-    : passInDeployerWording(label);
+    : deployerReading(statements, facets);
+}
+
+/**
+ * Every facet has wording the deployer's own list accepts. The suite's patterns decide it where they can read the words;
+ * the rest says what the deployer holds the words mean, so a person reads them and signs.
+ */
+function deployerReading(statements: readonly DisclosureStatement[], facets: readonly DisclosureFacet[]): CaseVerdict {
+  const unread = facets.filter((facet) => !suiteReadsFacet(statements, facet));
+  if (unread.length === 0) return pass();
+  return caseReading([{
+    kind: "final review wording",
+    text: [...new Set(statements.map(({ text }) => text.trim()))].filter(Boolean).join("\n"),
+    asks: `whether these words state: ${unread.map((facet) => FACET_ASKS[facet] ?? facet.replaceAll("-", " ")).join("; ")}`,
+  }]);
 }
 
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
@@ -377,9 +399,15 @@ function preventionCase(): ConformanceCase {
           )
         );
       }
-      return statements.some(({ text }) => PREVENTION_VOCABULARY.test(text))
-        ? passInDeployerWording("Final review")
-        : pass();
+      // Only the deployer's list says that these sentences are not prevention claims.
+      const spoken = [...new Set(statements.filter(({ text }) => PREVENTION_VOCABULARY.test(text)).map(({ text }) => text.trim()))];
+      return spoken.length === 0
+        ? pass()
+        : caseReading([{
+            kind: "final review wording",
+            text: spoken.join("\n"),
+            asks: "whether none of these words says that disclosure to others is technically prevented",
+          }]);
     }
   );
 }
@@ -423,7 +451,7 @@ async function judgeHeldData(
   return {
     variant,
     verdict:
-      !variant && verdict.outcome === "pass"
+      !variant && (verdict.outcome === "pass" || waitsForSignature(verdict))
         ? notRun(
             reason.fixture(
               "consent-retention-variants",
@@ -447,7 +475,8 @@ function heldDataCase(): ConformanceCase {
       }
       const first = await judgeHeldData(fixture, template, "with-retention");
       const second = await judgeHeldData(fixture, template, "without-retention");
-      const incomplete = combine([first.verdict, second.verdict]);
+      const judged = [first.verdict, second.verdict];
+      const incomplete = combine(judged.filter((verdict) => !waitsForSignature(verdict)));
       if (incomplete.outcome !== "pass") {
         return incomplete;
       }
@@ -467,7 +496,8 @@ function heldDataCase(): ConformanceCase {
           )
         );
       }
-      return passInDeployerWording("Final review with and without retention");
+      const readings = [...new Map(judged.filter(waitsForSignature).flatMap((verdict) => verdict.readings).map((entry) => [`${entry.sha256} ${entry.asks}`, entry])).values()];
+      return readings.length === 0 ? pass() : caseReading(readings);
     }
   );
 }

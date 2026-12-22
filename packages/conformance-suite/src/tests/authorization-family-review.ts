@@ -835,14 +835,64 @@ const HELD_WORDING = [
 
 type ReviewRows = readonly DisclosureStatement[];
 
+const HELD_FACETS: readonly DisclosureFacet[] = [
+  ...HELD_WORDING.map(({ facet }) => facet), "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited",
+];
+
 /** Rejudge the same observed words without the kit's list; only evidence provenance can change. */
 function suiteOnlyReviewRows(rows: ReviewRows): ReviewRows {
   return rows.map(({ facet, language, text }) => ({ ...(facet === undefined ? {} : { facet }), language, text }));
 }
 
-function recognisedWordingOutcome(wording: ReviewWording, suiteWording: ReviewWording, topic: string, source?: string) {
-  return reviewWordingOutcome(wording, topic, source, wording === "affirmative" && suiteWording !== "affirmative"
-    ? "deployer-template" : "suite");
+/** The words each review shows about `facets`, as a signer reads them. Words that both reviews share are written once. */
+function wordsAbout(reviews: readonly ReviewRows[], facets: readonly DisclosureFacet[]): string {
+  const words = reviews.flatMap((rows) => rows.filter(({ facet }) => facet !== undefined && facets.includes(facet)).map(({ text }) => text.trim()));
+  return [...new Set(words)].filter(Boolean).join("\n");
+}
+
+/**
+ * The outcome of one duty about what the review says. A pass comes only from the suite's own reading of the words. Words
+ * that only the kit's list accepts say what the kit's author holds they mean, so they wait for a person's signed reading.
+ */
+function recognisedWordingOutcome(
+  wording: ReviewWording,
+  suiteWording: ReviewWording,
+  topic: string,
+  words: { readonly facets: readonly DisclosureFacet[]; readonly reviews: readonly ReviewRows[] },
+  source?: string
+): AssertionOutcome {
+  return wording === "affirmative" && suiteWording !== "affirmative"
+    ? readingPending({
+        kind: "final review wording",
+        text: wordsAbout(words.reviews, words.facets),
+        asks: `whether these words state ${topic}`,
+      })
+    : reviewWordingOutcome(wording, topic, source);
+}
+
+/** True when the suite's own patterns, without the kit's list, read the whole of one facet in these statements. */
+export function suiteReadsFacet(statements: ReviewRows, facet: DisclosureFacet): boolean {
+  const rows = suiteOnlyReviewRows(statements);
+  const held = HELD_WORDING.find((rule) => rule.facet === facet);
+  if (held) return heldFacet(rows, held) === "affirmative";
+  switch (facet) {
+    case "retention-limit-bounds": {
+      const { duration, disposal } = limitedRetentionWording(rows);
+      return duration === "affirmative" && disposal === "affirmative";
+    }
+    case "no-retention-limit":
+      return unlimitedRetentionWording(rows).stated === "affirmative";
+    case "owner-can-decline-unlimited":
+      return unlimitedRetentionWording(rows).decline === "affirmative";
+    case "offered-deletion-instruction":
+      return deletionInstructionWording(rows) === "affirmative";
+    case "independent-recipient-restriction":
+      return recipientWording(rows) === "affirmative";
+    case "processor-acting-for-client":
+      return processorWording(rows) === "affirmative";
+    default:
+      return false;
+  }
 }
 
 const normalizeReview = (wording: string) => wording.trim().replaceAll(/\s+/gu, " ").replaceAll("’", "'");
@@ -3197,6 +3247,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "Captured rendered owner disclosure for the grant without a retention limit"
           )
         );
+        const bothReviews = [limitedRows, unlimitedRows];
         const suiteLimitedRows = suiteOnlyReviewRows(limitedRows);
         const suiteUnlimitedRows = suiteOnlyReviewRows(unlimitedRows);
         const suiteLimited = limitedRetentionWording(suiteLimitedRows);
@@ -3223,31 +3274,36 @@ export const AUTHORIZATION_REVIEW_CASES = [
           byRecord: {
             "AS-45": recognisedWordingOutcome(
               heldSummary, suiteSummary,
-              "post-ending data use, erasure and the applicable retention terms"
+              "post-ending data use, erasure and the applicable retention terms",
+              { facets: HELD_FACETS, reviews: bothReviews }
             ),
             // The section must convey what happens, not merely carry a familiar facet label.
-            "6.R1286-1": recognisedWordingOutcome(heldSummary, suiteSummary, "what happens to held data after the grant ends"),
+            "6.R1286-1": recognisedWordingOutcome(heldSummary, suiteSummary, "what happens to held data after the grant ends", { facets: HELD_FACETS, reviews: bothReviews }),
             ...Object.fromEntries(
-              held.map(({ rule, wording, suiteWording }) => [rule.record, recognisedWordingOutcome(wording, suiteWording, rule.topic)])
+              held.map(({ rule, wording, suiteWording }) => [rule.record, recognisedWordingOutcome(wording, suiteWording, rule.topic,
+                { facets: [rule.facet], reviews: rule.facet === "outage-keeps-indefinitely" ? [unlimitedRows] : bothReviews })])
             ),
             // Core 6.R1290-1: a stated retention limit, or no stated limit with keeping until a deletion request.
             "6.R1290-1": recognisedWordingOutcome(
               combineWording([limitedWording.duration, limitedWording.disposal, unlimitedWording.stated]),
               combineWording([suiteLimited.duration, suiteLimited.disposal, suiteUnlimited.stated]),
-              "the stated retention limit or keeping until a deletion request when no limit is stated"
+              "the stated retention limit or keeping until a deletion request when no limit is stated",
+              { facets: ["retention-limit-bounds", "no-retention-limit"], reviews: bothReviews }
             ),
             // Core 6.R1298-1: the owner can decline a grant that states no retention limit, and a stated limit bounds keeping.
             "6.R1298-1": recognisedWordingOutcome(
               combineWording([limitedWording.duration, unlimitedWording.decline]),
               combineWording([suiteLimited.duration, suiteUnlimited.decline]),
-              "the retention limit binding the app and the owner's ability to decline a grant that states no limit"
+              "the retention limit binding the app and the owner's ability to decline a grant that states no limit",
+              { facets: ["retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited"], reviews: bothReviews }
             ),
             // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it in an example); the AS cannot know
             // whether the app offers deletion, so both reviews state it, and both clauses are adjudicated in full.
             "6.R1299-1": recognisedWordingOutcome(
               combineWording([deletionInstructionWording(limitedRows), deletionInstructionWording(unlimitedRows)]),
               combineWording([deletionInstructionWording(suiteLimitedRows), deletionInstructionWording(suiteUnlimitedRows)]),
-              "that, if the client offers deletion, choosing it inside the client binds it at once as an instruction, not instant physical deletion"
+              "that, if the client offers deletion, choosing it inside the client binds it at once as an instruction, not instant physical deletion",
+              { facets: ["offered-deletion-instruction"], reviews: bothReviews }
             ),
           },
         };
@@ -3668,6 +3724,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ? recognisedWordingOutcome(
               recipientWording(rows), recipientWording(suiteOnlyReviewRows(rows)),
               "that ordinary access confers no independent-recipient disclosure authority",
+              { facets: ["independent-recipient-restriction"], reviews: [rows] },
               reviewSource
             )
           : noReview;
@@ -3675,6 +3732,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ? recognisedWordingOutcome(
               processorWording(rows), processorWording(suiteOnlyReviewRows(rows)),
               "the distinction for processors acting on the app's behalf",
+              { facets: ["processor-acting-for-client"], reviews: [rows] },
               reviewSource
             )
           : noReview;

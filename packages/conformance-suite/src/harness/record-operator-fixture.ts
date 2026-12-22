@@ -56,6 +56,8 @@ export interface EnvelopeConsentFixture {
     readonly disclosure: {
       readonly identifiesRecord: boolean;
       readonly explainsIdentifierRemainsWhenFieldWithheld: boolean;
+      /** The review's own words, when the two answers above come from patterns the kit's author wrote. */
+      readonly words?: string;
     } | null;
     /** Exercise the deployed owner choice about the fixture envelope. Read back the actual client-facing outcome. */
     readonly decide: (

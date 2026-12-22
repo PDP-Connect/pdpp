@@ -34,13 +34,12 @@ describe("the statements read from the final review", () => {
     ]);
   });
 
-  it("tags a kit-listed statement as deployer-template evidence", () => {
+  it("carries the sentences the kit lists for a statement", () => {
     const text = "You can ask for deletion at any time.";
     const statements = disclosureStatementsOf(declaration, { held: { found: true, text } }, {
       language: "en", accepted: { "deletion-any-time": [text] }, contradicting: {},
       preventionClaims: [], nonPreventionClaims: [], retention: [],
     });
-    assert.equal(statements?.[0]?.recognisedBy, "deployer-template");
     assert.deepEqual(statements?.[0]?.tested, [text]);
   });
 

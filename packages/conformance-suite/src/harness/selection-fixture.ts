@@ -311,8 +311,6 @@ export interface DisclosureStatement {
    * every sentence listed as stating that facet, or an empty list when this one is listed as conveying nothing about it.
    */
   readonly tested?: readonly string[];
-  /** Which recognizer supplied this wording evidence; suite meaning is decided by the case. */
-  readonly recognisedBy?: "suite" | "deployer-template";
   /** The retention terms the tested wording lists this exact sentence for. */
   readonly testedTerms?: DisclosureRetention;
 }

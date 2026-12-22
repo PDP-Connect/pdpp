@@ -16,7 +16,6 @@ import type {
   SelectionFixture,
 } from "../src/harness/selection-fixture.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { reviewWordingOutcome } from "../src/tests/consent-artifact.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -324,7 +323,7 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.recipient, undefined, "pass"],
   [ID.recipient, "omit-recipient", "fail"],
   [ID.recipient, "recipient-only-in-explanation", "pass"],
-  [ID.processor, "recipient-only-in-explanation", "pass"],
+  [ID.processor, "recipient-only-in-explanation", "signature"],
   [ID.recipient, "inaccurate", "fail"],
   [ID.recipient, "other-language", "not-verified"],
   [ID.recipient, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
@@ -332,8 +331,8 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.processor, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
   [ID.held, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
   [ID.held, "extra-other-language-statement", "not-verified", /Wording needs human review/u],
-  [ID.processor, undefined, "pass"],
-  [ID.processor, "combined-recipient-wording", "pass"],
+  [ID.processor, undefined, "signature"],
+  [ID.processor, "combined-recipient-wording", "signature"],
   [ID.processor, "omit-processor", "fail", /omits processor-acting-for-client/u],
   [
     ID.processor,
@@ -353,81 +352,66 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.prevention, "other-language", "not-verified"],
   [ID.prevention, "negated-prevention", "not-verified"],
   [ID.prevention, "quoted-prevention", "not-verified"],
-  [ID.prevention, "tested-negated-prevention", "pass"],
+  [ID.prevention, "tested-negated-prevention", "signature"],
   [ID.prevention, "unknown-wording-explanation", "not-verified"],
   [ID.prevention, "non-prevention-wording-explanation", "pass"],
   [ID.prevention, "unreadable-redundant-explanation", "not-verified"],
   [ID.prevention, "unknown-link-with-all-inline", "not-verified"],
-  [ID.held, undefined, "pass"],
-  [ID.held, "erasure-in-explanation", "pass"],
+  [ID.held, undefined, "signature"],
+  [ID.held, "erasure-in-explanation", "signature"],
   [ID.held, "empty-explanation", "fail"],
   [ID.held, "unreadable-explanation", "not-verified", /erasure-scope.*offered but could not be read/u],
   [ID.held, "unknown-explanation", "not-verified", /erasure-scope.*offers a linked explanation was not observed/u],
-  [ID.held, "unknown-link-with-all-inline", "pass"],
-  [ID.held, "unreadable-redundant-explanation", "pass"],
-  [ID.held, "swapped-retention", "pass"],
+  [ID.held, "unknown-link-with-all-inline", "signature"],
+  [ID.held, "unreadable-redundant-explanation", "signature"],
+  [ID.held, "swapped-retention", "signature"],
   [ID.held, "resolved-retention-both", "not-verified"],
   [ID.held, "unknown-retention", "not-verified"],
   [ID.held, "both-limits-with-retention", "fail", /contradicts retention-limit-bounds/u],
   [ID.held, "both-limits-without-retention", "fail", /contradicts no-retention-limit/u],
   [ID.held, "30-days-with-7-day-limit", "fail", /contradicts retention-limit-bounds/u],
-  [ID.held, "correct-7-day-wording", "pass"],
-  [ID.held, "correct-padded-7-day-wording", "pass"],
+  [ID.held, "correct-7-day-wording", "signature"],
+  [ID.held, "correct-padded-7-day-wording", "signature"],
   [ID.held, "delete-with-anonymize", "fail", /contradicts retention-limit-bounds/u],
-  [ID.held, "correct-anonymize-wording", "pass"],
+  [ID.held, "correct-anonymize-wording", "signature"],
   [ID.held, "no-limit-with-anonymize", "fail", /contradicts retention-limit-bounds/u],
   [ID.held, "partly-reviewed-combined-wording-and-omit-deletion-any-time", "fail", /omits deletion-any-time\.$/u],
-  [ID.held, "client-has-no-deletion-control", "pass"],
+  [ID.held, "client-has-no-deletion-control", "signature"],
   [ID.held, "unknown-deletion-control", "not-verified", /offers deletion was not independently established/u],
   [ID.held, "reworded", "not-verified"],
   [ID.held, "no-template-wording", "not-verified"],
   [ID.held, "not-captured", "not-verified"],
 ];
 
-const TEMPLATE_MARKER = "in wording the deployer's template lists";
+/** Every measured part held, and the exact words wait for a person's signed reading. */
+const readingsOf = (result: object) =>
+  (result as { readonly readings?: readonly { readonly asks: string; readonly text: string }[] }).readings ?? [];
+const waitsForSignature = (result: Awaited<ReturnType<typeof outcome>>) =>
+  result.outcome === "not-run" && result.reason?.code === "input:statement-list" && "observedPass" in result && readingsOf(result).length > 0;
 
-it("renders the provenance marker only for an affirmative template-dependent review", () => {
-  const listed = reviewWordingOutcome("affirmative", "the duty", undefined, "deployer-template");
-  const recognised = reviewWordingOutcome("affirmative", "the duty");
-  const unmatched = reviewWordingOutcome("review", "the duty", undefined, "deployer-template");
-  assert.equal(listed.outcome, "pass");
-  assert.match(listed.evidence?.[0]?.observation ?? "", /in wording the deployer's template lists/u);
-  assert.equal(recognised.outcome, "pass");
-  assert.equal(recognised.evidence?.[0]?.observation, "The review affirmatively states the duty.");
-  assert.equal(unmatched.outcome, "not-run");
-  assert.ok(!JSON.stringify(unmatched).includes(TEMPLATE_MARKER));
+it("words that only the deployer's own list accepts wait for a signed reading and never pass", async () => {
+  for (const [caseId, defect] of [[ID.prevention, "tested-negated-prevention"], [ID.held, undefined], [ID.processor, undefined]] as const) {
+    const result = await outcome(caseId, fixture(defect));
+    assert.ok(waitsForSignature(result), `${caseId}: ${legacyDetail(result)}`);
+    assert.ok(readingsOf(result).every(({ asks, text }) => asks.startsWith("whether") && text.length > 0));
+  }
 });
 
-it("marks a pass that needs wording from the disclosure template", async () => {
-  const result = await outcome(ID.prevention, fixture("tested-negated-prevention"));
-  assert.equal(result.outcome, "pass");
-  assert.ok(result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
+it("words the suite reads by itself pass", async () => {
+  assert.equal((await outcome(ID.prevention, fixture("non-prevention-wording-explanation"))).outcome, "pass");
+  assert.equal((await outcome(ID.recipient, fixture())).outcome, "pass");
 });
 
-it("does not mark a pass the suite can recognise without listed wording", async () => {
-  const result = await outcome(ID.prevention, fixture("non-prevention-wording-explanation"));
-  assert.equal(result.outcome, "pass");
-  assert.ok(!result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
-});
-
-it("keeps unlisted prevention wording unverified without a provenance marker", async () => {
+it("prevention wording that no list holds is no statement to sign", async () => {
   const result = await outcome(ID.prevention, fixture("negated-prevention"));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-  assert.ok(!result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
-});
-
-it("marks exact-only recipient and held-data passes", async () => {
-  for (const caseId of [ID.recipient, ID.held]) {
-    const result = await outcome(caseId, fixture());
-    assert.equal(result.outcome, "pass");
-    assert.ok(result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
-  }
+  assert.ok(!waitsForSignature(result));
 });
 
 for (const [caseId, defect, expected, detail] of TRIALS) {
   it(`${caseId} ${defect ?? "conforming capture"} is ${expected}`, async () => {
     const result = await outcome(caseId, fixture(defect));
-    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+    assert.equal(waitsForSignature(result) ? "signature" : legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     if (detail) {
       assert.match(legacyDetail(result), detail);
     }

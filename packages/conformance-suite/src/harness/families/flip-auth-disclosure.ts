@@ -28,16 +28,16 @@ function testedReading(
   facet: DisclosureFacet | undefined,
   language: string | null,
   template: DisclosureTemplate | undefined
-): Pick<DisclosureStatement, "tested" | "testedTerms" | "recognisedBy"> {
+): Pick<DisclosureStatement, "tested" | "testedTerms"> {
   if (template === undefined || language !== template.language) return {};
   const listed = (wording: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>> | undefined, name: DisclosureFacet) =>
     wording?.[name]?.includes(text) === true;
   if (facet !== undefined && listed(template.contradicting, facet)) return {};
   const retention = template.retention?.find(({ wording }) => wording.includes(text));
-  if (facet === "retention-limit-bounds" && retention) return { tested: retention.wording, testedTerms: retention.terms, recognisedBy: "deployer-template" };
+  if (facet === "retention-limit-bounds" && retention) return { tested: retention.wording, testedTerms: retention.terms };
   const accepted: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>> = template.accepted;
-  if (facet !== undefined && listed(accepted, facet)) return { tested: accepted[facet] ?? [], recognisedBy: "deployer-template" };
-  return facet !== undefined && listed(template.omissionSafe, facet) ? { tested: [], recognisedBy: "deployer-template" } : {};
+  if (facet !== undefined && listed(accepted, facet)) return { tested: accepted[facet] ?? [] };
+  return facet !== undefined && listed(template.omissionSafe, facet) ? { tested: [] } : {};
 }
 
 const SENTENCE = /(?<=[.!?])\s+(?=[A-Z])/u;

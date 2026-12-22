@@ -151,24 +151,39 @@ const HELD_RECORDS = [
   "6.R1297-1",
   "6.R1298-1",
 ];
-test("a pass names template dependence only when the suite cannot recognise the same words itself", async () => {
-  const suffix = "Recognised from the wording list that the kit supplies, not from the suite's own.";
+/** The measured part held and the exact words wait for a person's signed reading: neither a pass nor a gap. */
+function waitsForSignature(result: LegacyAssertionResult): boolean {
+  const text = JSON.stringify(result);
+  return result.outcome === "not-verified" && text.includes("A signed statement of a person's reading of the captured final review wording");
+}
+
+test("words only the kit's list accepts wait for a signed reading; words the suite reads itself pass", async () => {
   const check = (wording: string) => observe(HELD, (review) => {
     assert.ok(review.shown);
     const limited = (review.shown.disclosureStatements ?? []).some(({ facet }) => facet === "retention-limit-bounds");
     const rows = firstProductRows(limited, {}).map((entry) => entry.facet === "deletion-any-time"
-      ? { ...entry, text: wording, tested: [wording], recognisedBy: "deployer-template" as const }
+      ? { ...entry, text: wording, tested: [wording] }
       : entry);
     return { ...review, shown: { ...review.shown, disclosureStatements: rows } };
   });
-  const templateOnly = resultFor(await check("The kit's registered deletion phrase."), "6.R1291-1");
-  assert.equal(templateOnly.outcome, "pass");
-  assert.ok(JSON.stringify(templateOnly).includes(suffix));
+  const listed = resultFor(await check("The kit's registered deletion phrase."), "6.R1291-1");
+  assert.ok(waitsForSignature(listed), JSON.stringify(listed));
   const both = resultFor(await check(FIRST_PRODUCT["deletion-any-time"] as string), "6.R1291-1");
   assert.equal(both.outcome, "pass");
-  assert.ok(!JSON.stringify(both).includes(suffix));
 });
 
+test("a kit list whose sentence leaves out one of a duty's two facts never makes a pass", async () => {
+  const onlyBinding = "Deletion offered in the app takes hold at once.";
+  const results = await observe(HELD, (review) => {
+    assert.ok(review.shown);
+    const limited = (review.shown.disclosureStatements ?? []).some(({ facet }) => facet === "retention-limit-bounds");
+    const rows = firstProductRows(limited, {}).map((entry) => entry.facet === "offered-deletion-instruction"
+      ? { ...entry, text: onlyBinding, tested: [onlyBinding] }
+      : entry);
+    return { ...review, shown: { ...review.shown, disclosureStatements: rows } };
+  });
+  assert.equal(resultFor(results, "6.R1299-1").outcome, "not-verified");
+});
 
 test("The first product's final review wording passes every held-data duty, the two-fact ones included", async () => {
   const results = await held();
@@ -436,10 +451,10 @@ function ownReview(template: DisclosureTemplate, edit: (sentences: readonly stri
   });
 }
 
-test("a review that shows all of the product's own tested wording passes every held-data duty", async () => {
+test("a review that shows all of the product's own tested wording waits for a signed reading of every held-data duty", async () => {
   const results = await ownReview(ownTemplate());
   for (const id of [...HELD_RECORDS, "6.R1299-1"]) {
-    assert.equal(resultFor(results, id).outcome, "pass", id);
+    assert.ok(waitsForSignature(resultFor(results, id)), id);
   }
 });
 
@@ -451,7 +466,8 @@ test("the same review with no tested wording declared goes to a reader", async (
 test("one of two tested sentences does not settle a duty that needs both", async () => {
   const results = await ownReview(ownTemplate(), (all) => all.filter((text) => text !== "It can take any amount of time."));
   assert.equal(resultFor(results, "6.R1293-1").outcome, "not-verified");
-  assert.equal(resultFor(results, "6.R1291-1").outcome, "pass");
+  assert.ok(!waitsForSignature(resultFor(results, "6.R1293-1")));
+  assert.ok(waitsForSignature(resultFor(results, "6.R1291-1")));
 });
 
 test("a sentence outside the tested wording keeps its duty with a reader", async () => {

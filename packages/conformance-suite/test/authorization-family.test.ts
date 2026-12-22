@@ -1786,7 +1786,8 @@ for (const [status, body] of [
 const SERVED_RESOURCE = "https://rs.conformance.invalid";
 
 for (const [server, takesNative, expected] of [
-  ["holds connector sources only", () => false, "not-applicable"],
+  // Two refusals alone do not show that the product takes none: the kit has to say so as well.
+  ["holds connector sources only", () => false, "not-verified"],
   ["takes only its own resource", (id: string) => id === SERVED_RESOURCE, "pass"],
   ["takes any identifier", () => true, "fail"],
   ["refuses only a new kind for a source it holds", (id: string, held: string) => id !== held, "fail"],

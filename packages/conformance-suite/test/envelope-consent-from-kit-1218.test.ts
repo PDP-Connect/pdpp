@@ -34,12 +34,14 @@ describe("envelopeConsentFromKit", () => {
     const calls: { selection: { name: string; necessity: string; fields: string[] }[] }[] = [];
     const fixture = await envelopeConsentFromKit({ journey: journey(calls), run })?.();
     const review = await fixture?.openReview("optional");
-    assert.deepEqual(review?.disclosure, { identifiesRecord: true, explainsIdentifierRemainsWhenFieldWithheld: true });
+    const { words, ...answers } = review?.disclosure ?? {};
+    assert.deepEqual(answers, { identifiesRecord: true, explainsIdentifierRemainsWhenFieldWithheld: true });
+    assert.ok(words, "the review's own words go to the case");
     assert.deepEqual(calls[0]?.selection.map(({ name, necessity, fields }) => [name, necessity, fields]), [["ctl", "required", ["id"]], ["res", "optional", ["secret"]]]);
   });
   it("finds the wording missing when the review does not carry it", async () => {
     const fixture = await envelopeConsentFromKit({ journey: journey([], "refused", ["nothing", "nothing"]), run })?.();
-    assert.deepEqual((await fixture?.openReview("required"))?.disclosure, { identifiesRecord: false, explainsIdentifierRemainsWhenFieldWithheld: false });
+    assert.deepEqual((await fixture?.openReview("required"))?.disclosure, { identifiesRecord: false, explainsIdentifierRemainsWhenFieldWithheld: false, words: "nothing\nnothing" });
   });
   it("declines an optional stream by narrowing, a required one by denying, and approves when accepted", async () => {
     const calls: { decision?: string; choice?: unknown }[] = [];

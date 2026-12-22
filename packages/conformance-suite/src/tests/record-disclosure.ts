@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { caseReading } from "./reading-statement.ts";
 import { judgeCapturedOwnerScope } from "../harness/resource-read-provenance.ts";
 import { withReferenceReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
@@ -115,16 +116,24 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       if (!transaction.disclosure) {
         return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
       }
-      const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld } = transaction.disclosure;
+      const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld, words } = transaction.disclosure;
       if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
         return fail(
           "Owner review omitted the fixture record identifier or its availability outside the data projection."
         );
       }
       const approved = await transaction.decide(true);
-      return approved.outcome === "issued" && approved.grantedStreams.includes(fixture.restrictedStream)
+      if (approved.outcome !== "issued" || !approved.grantedStreams.includes(fixture.restrictedStream)) {
+        return fail("The accepted envelope was not included in the control grant.");
+      }
+      // Patterns from the kit's author found the words; what the words say is a person's reading.
+      return words === undefined
         ? pass()
-        : fail("The accepted envelope was not included in the control grant.");
+        : caseReading([{
+            kind: "final review envelope wording",
+            text: words,
+            asks: "whether these words name the identifiers sent with each record and say that they stay visible when the field that repeats them is withheld",
+          }]);
     },
   },
   {

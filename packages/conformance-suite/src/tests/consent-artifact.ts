@@ -88,8 +88,7 @@ export function classifyReviewWording({
 export function reviewWordingOutcome(
   wording: ReviewWording,
   topic: string,
-  source = "Captured final owner review",
-  recognisedBy: "suite" | "deployer-template" = "suite"
+  source = "Captured final owner review"
 ): AssertionOutcome {
   if (wording === "review") {
     return {
@@ -105,11 +104,8 @@ export function reviewWordingOutcome(
     contradiction: `The review explicitly contradicts ${topic}.`,
     missing: `The observed review section omits ${topic}.`,
   }[wording];
-  const passObservation = recognisedBy === "deployer-template"
-    ? `The review affirmatively states ${topic} in wording the deployer's template lists.`
-    : observation;
   return wording === "affirmative"
-    ? { outcome: "pass", evidence: [{ source, observation: passObservation }] }
+    ? { outcome: "pass", evidence: [{ source, observation }] }
     : { outcome: "fail", detail: observation, evidence: [{ source, observation }] };
 }
 

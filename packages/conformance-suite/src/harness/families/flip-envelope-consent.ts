@@ -62,6 +62,7 @@ export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<
         disclosure: {
           identifiesRecord: matchesAll(declared.identifierPatterns, listed),
           explainsIdentifierRemainsWhenFieldWithheld: matchesAll(declared.statementPatterns, statement),
+          words: [listed, statement].map((text) => text.trim()).filter(Boolean).join("\n"),
         },
         decide: async (envelopeAccepted) => {
           const decision = envelopeAccepted ? "approve" : necessity === "optional" ? "narrow" : "deny";
