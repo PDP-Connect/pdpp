@@ -1092,6 +1092,10 @@ steps (the suite reads nothing there and decides nothing); the selector says whe
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 
+A page that says the requester's name or the purpose inside a sentence ("Says it is Reader.") names that sentence:
+`requesterLabel.sentence` and `purposeDescription.sentence` are `text` captures of the `show` task. The value counts as shown when
+the sentence holds exactly the value that `reviewRead` returns (`requesterLabel`, `purposeDescription`) for that review.
+
 A final review attributes the client's claims with the client's name, or with the words your pages use for it: list those in
 `requesterWords` (for example `["the app", "this app"]`). The heading is the `claimsAttribution` capture of the `show` task.
 

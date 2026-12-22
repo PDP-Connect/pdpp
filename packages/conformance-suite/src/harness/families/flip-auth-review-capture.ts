@@ -73,6 +73,13 @@ const listOf = (words: string | undefined): string[] | undefined => {
 export const attributedRequester = (named: string, requesterLabel: string | undefined, words: readonly string[] | undefined): string =>
   requesterLabel !== undefined && words?.some((word) => word.toLowerCase() === named.trim().toLowerCase()) ? requesterLabel : named;
 
+/**
+ * A value the page says inside a sentence ("Says it is Reader."), which the kit names as `<region>.sentence`. It is shown when the
+ * sentence holds, letter for letter, the value the product's review route states for the same session.
+ */
+export const saidIn = (sentence: string | undefined, stated: unknown): string | undefined =>
+  typeof stated === "string" && stated !== "" && sentence?.includes(stated) ? stated : undefined;
+
 /** The fields a page's floor line names. A line that words the floor as "none" is the explicit empty floor, not a field named none. */
 export const floorOf = (words: string | undefined): string[] | undefined => {
   const named = listOf(words);
@@ -177,7 +184,8 @@ export async function readOpenReview(
     }
   }
   const purposeCode = get("purposeCode");
-  const purpose = get("purposeDescription");
+  const said = (key: "purposeDescription" | "requesterLabel"): string | undefined => get(key) ?? saidIn(get(`${key}.sentence`), returned[key]);
+  const purpose = said("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
   const accessMode = accessModeOf(get("accessMode"));
   const displayedAccessMode = displayedAccessModeOf(regions?.accessMode);
@@ -198,7 +206,7 @@ export async function readOpenReview(
           ? artifact.expiresAt
           : undefined;
   const retention = retentionOf(get("retention"));
-  const requesterLabel = get("requesterLabel");
+  const requesterLabel = said("requesterLabel");
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
   // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
   // badge shows none (null); a page that was not read leaves it unread.

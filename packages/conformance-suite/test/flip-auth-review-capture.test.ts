@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnerOutcome } from "../src/harness/browser/owner-pages.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
-import { approvalDigest, attributedRequester, readOpenReview, requesterAssetTrace } from "../src/harness/families/flip-auth-review-capture.ts";
+import { approvalDigest, attributedRequester, readOpenReview, requesterAssetTrace, saidIn } from "../src/harness/families/flip-auth-review-capture.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { parametersFor } from "./fixtures/kit-stand-in.ts";
 
@@ -163,4 +163,11 @@ test("AS-7b, 6.R1051-1: a heading that calls the client by the kit's own words f
   assert.equal(attributedRequester("Your server", "Fixture Reader", ["the app"]), "Your server");
   assert.equal(attributedRequester("The app", "Fixture Reader", undefined), "The app");
   assert.equal(attributedRequester("The app", undefined, ["the app"]), "The app");
+});
+
+test("6.R1030-1: a name inside a sentence of the page is shown only when it is the name the review states", () => {
+  assert.equal(saidIn("Says it is Fixture Reader.", "Fixture Reader"), "Fixture Reader");
+  assert.equal(saidIn("An app.", "Fixture Reader"), undefined);
+  assert.equal(saidIn(undefined, "Fixture Reader"), undefined);
+  assert.equal(saidIn("Says it is null.", null), undefined);
 });
