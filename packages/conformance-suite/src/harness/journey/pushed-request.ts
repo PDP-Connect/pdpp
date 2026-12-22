@@ -6,7 +6,7 @@
 // is then sent to the product's consent entry with that reference and decides on the product's own pages, exactly as in
 // the plain code flow. The suite never decides for the owner here; this only builds the address the owner's browser opens.
 
-import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, declaredOrigins, heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress, kitFault } from "../kit/route-template.ts";
 import { jsonObjectOf, text } from "../kit/reply-reading.ts";
 import type { PdppResponse } from "../http.ts";
@@ -61,9 +61,12 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
   if (!push) {
     throw kitFault("routes", 'parameters declare no "pushedRequest" route, which the pushed-authorization-request flow needs.');
   }
+  // A confidential client authenticates here as it does at the token endpoint (RFC 9126 section 2).
+  const held = heldConfidentialClient(run);
   const values = {
     ...baseValues(run),
     clientId: input.clientId,
+    ...(held?.clientId === input.clientId && { clientAuthentication: held.authenticate }),
     redirectUri: input.redirectUri,
     state: input.state,
     responseType: "code",

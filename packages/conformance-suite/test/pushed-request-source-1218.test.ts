@@ -9,7 +9,10 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { KitRouteName, KitRun } from "../src/harness/kit/kit-config.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { holdSignedClient, type KitRouteName, type KitRun } from "../src/harness/kit/kit-config.ts";
+import { createSignedClient } from "../src/harness/kit/signed-client.ts";
 import { nextRequestOrder, pushedStartUrl, sourceOfPushedRequest } from "../src/harness/journey/pushed-request.ts";
 import { parametersFor, runFor, standIn } from "./fixtures/kit-stand-in.ts";
 
@@ -51,4 +54,40 @@ describe("the source a pushed request named", () => {
       await product.close();
     }
   });
+});
+
+it("a confidential client signs its pushed request, each try anew, and another client's request stays unsigned (RFC 9126)", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (part) => { body += part; });
+    request.on("end", () => {
+      bodies.push(JSON.parse(body) as Record<string, unknown>);
+      const first = bodies.length === 1;
+      response.writeHead(first ? 429 : 201, { "content-type": "application/json", ...(first && { "retry-after": "1" }) }).end(JSON.stringify(first ? {} : { request_uri: "urn:r", expires_in: 60 }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const parameters = parametersFor();
+    const run: KitRun = {
+      ...runFor(origin),
+      parameters: { ...parameters, routes: { ...parameters.routes, pushedRequest: { method: "POST", url: "{as}/par", as: "none", body: { client_id: "{clientId}", authorization_details: "{authorizationDetails}" } } } },
+    };
+    const signed = createSignedClient("https://client.example.invalid/app");
+    holdSignedClient(run, { clientId: "https://client.example.invalid/app", authenticate: () => signed.authenticate(origin), misauthenticate: () => signed.misauthenticate(origin) });
+    const push = (clientId: string) =>
+      pushedStartUrl({ run, authorizeUrl: `${origin}/authorize`, authorizationDetails: [], clientId, codeChallenge: "c", redirectUri: "https://client.example.invalid/cb", state: "s", wait: () => Promise.resolve() });
+    await push("https://client.example.invalid/app");
+    await push("public-client");
+    const proofs = bodies.map((body) => body.client_assertion);
+    assert.equal(typeof proofs[0], "string");
+    assert.equal(typeof proofs[1], "string");
+    assert.notEqual(proofs[0], proofs[1]);
+    assert.equal(proofs[2], undefined);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
