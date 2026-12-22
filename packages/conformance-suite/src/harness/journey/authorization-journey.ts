@@ -469,7 +469,9 @@ export class AuthorizationJourney {
         throw stop.control(`owner-review.${task}`, "The original owner page was no longer open before the final-review command.");
       }
       const arrival = () => this.callbackSince(opened.arrivedBefore, opened.callback);
-      const staged = await this.withOwnerPlayback(() => arrival() !== undefined, choice, (options) => stageOwnerFinalReview(options, task));
+      const inputs = ownerPageInputs(this.run);
+      const sessionCookie = inputs.kind === "inputs" ? inputs.session?.name : undefined;
+      const staged = await this.withOwnerPlayback(() => arrival() !== undefined, choice, (options) => stageOwnerFinalReview(options, task, sessionCookie));
       if (staged === undefined) return opened;
       const received = arrival();
       if (received !== undefined) recordProductExchange({ method: "GET", url: received.href, status: 200 });

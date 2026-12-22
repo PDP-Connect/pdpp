@@ -849,6 +849,8 @@ async function playOwnerInner(options: {
 export async function stageOwnerFinalReview(
   options: Omit<Parameters<typeof playOwnerInner>[0], "decision" | "startUrl" | "decisionEvidence">,
   choiceTask: PageDecision,
+  /** The cookie the kit names as the owner's signed-in session. Without a name, any changed cookie counts. */
+  sessionCookie?: string,
 ): Promise<{ readonly outcome: OwnerOutcome; readonly assertCurrent?: () => Promise<void>; readonly resume?: () => Promise<OwnerOutcome> } | undefined> {
   const { page, origins, returned, script, secrets, values } = options;
   const url = await page.url();
@@ -910,7 +912,13 @@ export async function stageOwnerFinalReview(
       return { outcome: await stuck("the final page moved while its terms were shown") };
     }
     const finalUrl = shown.url;
-    const session = await page.cookieHeader(finalUrl);
+    // A product may replace another cookie of its own (a form's anti-forgery value) while the same person stays signed in.
+    const ownerSession = async (): Promise<string> => {
+      const cookies = (await page.cookieHeader(finalUrl)).split("; ");
+      const named = sessionCookie === undefined ? [] : cookies.filter((cookie) => cookie.startsWith(`${sessionCookie}=`));
+      return (named.length > 0 ? named : cookies).sort().join("; ");
+    };
+    const session = await ownerSession();
     const documentEpoch = await page.evaluate<number>("performance.timeOrigin");
     if (!Number.isFinite(documentEpoch) || documentEpoch !== displayEpoch) return { outcome: await stuck("the final document changed or its identity was unavailable") };
     let used = false;
@@ -918,7 +926,7 @@ export async function stageOwnerFinalReview(
       const changed = used ? "its approval was already used"
         : returned() ? "the product already answered the client"
         : await page.url() !== finalUrl ? "the browser is at another address"
-        : await page.cookieHeader(finalUrl) !== session ? "the browser's cookies changed"
+        : await ownerSession() !== session ? "the owner's session cookie changed"
         : await page.evaluate<number>("performance.timeOrigin") !== documentEpoch ? "the page was loaded again"
         : await page.url() !== finalUrl || returned() ? "the browser moved while it was checked"
         : undefined;

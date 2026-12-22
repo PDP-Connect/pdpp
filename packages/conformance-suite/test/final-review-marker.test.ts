@@ -53,10 +53,11 @@ function fakeReview() {
   let url = `${origin}/review/start`;
   let documentEpoch = 1;
   let didReturn = false;
+  let cookies = "fixture-session=one; form=a";
   const calls: string[] = [];
   const page = {
     url: async () => url,
-    cookieHeader: async () => "fixture-session=one",
+    cookieHeader: async () => cookies,
     waitForLoad: async () => undefined,
     html: async () => "<p>Fixture review</p>",
     onEvent: () => () => undefined,
@@ -88,7 +89,7 @@ function fakeReview() {
       { match: `${origin}/review/*`, task: "show", commands: [["capture", "summary", "#final-summary", "text"] as const] },
     ],
   };
-  return { options, calls, prefix, allow, replaceDocument: () => { documentEpoch += 1; } };
+  return { options, calls, prefix, allow, replaceDocument: () => { documentEpoch += 1; }, setCookies: (value: string) => { cookies = value; } };
 }
 
 test("a marked choice reads the second page and stops short of Allow", async () => {
@@ -110,6 +111,20 @@ test("a staged continuation does not click in a replacement document at the same
   replaceDocument();
   assert.equal((await staged?.resume?.())?.kind, "stuck");
   assert.deepEqual(calls, ["continue", "show"]);
+});
+
+test("a replaced form cookie leaves the owner signed in, and a replaced session does not", async () => {
+  const outcomeAfter = async (cookies: string, name?: string) => {
+    const { options, setCookies } = fakeReview();
+    const staged = await stageOwnerFinalReview(options, "narrow", name);
+    setCookies(cookies);
+    return (await staged?.resume?.())?.kind;
+  };
+  assert.equal(await outcomeAfter("form=b; fixture-session=one", "fixture-session"), "returned");
+  assert.equal(await outcomeAfter("form=a; fixture-session=two", "fixture-session"), "stuck");
+  assert.equal(await outcomeAfter("form=a", "fixture-session"), "stuck");
+  assert.equal(await outcomeAfter("form=b; fixture-session=one"), "stuck");
+  assert.equal(await outcomeAfter("form=a; fixture-session=one"), "returned");
 });
 
 test("an unmarked legacy task keeps the same click order and a stage does not play it", async () => {
