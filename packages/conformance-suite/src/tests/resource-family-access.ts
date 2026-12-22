@@ -145,9 +145,11 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       "4.7-14c": [403, "grant_stream_not_allowed", undefined],
     } as const;
     const [status, expectedCode, params] = expectedCodes[record];
+    // Core 2425: a refusal of an inactive token may name the ended grant as its cause, under the same type.
+    const namesCause = record === "4.7-14b" && error.type === "authentication_error" && (error.code === "grant_revoked" || error.code === "grant_expired");
     const expected =
       deciding.status === status &&
-      error.code === expectedCode &&
+      (error.code === expectedCode || namesCause) &&
       (params === undefined || (params as readonly unknown[]).includes(error.param));
     // The control must reach field comparison first: without it the deciding answer shows no order, only that the
     // target refused before comparing fields, so it can neither pass nor fail the rule.

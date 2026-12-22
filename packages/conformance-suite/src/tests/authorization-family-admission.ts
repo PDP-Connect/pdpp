@@ -1633,8 +1633,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Accepted declaration revision readback")
     );
+    let acknowledged: Awaited<ReturnType<typeof equivocationFromAcknowledgments>> | undefined;
     if (registry.submit !== undefined) {
-      const acknowledged = await equivocationFromAcknowledgments(registry.submit);
+      acknowledged = await equivocationFromAcknowledgments(registry.submit);
       // A readback decides what the acknowledgments could not.
       if (registry.read === undefined || acknowledged.byRecord["5.10-4"]?.outcome !== "not-run") {
         return acknowledged;
@@ -1643,6 +1644,11 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     // Re-admission cannot tell a retained original from one accepted anew after being discarded (Core 940), so
     // retention is judged only from an independent readback of the accepted revision.
     const read = readBack(registry);
+    if (acknowledged !== undefined) {
+      // A readback that serves no streams (a review that names only the source and version) cannot show what was retained.
+      const served = (await registry.admit(declaration)) === "accepted" ? await read(source.id, declaration.declaration_version) : undefined;
+      if (!(typeof served === "object" && served !== null && "streams" in served)) return acknowledged;
+    }
     const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
     // 'r1' sorts before the retained 'r9', so admitting it tests whether declaration_version is read as an order.
     const opaque = { ...equivocated, declaration_version: "r1" };
