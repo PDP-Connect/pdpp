@@ -508,6 +508,8 @@ The suite checks `current: true` before changing history; unavailable controls a
 On hand-back the suite adopts the restarted instance, uses that recovery only after a protected `current: false`
 read, and verifies `current: true` afterward. A marked reboot requires actual fresh owner proof: the declared
 `ownerTokenMint`, or an independently authenticated `lifecycleHistory` read. Public health alone is not proof.
+A product that states it detects no restore (`detectedRestorePaths: []`) has no history currency to read. Its owner-only
+`ownerGrants` read, sent with the credential of the new start, is then the proof.
 The suite runs ordinary legacy and family cases before any case in the same group that declares a disruptive control.
 Disruptive cases can stop, restart, restore or otherwise leave the shared instance unable to support later observations.
 The suite keeps the slice closed if hand-back fails, reports only the failed proof's closed reason and numeric status

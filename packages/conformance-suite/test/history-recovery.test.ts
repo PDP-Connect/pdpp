@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import { stagedCodeMembers } from "../src/harness/families/flip-life-members.ts";
-import { historyNotCurrent, reestablishHistory } from "../src/harness/kit/history-recovery.ts";
+import { historyNotCurrent, ownerProofRoute, reestablishHistory } from "../src/harness/kit/history-recovery.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 
@@ -127,6 +127,21 @@ it("opens the owner's page once more after the recovery only when the page showe
     assert.equal(await openRecovering(p.run, async () => { opens++; return shown; }), shown);
     assert.equal(opens, 1);
     assert.equal(state.value, false);
+  } finally {
+    await p.close();
+  }
+});
+
+it("the owner's grant list proves access after a restart only for a product that states it detects no restore", async () => {
+  const p = await product({ value: true });
+  try {
+    const list: RouteTemplate = { method: "GET", url: "{as}/grants", as: "owner" };
+    const proofOf = (parameters: Partial<KitRun["parameters"]>) => ownerProofRoute({ ...p.run, parameters: { ...p.run.parameters, ...parameters } });
+    assert.equal(proofOf({ routes: { ownerGrants: list }, detectedRestorePaths: [] }), "ownerGrants");
+    assert.equal(proofOf({ routes: { ownerGrants: list } }), undefined);
+    assert.equal(proofOf({ routes: { ownerGrants: list }, detectedRestorePaths: ["backup"] }), undefined);
+    assert.equal(proofOf({ routes: { ownerGrants: list, lifecycleHistory: HISTORY }, detectedRestorePaths: [] }), "lifecycleHistory");
+    assert.equal(proofOf({ routes: { ownerGrants: { ...list, as: "operator" } }, detectedRestorePaths: [] }), undefined);
   } finally {
     await p.close();
   }

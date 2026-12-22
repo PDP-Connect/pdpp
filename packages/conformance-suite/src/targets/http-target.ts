@@ -78,7 +78,7 @@ import { caseChannelFromEnv, onProductBoot, onProductRecovery, operatorDiagnosti
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
-import { bootstrapHistoryRoute, sendBootstrapHistory } from "../harness/kit/history-recovery.ts";
+import { ownerProofRoute, sendBootstrapHistory } from "../harness/kit/history-recovery.ts";
 import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { parseProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -718,7 +718,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const kit = config.kit;
     const absentCapabilities = kit?.parameters.absentCapabilities;
     if (absentCapabilities) this.applicability = { absentCapabilities };
-    const protectedHistory = kit && bootstrapHistoryRoute(kit, "lifecycleHistory");
+    const proof = kit && ownerProofRoute(kit);
     this.stopRecoveryListener = onProductRecovery(async () => {
       if (!kit) return false;
       const mint = routeContext(kit).mintOwnerToken;
@@ -726,15 +726,16 @@ export class HttpTargetAdapter implements TargetAdapter {
         await mint({});
         return true;
       }
-      if (!protectedHistory) return false;
-      const { reply } = await sendBootstrapHistory(kit, "lifecycleHistory");
+      if (!proof) return false;
+      const { reply } = await sendBootstrapHistory(kit, proof);
       if (reply.status !== 200) throw new CaseRecoveryError("history read", "failed", { status: reply.status });
+      if (proof === "ownerGrants" && typeof reply.json === "object" && reply.json !== null) return true;
       if (typeof reply.json !== "object" || reply.json === null || !("current" in reply.json) || typeof reply.json.current !== "boolean") {
         throw new CaseRecoveryError("history read", "invalid response");
       }
       if (!reply.json.current) throw new CaseRecoveryError("history read", "still not current");
       return true;
-    }, { providesOwnerProof: Boolean(kit?.parameters.routes?.ownerTokenMint || protectedHistory) });
+    }, { providesOwnerProof: Boolean(kit?.parameters.routes?.ownerTokenMint || proof) });
     this.members = kit
       ? kitTargetMembers({
           run: kit,

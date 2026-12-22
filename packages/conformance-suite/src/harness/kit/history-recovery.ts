@@ -11,7 +11,7 @@ import { adoptedBootGeneration } from "./run-secrets-refresh.ts";
 import { plainObject } from "./reply-reading.ts";
 import { callRoute, expandAddress, kitFault, type RouteTemplate } from "./route-template.ts";
 
-type HistoryRoute = "lifecycleHistory" | "lifecycleReestablish";
+type HistoryRoute = "lifecycleHistory" | "lifecycleReestablish" | "ownerGrants";
 
 /**
  * These protected controls start from the owner's independently provisioned bootstrap credential, even while the AS fails
@@ -19,8 +19,18 @@ type HistoryRoute = "lifecycleHistory" | "lifecycleReestablish";
  */
 export function bootstrapHistoryRoute(run: KitRun, name: HistoryRoute): RouteTemplate | undefined {
   const route = run.parameters.routes?.[name];
-  if (route?.as !== "owner" || route.method.toUpperCase() !== (name === "lifecycleHistory" ? "GET" : "POST")) return undefined;
+  if (route?.as !== "owner" || route.method.toUpperCase() !== (name === "lifecycleReestablish" ? "POST" : "GET")) return undefined;
   return /\{ownerToken\??\}/u.test(JSON.stringify([route.url, route.headers, route.body])) ? undefined : route;
+}
+
+/**
+ * The read that proves the owner's access after a restart. A product that detects some restore answers whether its history
+ * is current. One that states it detects none (`detectedRestorePaths: []`) has no such answer, so its owner-only grant list,
+ * read with the credential of the new start, is the proof. A kit that says neither gives none.
+ */
+export function ownerProofRoute(run: KitRun): "lifecycleHistory" | "ownerGrants" | undefined {
+  if (bootstrapHistoryRoute(run, "lifecycleHistory")) return "lifecycleHistory";
+  return run.parameters.detectedRestorePaths?.length === 0 && bootstrapHistoryRoute(run, "ownerGrants") ? "ownerGrants" : undefined;
 }
 
 export async function sendBootstrapHistory(run: KitRun, name: HistoryRoute) {
@@ -43,7 +53,7 @@ export async function sendBootstrapHistory(run: KitRun, name: HistoryRoute) {
     recordRestoreCredential("minted-owner-token", bearer ? adoptedBootGeneration(run) : undefined);
     return token;
   } }) };
-  return await restoreStage(name === "lifecycleHistory" ? "protected-read" : "history-repair",
+  return await restoreStage(name === "lifecycleReestablish" ? "history-repair" : "protected-read",
     () => callRoute(route, values, independent), (value) => value.reply.status);
 }
 
