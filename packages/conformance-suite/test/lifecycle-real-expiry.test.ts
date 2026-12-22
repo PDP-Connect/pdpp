@@ -26,11 +26,18 @@ it("the product-recorded instant must lie inside the request window, inclusive a
   assert.equal(recordedWithinRequest(2_000, sent, received), true);
 });
 
-it("a product-recorded instant before the request was sent is refused, with no slack", () => {
-  assert.equal(recordedWithinRequest(999, 1_000, 2_000), false);
+it("a product clock behind the suite's, or one that writes whole seconds, stays inside the window", () => {
+  assert.equal(recordedWithinRequest(10_000, 10_999, 11_200), true);
+  assert.equal(recordedWithinRequest(8_000, 10_000, 11_000), true);
+  assert.equal(recordedWithinRequest(13_000, 10_000, 11_000), true);
+});
+
+it("a product-recorded instant further from the request than the clock difference is refused", () => {
+  assert.equal(recordedWithinRequest(7_999, 10_000, 11_000), false);
+  assert.equal(recordedWithinRequest(999, 1_000, 2_000, 0), false);
   assert.equal(recordedWithinRequest(Number.NaN, 1_000, 2_000), false);
 });
 
 it("a product-recorded instant after the response was received is refused", () => {
-  assert.equal(recordedWithinRequest(2_001, 1_000, 2_000), false);
+  assert.equal(recordedWithinRequest(13_001, 10_000, 11_000), false);
 });

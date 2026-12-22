@@ -16,7 +16,7 @@ import { onlyRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
 import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
+import { CLOCK_SLACK_MS, endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
 import { capabilityAbsent, entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
 
 // A refusal exposes no erasure instruction: the stale state may not promote or infer one.
@@ -140,7 +140,7 @@ const inFlight = (operation: "query" | "write") =>
         // The decision is computed after the acknowledged ending, so its own assessment is not before the ending it shows.
         return endedAtClock(clock, actual, "revoked", "erase", endedAt, ended) &&
           time(actual.assessed_at) >= time(actual.ended_at) &&
-          (!clock.real || time(actual.assessed_at) >= ended.sentAt)
+          (!clock.real || time(actual.assessed_at) >= ended.sentAt - CLOCK_SLACK_MS)
           ? pass()
           : fail("A late-computed lifecycle query relied on a stale positive assessment.");
       }

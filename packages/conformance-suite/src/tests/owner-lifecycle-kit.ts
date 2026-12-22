@@ -28,6 +28,7 @@ import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { lifecycleDiscoveryBlock, lifecycleEndpoint, object } from "./lifecycle-case.ts";
+import { CLOCK_SLACK_MS } from "./lifecycle-real-expiry.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 
 export { iso, object, time } from "./lifecycle-case.ts";
@@ -455,7 +456,7 @@ export function immediateClocks(
   }
   const effective = Date.parse(effect);
   const fraction = fractionPastMilliseconds(effect);
-  const uncertainty = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0;
+  const uncertainty = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? CLOCK_SLACK_MS;
   if (!(Number.isFinite(sentAt) && Number.isFinite(receivedAt) && Number.isFinite(uncertainty) && uncertainty >= 0)) {
     return false;
   }

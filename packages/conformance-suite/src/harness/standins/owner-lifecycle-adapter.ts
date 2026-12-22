@@ -335,6 +335,8 @@ export async function openStandInOwnerLifecycle(
       introspect: (token) => ownerRequest("introspection", undefined, { token }),
 
       captures: {
+        // The stand-in runs in the tester's own process, so both read one clock.
+        clockUncertaintyMs: 0,
         endingInventory: () => ownerRequest("inventory"),
         endpoints: {
           inventory: endpoint("inventory"),

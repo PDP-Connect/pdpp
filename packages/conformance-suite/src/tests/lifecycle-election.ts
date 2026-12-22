@@ -8,7 +8,6 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import type { CaseVerdict } from "../harness/runner.ts";
 import { disruptiveCase, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { CLOCK_SLACK_MS } from "./held-data-pass-through.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import type { WireObject } from "./lifecycle-case.ts";
 import { entry, leaveHistoryCurrent, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
@@ -18,6 +17,7 @@ import {
   beforeEnding,
   isShortGrant,
   issueShortGrant,
+  CLOCK_SLACK_MS,
   recordedWithinRequest,
   sleepUntil,
   startOnRealClock,
@@ -25,6 +25,7 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 
+// Long enough that two accepted times differ. The cases compare those times exactly, so the clock allowance does not apply.
 const ELECTION_GAP_MS = 1100;
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -348,7 +349,7 @@ const ownerEndingAppliesElection = lifecycleCase(
       );
     }
     const gaps: string[] = [];
-    if (!recordedWithinRequest(effectiveAt, sentAt - CLOCK_SLACK_MS, receivedAt + CLOCK_SLACK_MS)) {
+    if (!recordedWithinRequest(effectiveAt, sentAt, receivedAt)) {
       gaps.push(
         `the recorded ending (ended_at) lies outside the ending request's window by more than the ${CLOCK_SLACK_MS} ms clock difference the suite allows (CLOCK_SLACK_MS); Core 1727 says only "When the grant expired or was revoked" and does not tie the instant to the request`
       );

@@ -29,6 +29,7 @@ import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../
 import { heldDataStorageStatementInput } from "../report/held-data-storage-statement.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
+import { CLOCK_SLACK_MS } from "./lifecycle-real-expiry.ts";
 
 const SOURCE = "Pass-through readback of the suite peer's request log";
 const MINUTE = 60_000;
@@ -958,7 +959,6 @@ export const invalidRetentionScenario =
 // ---------------------------------------------------------------------------
 
 const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
-export const CLOCK_SLACK_MS = 2000;
 const REDELIVERY_GAP_MS = 1500;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const unanswered = () => delay(2500, undefined, { ref: false });

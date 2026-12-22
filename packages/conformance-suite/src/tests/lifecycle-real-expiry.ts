@@ -93,8 +93,7 @@ export const waitPastEnding = (deadline: number): Promise<void> => sleepUntil(de
 /**
  * The product states an access token's ending in whole seconds: the token's `exp` is a NumericDate, an integer. A
  * token issued with a grant that ends at a millisecond instant therefore ends up to one second before its grant. This
- * is the only slack the suite allows, and it applies only to a bound that came from such an integer-second wire value.
- * Every other comparison stays exact.
+ * slack applies only to a bound that came from such an integer-second wire value.
  */
 export const WIRE_SECOND_SLACK_MS = 1000;
 
@@ -102,15 +101,27 @@ export const tokenOutlivesGrant = (tokenExpiresAt: number, grantEnding: number):
   tokenExpiresAt + WIRE_SECOND_SLACK_MS >= grantEnding;
 
 /**
- * True when a product-recorded instant lies inside the window of the request that produced it: from the moment the
- * request was sent to the moment its response was received. Both ends are inclusive, and no slack is allowed.
+ * How far the product's clock may be from the suite's. Core does not ask for equal clocks, and RFC 3339 lets a product
+ * write whole seconds, so an instant the product recorded is never compared exactly with an instant of the suite. Two
+ * instants of the product itself are compared exactly. A case that tells two events apart by the suite's clock keeps
+ * them further apart than this (REAL_HOUR).
  */
-export const recordedWithinRequest = (recorded: number, sentAt: number, receivedAt: number): boolean =>
-  Number.isFinite(recorded) && recorded >= sentAt && recorded <= receivedAt;
+export const CLOCK_SLACK_MS = 2000;
+
+/**
+ * True when a product-recorded instant lies inside the window of the request that produced it: from the moment the
+ * request was sent to the moment its response was received, both ends widened by the clock difference allowed.
+ */
+export const recordedWithinRequest = (
+  recorded: number,
+  sentAt: number,
+  receivedAt: number,
+  slack = CLOCK_SLACK_MS
+): boolean => Number.isFinite(recorded) && recorded >= sentAt - slack && recorded <= receivedAt + slack;
 
 /**
  * True when `answer` shows a grant ended by the request sent at `sentAt` and answered at `receivedAt`: the answer's own
- * ended_at lies inside that request window (no slack) and the answer matches the given state with that ending.
+ * ended_at lies inside that request window and the answer matches the given state with that ending.
  */
 export function endedWithinRequest(
   answer: Readonly<Record<string, unknown>>,

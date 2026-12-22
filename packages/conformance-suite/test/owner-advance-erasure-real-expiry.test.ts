@@ -15,7 +15,7 @@ import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructio
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import "./real-time-case.ts";
 
-realExpiry.lifetimeMs = 4000;
+realExpiry.lifetimeMs = 8000;
 realExpiry.marginMs = 600;
 
 async function advance(fault?: OwnerLifecycleFault, shortLifetimes = true) {

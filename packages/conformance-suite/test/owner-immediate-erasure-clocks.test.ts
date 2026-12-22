@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CLOCK_SLACK_MS } from "../src/tests/lifecycle-real-expiry.ts";
 import { immediateClocks } from "../src/tests/owner-lifecycle-kit.ts";
 
-const fixture = {} as Parameters<typeof immediateClocks>[0];
+const fixture = { ownerHistory: { captures: { clockUncertaintyMs: 0 } } } as Parameters<typeof immediateClocks>[0];
 const start = Date.parse("2026-12-10T02:19:21.650Z");
 const end = Date.parse("2026-12-10T02:19:21.680Z");
 const window = { sentAt: start, receivedAt: end };
@@ -66,4 +67,11 @@ test("declared uncertainty expands only the recording window, not equality or th
   const entry = recorded(start);
   assert.equal(immediateClocks(measured, { ...entry, accepted_at: iso(start + 1) }, window), false);
   assert.equal(immediateClocks(measured, { ...entry, stop_use_by: recorded(start + 1).stop_use_by }, window), false);
+});
+
+test("without a declared uncertainty the suite's own allowance applies", () => {
+  const undeclared = {} as Parameters<typeof immediateClocks>[0];
+  assert.equal(immediateClocks(undeclared, recorded(start - CLOCK_SLACK_MS), window), true);
+  assert.equal(immediateClocks(undeclared, recorded(start - CLOCK_SLACK_MS - 1), window), false);
+  assert.equal(immediateClocks(undeclared, recorded(end + CLOCK_SLACK_MS + 1), window), false);
 });

@@ -12,6 +12,7 @@ import {
   isShortGrant,
   issueShortGrant,
   recordedWithinRequest,
+  sleepUntil,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 import {
@@ -36,6 +37,7 @@ import {
   storedInstruction,
   successfulRead,
 } from "./owner-lifecycle-kit.ts";
+import { REAL_HOUR } from "./lifecycle-case.ts";
 
 const ADVANCEMENT_IDS = ["AS-42c", "7-1746-2", "7-1746-4"] as const;
 const STOP_USE_AFTER_MS = 48 * 60 * MINUTE;
@@ -90,6 +92,8 @@ const advancement = ownerCase(
     const beforeOther = await decidingRun(() => query(clientEnds));
     const viewBefore = await decidingRun(() => fixture.ownerHistory.view("erasure"));
     const newBefore = await decidingRun(() => storedInstruction(fixture, startsNew.grantId));
+    // A real gap, so the ending is visibly later than the election and one time cannot stand for both.
+    await sleepUntil(Date.now() + REAL_HOUR);
     if (!beforeEnding(expiry)) {
       return allNotRun(
         "short-lived-grant-window",

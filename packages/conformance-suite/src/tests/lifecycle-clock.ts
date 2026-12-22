@@ -65,7 +65,7 @@ export interface EndWindow {
 /**
  * The answer shows the grant ended in the given state. On a virtual clock the ending is the exact fixture time `at`.
  * On the real clock the ending is the product's own time, and it must lie inside the window of the request that ended
- * the grant (no slack).
+ * the grant, within the clock difference the suite allows.
  */
 export function endedAtClock(
   clock: LifecycleClock,

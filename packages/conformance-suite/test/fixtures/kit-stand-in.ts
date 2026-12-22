@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { BrowserUnavailable, findBrowser } from "../../src/harness/browser/cdp-browser.ts";
 import type { KitParameters, KitRun } from "../../src/harness/kit/kit-config.ts";
 
-export const OWNER_TOKEN = "owner-token";
+export const OWNER_TOKEN = process.env.STAND_IN_OWNER_TOKEN ?? "owner-token";
 export const SOURCE = "https://fixture.invalid/source";
 
 export interface StandIn {

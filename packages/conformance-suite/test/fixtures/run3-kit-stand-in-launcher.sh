@@ -17,13 +17,14 @@ case "$verb" in
   prepare|release|down) exit 0 ;;
   up)
     log="$PDPP_STATE_DIR/server.log"
-    (cd "$here" && PORT="$PDPP_LISTEN_HTTP" exec "$(command -v node)" --import tsx "$here/run3-kit-stand-in-server.ts") >"$log" 2>&1 < /dev/null &
+    # Not a word of the requirements: the run refuses a hidden value that is.
+    owner="stand-in-owner-5d2c"
+    (cd "$here" && STAND_IN_OWNER_TOKEN="$owner" PORT="$PDPP_LISTEN_HTTP" exec "$(command -v node)" --import tsx "$here/run3-kit-stand-in-server.ts") >"$log" 2>&1 < /dev/null &
     product=$!
     for _ in $(seq 1 200); do
       if grep -q listening "$log" 2>/dev/null; then break; fi
       sleep 0.05
     done
-    owner="owner-token"
     if [ "$wrong_owner" = 1 ]; then owner="not-the-owner-token"; fi
     printf '{"OWNER_TOKEN":"%s","OWNER_PASSWORD":"open sesame"}' "$owner" > "$PDPP_ENV_FILE"
     wait "$product"

@@ -6,7 +6,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import type { OwnerHistoryFixture, OwnerLifecycleFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { recordedWithinRequest } from "./lifecycle-real-expiry.ts";
+import { CLOCK_SLACK_MS, recordedWithinRequest } from "./lifecycle-real-expiry.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   answer,
@@ -59,8 +59,8 @@ async function timed<T>(fixture: OwnerLifecycleFixture, act: () => Promise<T>) {
 
 /** A product-recorded instant lies inside the window of the request that caused it, within the declared clock error. */
 function within(fixture: OwnerLifecycleFixture, window: RequestWindow, value: unknown): boolean {
-  const slack = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0;
-  return recordedWithinRequest(time(value), window.sentAt - slack, window.receivedAt + slack);
+  const slack = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? CLOCK_SLACK_MS;
+  return recordedWithinRequest(time(value), window.sentAt, window.receivedAt, slack);
 }
 
 /**
@@ -542,7 +542,7 @@ async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Que
   const corrected = await fixture.ownerHistory.view("erasure");
   const keptAfterCorrections = list(object(ownerRow(corrected, grantId)).exceptions);
   const answeredBy = fixture.now();
-  const slack = fixture.ownerHistory.captures?.clockUncertaintyMs ?? 0;
+  const slack = fixture.ownerHistory.captures?.clockUncertaintyMs ?? CLOCK_SLACK_MS;
   const receivedAfter = keptAfterCorrections.map((entry) => Date.parse(String(entry.received_at)));
   const correctionsKept =
     [basisReply, scopeReply].every((reply) => accepted(reply, grantId)) &&
