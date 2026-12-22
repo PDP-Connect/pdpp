@@ -1293,6 +1293,9 @@ it("S10-revocation-16 on a split kill: retries with other values decide whether 
   // The retry ended the grant with the request's own delete and receipt time: retained before the ending. -17 still fails.
   assert.equal(judgeInRequestRetention(split("retained")).outcome, "pass");
   assert.equal(judgeInRequestOrdering(split("retained")).outcome, "fail");
+  // With no other kill after an effect, that recovery still decides the record; the implementer is not asked for it.
+  const alone = [killAt(0, false, "untouched"), { ...killAt(2, false, "ended-without-disposition"), retry: "retained" as const }, killAt(5, true, "complete")];
+  assert.equal(judgeInRequestRetention(alone).outcome, "pass");
   // The retry's other values won, or nothing was kept: not retained before that effect (Core 2783).
   assert.equal(judgeInRequestRetention(split("lost")).outcome, "fail");
   // No retry ended the grant: not decided, and never a pass.

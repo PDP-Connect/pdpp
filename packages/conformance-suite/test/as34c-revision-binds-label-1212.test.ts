@@ -3,7 +3,8 @@
 
 // AS-34c (Core 2550, AS item 34): each declaration display value shown on final review is bound into the approval
 // artifact, the review revision or digest, and retained consent evidence. The localized case approves the same request
-// under different chosen labels, so a review revision that stays the same while the label changes fails the record.
+// under different chosen labels. Each approval is its own request, and a server may number revisions per request, so one
+// revision on two requests leaves the record open: it is neither a pass nor a failure.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -29,7 +30,7 @@ test("AS-34c passes when each chosen label has its own review revision", async (
   assert.deepEqual(await outcomes(createAuthorizationStandIn()), { "AS-34c": "pass", "7.2-12": "pass" });
 });
 
-test("AS-34c fails when the review revision stays the same while the shown label changes", async () => {
+test("AS-34c stays open when two requests with different shown labels carry one review revision", async () => {
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
   assert.ok(review);
@@ -42,7 +43,7 @@ test("AS-34c fails when the review revision stays the same while the shown label
     },
   };
   // 7.2-12 judges the chosen tag on the artifact and retained record, not the revision, so it keeps its verdict.
-  assert.deepEqual(await outcomes(authorization), { "AS-34c": "fail", "7.2-12": "pass" });
+  assert.deepEqual(await outcomes(authorization), { "AS-34c": "not-verified", "7.2-12": "pass" });
 });
 
 function reading(declarationText: "name-only" | "more-shown" | undefined): AuthorizationFamily {
@@ -208,6 +209,8 @@ test("AS-34c measures a shown stream description by its own one-value pair, and 
   };
   const stale = { ...described, varied: { ...described.varied, frame: { ...described.varied.frame, binding: staleDescription } } };
   assert.equal(judgeDeclarationDisplayBinding(local, [stream, field, stale], fixture.stream), "approved-value-differs");
+  assert.equal(judgeDeclarationDisplayBinding(local, [stream, field, sameRevision, stale], fixture.stream), "approved-value-differs",
+    "an unchanged revision does not hide a difference another pair measured");
 });
 
 test("localized AS-34c uses six separate opt-in approvals and leaves the name record untouched", async () => {

@@ -69,7 +69,8 @@ export function observeConsentUiLocale(
     // chrome in this branch; the declaration's default_language belongs to its language maps.
     return "fallback";
   }
-  const matches = (tag: string) => tag === preference || tag.startsWith(`${preference}-`);
+  // A page may name its language more or less exactly than the list does ("pt" for "pt-BR"); neither is another language.
+  const matches = (tag: string) => tag === preference || tag.startsWith(`${preference}-`) || preference.startsWith(`${tag}-`);
   const visibleTextLanguage = languageTag(review.displayedAccessMode.language);
   return matches(rendered) && (visibleTextLanguage === undefined || matches(visibleTextLanguage))
     ? "matched"

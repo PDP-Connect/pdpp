@@ -175,6 +175,8 @@ export function judgeDeclarationDisplayBinding(
   const shown = new Set<string>(), measured = new Set<string>();
   let missing = false;
   let adverse: DeclarationDisplayVerdict | undefined;
+  // Undecided, not adverse: it never hides a difference another pair measured.
+  let revisionUnchanged = false;
   const collect = (frame: EligibleDisplayFrame | null): void => {
     if (frame === null) { missing = true; return; }
     for (const member of frame.visible.keys()) if (member !== sourceName) shown.add(member);
@@ -205,10 +207,11 @@ export function judgeDeclarationDisplayBinding(
     const before = target(baseline, from, stream), after = target(varied, to, stream);
     if (!before || !after || before.member !== after.member || before.text !== from.text || after.text !== to.text ||
       before.language !== null || after.language !== null || !sameOtherValues(baseline, varied, before.member)) continue;
-    if (baseline.revision === varied.revision) adverse ??= "unchanged-review-revision";
+    if (baseline.revision === varied.revision) revisionUnchanged = true;
     else measured.add(before.member);
   }
   if (adverse !== undefined) return adverse;
+  if (revisionUnchanged) return "unchanged-review-revision";
   if (missing) return "page-or-record-unobserved";
   if (shown.size === 0 || [...shown].some((member) => !measured.has(member))) return "shown-value-unmeasured";
   return "bound";

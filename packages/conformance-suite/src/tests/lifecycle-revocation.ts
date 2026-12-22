@@ -772,7 +772,10 @@ export function judgeInRequestRetention(samples: readonly InRequestSample[]): Ca
       `A kill ${undecided.afterMs} ms into the revocation request left the family ended without its delete disposition, and no retry ended it, so whether the disposition and reported_at were retained is not decided: ${undecided.detail}.`
     );
   }
-  const effected = samples.filter((sample) => insideRequest(sample) && sample.state === "complete");
+  // A split whose retry ended with the request's own values also shows an effect with the request already retained.
+  const effected = samples.filter(
+    (sample) => (insideRequest(sample) && sample.state === "complete") || sample.state === "ended-without-disposition"
+  );
   if (effected.length === 0) {
     if (samples.some((sample) => sample.state === "complete")) return sweepRemainder(samples, RETENTION_STATEMENT);
     return notRun(

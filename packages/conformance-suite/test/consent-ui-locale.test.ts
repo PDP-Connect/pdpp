@@ -44,6 +44,13 @@ test("request order and region fallback follow Lookup for advertised UI language
   assert.equal(observeConsentUiLocale(spanish, ["eo", "es-MX", "fr"], ["en", "es", "fr"]), "matched");
 });
 
+test("a page that names its language without the region matches the region that was asked for", () => {
+  const portuguese = page('<main lang="pt">Uma única utilização</main>', "pt");
+  const english = page('<main lang="en">For one use</main>', "en");
+  assert.equal(observeConsentUiLocale(portuguese, ["pt-BR"], ["en", "pt-BR"]), "matched");
+  assert.equal(observeConsentUiLocale(english, ["pt-BR"], ["en", "pt-BR"]), "different");
+});
+
 test("a label or capture metadata alone does not prove the language of visible AS prose", () => {
   const langOnly = '<html data-lang="fr"><p>Une seule utilisation</p></html>';
   const nested = '<div><script>const markup = "<html lang=fr>";</script></div>';

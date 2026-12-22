@@ -287,7 +287,8 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
   }
   // A refusal on the owner's page is a decision only when the page names the client error the server gave.
   const status = refusedOnPage ? (refusedOnPage.status ?? 0) : refusal.response.status;
-  if (isNonDecision(status) || status >= 500) {
+  // One sent back to the app is a decision by the error it carried, whatever redirect status brought it.
+  if (refusedWith === undefined && (isNonDecision(status) || status >= 500)) {
     return inconclusive(`The two-instance selection answered ${status === 0 ? "no HTTP response" : `HTTP ${status}`}, so no decision was observed.`, evidence);
   }
   if (!(status >= 400 || refusedWith !== undefined)) {

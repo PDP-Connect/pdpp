@@ -1551,6 +1551,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
     // Core 936 binds a provider_native source.id to the protected-resource identifier the AS already accepted. The probe names
     // an identifier the AS has never seen in any kind, so its refusal is of the identifier, not of a changed source kind.
+    // An AS that takes the connector's own identifier under this kind binds it to no protected resource either: that probe
+    // can only fail the record, because its refusal may be of the changed kind.
     // Where the AS also refuses one whose source.id is the very resource it serves, it holds no provider_native source and
     // the binding has nothing to apply to. The recorded refusals are the evidence.
     const submit = registry.submit;
@@ -1562,7 +1564,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         decidingRun(() => submit({ ...declaration, declaration_version: version(), source: { id, kind: "provider_native" } }));
       const refused = (outcome: typeof control) =>
         outcome?.accepted === false && outcome.status !== undefined && outcome.status >= 400 && outcome.status < 500;
-      const mismatched = control?.accepted ? await native(`${source.id}:unaccepted-${randomUUID()}`) : null;
+      const unknown = control?.accepted ? await native(`${source.id}:unaccepted-${randomUUID()}`) : null;
+      const relabelled = refused(unknown) && source.id !== resource ? await native(source.id) : null;
+      const mismatched = relabelled?.accepted ? relabelled : unknown;
       const matched = mismatched ? await native(resource) : null;
       const said = (outcome: typeof control) =>
         `${outcome?.accepted ? "accepted" : "refused"} with HTTP ${outcome?.status}${outcome?.errorCode ? ` (${outcome.errorCode})` : ""}`;

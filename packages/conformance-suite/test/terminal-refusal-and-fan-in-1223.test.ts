@@ -37,4 +37,12 @@ test("the fan-in case names its missing grant if the selection answered without 
   } } as never);
   assert.equal((await shown({ stage: "review", kind: "http", status: 400, code: "invalid_request" })).outcome, "not-applicable");
   assert.equal((await shown({})).outcome, "inconclusive");
+  // A refusal sent back to the app by redirect is decided by the error it carried, not by the redirect's status.
+  const sentBack = (status: number, refusedWith?: string) => candidate.run({ adapter: {
+    issueMultiInstanceGrant: async () => null,
+    fanInSelectionAttempt: async () => ({ refusal: { ...response, response: { status } }, ...(refusedWith && { refusedWith }), grantsBefore: list, grantsAfter: list, instanceIds: ["one", "two"], stream: "sample" }),
+  } } as never);
+  assert.equal((await sentBack(302, "invalid_authorization_details")).outcome, "not-applicable");
+  assert.equal((await sentBack(302, "temporarily_unavailable")).outcome, "inconclusive");
+  assert.equal((await sentBack(302)).outcome, "inconclusive");
 });

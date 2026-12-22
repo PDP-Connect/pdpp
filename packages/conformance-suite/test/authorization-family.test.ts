@@ -1768,6 +1768,8 @@ for (const [server, takesNative, expected] of [
   ["takes only its own resource", (id: string) => id === SERVED_RESOURCE, "pass"],
   ["takes any identifier", () => true, "fail"],
   ["refuses only a new kind for a source it holds", (id: string, held: string) => id !== held, "fail"],
+  ["takes a source it holds under the other kind", (id: string, held: string) => id === held || id === SERVED_RESOURCE, "fail"],
+  ["takes only a source it holds under the other kind", (id: string, held: string) => id === held, "fail"],
 ] as const) {
   test(`5.R936-2: a server that ${server} gives ${expected}`, async () => {
     const authorization = createAuthorizationStandIn();
