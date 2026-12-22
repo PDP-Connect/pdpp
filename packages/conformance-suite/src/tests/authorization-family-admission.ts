@@ -1562,16 +1562,33 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       const control = await submit({ ...declaration, declaration_version: version() });
       const native = (id: string) =>
         decidingRun(() => submit({ ...declaration, declaration_version: version(), source: { id, kind: "provider_native" } }));
+      const temporary = (outcome: typeof control) =>
+        typeof outcome?.status === "number" && (outcome.status === 429 || outcome.status >= 500);
       const refused = (outcome: typeof control) =>
-        outcome?.accepted === false && outcome.status !== undefined && outcome.status >= 400 && outcome.status < 500;
+        outcome?.accepted === false && outcome.status !== undefined && outcome.status >= 400 && outcome.status < 500 && !temporary(outcome);
       const unknown = control?.accepted ? await native(`${source.id}:unaccepted-${randomUUID()}`) : null;
       const relabels = refused(unknown) && source.id !== resource;
       const relabelled = relabels ? await native(source.id) : null;
       // A relabelled probe the server neither took nor refused (a 5xx or 429) leaves the binding undecided.
       const mismatched = !relabels || refused(relabelled) ? unknown : relabelled?.accepted ? relabelled : null;
-      const matched = mismatched ? await native(resource) : null;
+      const matched = mismatched && !temporary(mismatched) ? await native(resource) : null;
       const said = (outcome: typeof control) =>
         `${outcome?.accepted ? "accepted" : "refused"} with HTTP ${outcome?.status}${outcome?.errorCode ? ` (${outcome.errorCode})` : ""}`;
+      const pending = [
+        ["connector control", control],
+        ["unknown identifier probe", unknown],
+        ["relabelled identifier probe", relabelled],
+        ["served resource probe", matched],
+      ] as const;
+      const interrupted = pending.find(([, outcome]) => temporary(outcome));
+      if (interrupted) {
+        const [probe, answer] = interrupted;
+        return {
+          outcome: "inconclusive" as const,
+          reason: reason.rerun(`The ${probe} answered HTTP ${answer?.status}; the binding is undecided.`),
+          exchanges: capturedExchanges(...pending.map(([, outcome]) => outcomeExchange(outcome))),
+        };
+      }
       const wire = capturedExchanges(outcomeExchange(mismatched), outcomeExchange(matched));
       if (mismatched?.accepted || (refused(mismatched) && matched?.accepted)) {
         return {

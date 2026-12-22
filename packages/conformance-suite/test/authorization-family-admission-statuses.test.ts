@@ -27,6 +27,28 @@ const found = (id: string) => {
   return testCase;
 };
 
+for (const status of [429, 503]) {
+  test(`provider-native admission reports a temporary HTTP ${status} as undecided`, async () => {
+    const stand = createAuthorizationStandIn();
+    let submissions = 0;
+    const family: AuthorizationFamily = {
+      ...stand,
+      declarations: {
+        ...stand.declarations,
+        admit: async () => assert.fail("must not fall back to the alternate admission path"),
+        servedResource: async () => "https://provider.example.test/data",
+        submit: async () => ++submissions === 1
+          ? { accepted: true, status: 201 }
+          : { accepted: false, status },
+      },
+    };
+    const [result] = await runLegacyFamilyAssertions(found("5.R936-2"), { families: { authorization: family } });
+    assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
+    assert.match(result.missingInput, new RegExp(`HTTP ${status}`));
+    assert.equal(submissions, 2);
+  });
+}
+
 /**
  * AS-21a judges its records apart, and 7-1477-1 is Not verified by design. The case's answer is the worst of its judged
  * records: a failure wins, then any open record, then a pass.

@@ -627,6 +627,7 @@ none is left for human review and is never judged. The template says what the pr
 The rules about what the review says of held data (Core 1286-1299) read a sentence by its meaning first. Where the suite does
 not recognize the product's own words, a duty is stated when the review shows every sentence the template lists for that facet
 and no sentence that contradicts it.
+A passing observation adds “in wording the deployer's template lists” only when the listed wording was needed to establish the requirement.
 
 Producer decisions. The record rules about append-only duplicates and conflicts, invalid keys and mutable overwrites write to a
 disposable instance the suite opens itself: it registers a fresh connection of its operator source

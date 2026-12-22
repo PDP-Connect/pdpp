@@ -1676,7 +1676,7 @@ export async function acceptanceOutcome(
         source,
         false,
         "",
-        `The AS refused ${subject} after the owner approved it: ${faults.map(named).join("; ")}.`
+        `The AS refused ${subject} in its final answer: ${faults.map(named).join("; ")}.`
       ),
       responses,
     };
@@ -2088,7 +2088,7 @@ async function followToOwner(
         isRedirectStatus(terminal.status) &&
         callbackLocation !== null &&
         registeredCallback(callbackLocation, family.client.redirectUri, terminal) &&
-        callbackUrl?.searchParams.getAll("error").join() === "access_denied"
+        refusalCallbackParameters(callbackUrl?.searchParams, sent.state)
       ) {
         if (reloaded) {
           return reloadRefused(all);
@@ -2187,6 +2187,14 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
     default:
       return { hop, responses, said: `HTTP ${response.status}${temporaryErrorNote(response, family)}` };
   }
+}
+
+/** A denial can be attributed only to its one error and, when supplied, the original state. */
+export function refusalCallbackParameters(params: URLSearchParams | undefined, state: string | undefined): boolean {
+  const errors = params?.getAll("error");
+  const states = params?.getAll("state");
+  return errors?.length === 1 && errors[0] === "access_denied" &&
+    (state === undefined || (states?.length === 1 && states[0] === state));
 }
 
 /** The RFC 6749 §4.1.2.1 error a callback carried, when it is a temporary one: the reason an answer decides nothing. */

@@ -7,9 +7,17 @@ import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { unreadableApprovalStreamRows } from "../src/tests/consent-artifact.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { cacheLapse, RESOURCE_GRANT_METADATA_CASES } from "../src/tests/resource-family-separated.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+
+test("unrecognized approval stream row keys are missing review evidence", () => {
+  assert.equal(unreadableApprovalStreamRows([{ stream_name: "orders" }], { stream_name: "orders" }), true);
+  assert.equal(unreadableApprovalStreamRows([{ name: "orders", fields: [] }], { name: "orders", fields: [] }), true);
+  assert.equal(unreadableApprovalStreamRows([{ name: "orders", required_fields: [] }], { name: "orders", required_fields: [] }), false);
+  assert.equal(unreadableApprovalStreamRows([{ name: "orders", requiredFields: [] }], { name: "orders", requiredFields: [] }), false);
+});
 
 // The stand-in caches introspection for 1 s here, so the preset case waits 1.5 s for the cache to lapse, not 63 s.
 const SHORT_CACHE_SECONDS = 1;

@@ -106,7 +106,7 @@ export function reviewWordingOutcome(
     missing: `The observed review section omits ${topic}.`,
   }[wording];
   const passObservation = recognisedBy === "deployer-template"
-    ? `${observation} Recognised from the wording list that the kit supplies, not from the suite's own.`
+    ? `The review affirmatively states ${topic} in wording the deployer's template lists.`
     : observation;
   return wording === "affirmative"
     ? { outcome: "pass", evidence: [{ source, observation: passObservation }] }
@@ -676,6 +676,15 @@ function reviewObject(value: unknown): Readonly<Record<string, unknown>> | undef
     : undefined;
 }
 
+/** A different rendering of the stream rows does not prove that an approval fact is absent. */
+export function unreadableApprovalStreamRows(rows: unknown, selected: unknown): boolean {
+  if (!Array.isArray(rows)) return false;
+  if (rows.some((row: unknown) => typeof reviewObject(row)?.name !== "string")) return true;
+  const selectedRow = reviewObject(selected);
+  return selectedRow !== undefined &&
+    !("required_fields" in selectedRow || "requiredFields" in selectedRow);
+}
+
 /** Calendar dates have no timezone; timestamp renderings may normalize equivalent instants. */
 function sameTemporalBound(actual: unknown, expected: string): boolean {
   if (typeof actual !== "string") {
@@ -1147,6 +1156,17 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+      const artifactRow = artifactStreams(staged.artifact);
+      const approvalStream = Array.isArray(artifactRow)
+        ? artifactRow.find((row) => row?.name === seeded.name)
+        : undefined;
+      const expectedFloor = seeded.expectedOwnerMetadata?.schemaRequired;
+      if (unreadableApprovalStreamRows(artifactRow, expectedFloor ? approvalStream : undefined)) {
+        return notRun(
+          reason.control("owner-review", "Readable approval stream rows with names and required_fields."),
+          evidence
+        );
+      }
       const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined || approved?.rawGrantExchange !== undefined);
 
       // Section 7.2 names these facts individually, so they are checked
@@ -1159,11 +1179,6 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const artifactRow = artifactStreams(staged.artifact);
-      const approvalStream = Array.isArray(artifactRow)
-        ? artifactRow.find((row) => row?.name === seeded.name)
-        : undefined;
-      const expectedFloor = seeded.expectedOwnerMetadata?.schemaRequired;
       if (Array.isArray(artifactRow) && !approvalStream) {
         return fail("The decoded approval artifact omitted the selected stream and its required floor.", evidence);
       }

@@ -16,6 +16,7 @@ import type {
   SelectionFixture,
 } from "../src/harness/selection-fixture.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { reviewWordingOutcome } from "../src/tests/consent-artifact.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -382,6 +383,46 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.held, "no-template-wording", "not-verified"],
   [ID.held, "not-captured", "not-verified"],
 ];
+
+const TEMPLATE_MARKER = "in wording the deployer's template lists";
+
+it("renders the provenance marker only for an affirmative template-dependent review", () => {
+  const listed = reviewWordingOutcome("affirmative", "the duty", undefined, "deployer-template");
+  const recognised = reviewWordingOutcome("affirmative", "the duty");
+  const unmatched = reviewWordingOutcome("review", "the duty", undefined, "deployer-template");
+  assert.equal(listed.outcome, "pass");
+  assert.match(listed.evidence?.[0]?.observation ?? "", /in wording the deployer's template lists/u);
+  assert.equal(recognised.outcome, "pass");
+  assert.equal(recognised.evidence?.[0]?.observation, "The review affirmatively states the duty.");
+  assert.equal(unmatched.outcome, "not-run");
+  assert.ok(!JSON.stringify(unmatched).includes(TEMPLATE_MARKER));
+});
+
+it("marks a pass that needs wording from the disclosure template", async () => {
+  const result = await outcome(ID.prevention, fixture("tested-negated-prevention"));
+  assert.equal(result.outcome, "pass");
+  assert.ok(result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
+});
+
+it("does not mark a pass the suite can recognise without listed wording", async () => {
+  const result = await outcome(ID.prevention, fixture("non-prevention-wording-explanation"));
+  assert.equal(result.outcome, "pass");
+  assert.ok(!result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
+});
+
+it("keeps unlisted prevention wording unverified without a provenance marker", async () => {
+  const result = await outcome(ID.prevention, fixture("negated-prevention"));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  assert.ok(!result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
+});
+
+it("marks exact-only recipient and held-data passes", async () => {
+  for (const caseId of [ID.recipient, ID.held]) {
+    const result = await outcome(caseId, fixture());
+    assert.equal(result.outcome, "pass");
+    assert.ok(result.observation?.provenanceNote?.includes(TEMPLATE_MARKER));
+  }
+});
 
 for (const [caseId, defect, expected, detail] of TRIALS) {
   it(`${caseId} ${defect ?? "conforming capture"} is ${expected}`, async () => {

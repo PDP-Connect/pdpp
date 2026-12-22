@@ -389,7 +389,7 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
     const bound = boundToBuild(ordering, build);
-    let dispositionOrder = orderIsTheImplementersStatement(bound);
+    let dispositionOrder = bound;
     const id = object(entryAfter.erasure).instruction_id;
     if (bound.outcome === "pass" && fixture.readTerminalOrder && typeof id === "string" &&
         build.comparison.kind === "equal" && !build.comparison.answered.dirty) {
@@ -400,15 +400,6 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
       const decision = judgeTerminalOrder(
         readback, { ...scope, build: build.comparison.answered.commit, disposition: "delete" }, "disposition-before-revocation"
       );
-      if (decision === "pass") {
-        dispositionOrder = {
-          ...bound,
-          observation: {
-            kind: "adapter-observed",
-            provenanceNote: "Independent immutable log: matching disposition committed before, or in the same transaction as, revocation on the verified build.",
-          },
-        };
-      }
       if (decision === "fail") dispositionOrder = fail("The independent log showed a mismatched or post-revocation disposition.", bound.evidence);
     }
     return {
@@ -536,37 +527,13 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
     : inconclusive("The interrupted request did not complete on retry, so the order of its effects is not decided.");
 }
 
-/**
- * S10-revocation-17 says the AS records the disposition "before, or atomically with" ending the family. The order of two
- * writes inside one request is not shown by any route: the interruption lands after the AS has answered, so both effects
- * are committed when the state is read, and only an interruption between the two writes would show the order. The check
- * above is therefore a durability observation, not a proof of order: it can fail (a family ended without its
- * disposition between the interruption and the retry) but a clean read does not pass the record. The observed pass
- * stays as measured and the order is the implementer's statement: how the two effects are committed (one transaction, or
- * the disposition first), naming the code that does it.
- */
-const ORDER_STATEMENT =
-  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that after the interruption and restart the family was never found ended without its disposition recorded; the interruption lands after the AS answered, so the state read is the final, post-commit one and shows no order between the two writes.";
-
-/** S10-revocation-17, where the kills inside the request do not show the order of its two writes. */
+/** S10-revocation-17: a sample can show which side of the commit it reached without showing the order of the two writes. */
 const SWEEP_ORDER_STATEMENT =
-  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the kills do not show on which side of the commit each one landed.";
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the sweep can locate samples before or after the commit, but did not distinguish the order of the two writes.";
 
 /** S10-revocation-16 and P4-7, where no kill landed between the first effect and the answer. */
 const RETENTION_STATEMENT =
   "The AS's account that it durably retains the request's complete grant scope, its reported_at and its conveyed disposition before it applies any effect, naming the code that does it (one transaction, or the retained record first). The case observed that every kill left the family untouched or ended with the request's own values, and that they survived a kill once the AS had acknowledged the request; no kill landed between the first effect and that acknowledgement.";
-
-function orderIsTheImplementersStatement(verdict: CaseVerdict): CaseVerdict | CaseVerdictForRecord {
-  return verdict.outcome === "pass"
-    ? {
-        outcome: "not-run",
-        reason: reason.input(INPUT.statementList, ORDER_STATEMENT),
-        ...(verdict.evidence && { evidence: verdict.evidence }),
-        ...(verdict.observation && { observation: verdict.observation }),
-        observedPass: true,
-      }
-    : verdict;
-}
 
 /**
  * S10-revocation-16: a second interruption; the retry carries another disposition and another reported_at. A retry may

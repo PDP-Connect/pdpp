@@ -12,7 +12,7 @@ import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceControls, ResourceWrite } from "../families/resources.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import { type PdppResponse, request } from "../http.ts";
-import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer, registeredCode } from "../product-answer.ts";
 import { mintedOwner } from "./minted-owner.ts";
@@ -111,6 +111,12 @@ export function kitResourceControls(options: {
     source: DEFAULT_SOURCE,
     sourceAlias: sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE,
   };
+  // A product may name a connection one way when records are written and another way in the rows it serves. Cases know the
+  // served handle; a write route's `{instance}` is the handle the seed wrote that connection under.
+  const connection = (instanceId: string): string => {
+    const at = storedInstances?.indexOf(instanceId) ?? -1;
+    return (at < 0 ? undefined : connectionOf(run, DEFAULT_SOURCE, instanceId, at === 0 ? "first" : "second")) ?? instanceId;
+  };
   const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
   // A product whose own owner credential reads and writes no records: each connection's records are written, and the
   // source's records read, under credentials it mints (minted-owner.ts), as the seed wrote them.
@@ -187,7 +193,7 @@ export function kitResourceControls(options: {
 
   const write = async (change: ResourceWrite): Promise<void> => {
     touched.set(recordKey(change.instanceId, change.stream, change.id), { stream: change.stream, id: change.id, instanceId: change.instanceId });
-    const caseValues = { ...values, stream: change.stream, instanceId: change.instanceId, id: change.id };
+    const caseValues = { ...values, stream: change.stream, instance: connection(change.instanceId), instanceId: change.instanceId, id: change.id };
     // A read that is neither the record nor "not found" is the product's answer to a well-formed owner read.
     const check = (reply: PdppResponse) => {
       if (reply.status !== 200 && reply.status !== 404) {
@@ -251,6 +257,7 @@ export function kitResourceControls(options: {
       {
         ...values,
         stream: record.stream,
+        instance: connection(instanceId),
         instanceId,
         records: [{ id, key: record.key, emittedAt: record.emitted_at, ...(record.op && { op: record.op }), data: record.data }],
       },

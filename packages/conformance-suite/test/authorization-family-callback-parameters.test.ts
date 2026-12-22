@@ -5,6 +5,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssertionOutcome, Evidence } from "../src/report/result.ts";
 import { callbackBoundVerdict, grantContentIn } from "../src/tests/authorization-family-grants.ts";
+import { refusalCallbackParameters } from "../src/tests/authorization-family-support.ts";
+
+test("a refusal callback binds a sent state and identifies exactly one error", () => {
+  const verdict = (query: string, state?: string) => refusalCallbackParameters(new URLSearchParams(query), state);
+  assert.equal(verdict("error=access_denied&state=expected", "expected"), true);
+  assert.equal(verdict("error=access_denied", "expected"), false);
+  assert.equal(verdict("error=access_denied&state=other", "expected"), false);
+  assert.equal(verdict("error=access_denied&state=expected&state=expected", "expected"), false);
+  assert.equal(verdict("error=access_denied&error=access_denied", undefined), false);
+  assert.equal(verdict("error=invalid_request", undefined), false);
+  assert.equal(verdict("error=access_denied", undefined), true);
+});
 
 const REDIRECT = "https://app.example.com/callback";
 const PASS: AssertionOutcome = { outcome: "pass", evidence: [{ source: "x", observation: "ok" }] };

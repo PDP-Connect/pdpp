@@ -241,6 +241,12 @@ function hasUntestedWording(statements: readonly DisclosureStatement[], template
   return statements.some(({ language, text }) => language !== template.language || !known.has(text));
 }
 
+/** A pass that rests on sentences the deployer's own template lists says so, for the reader of the report. */
+function passInDeployerWording(label: string): CaseVerdict {
+  const provenanceNote = `${label}: the requirement was met in wording the deployer's template lists.`;
+  return { ...pass(), observation: { kind: "adapter-observed", provenanceNote } };
+}
+
 function judge(
   statements: readonly DisclosureStatement[],
   template: DisclosureTemplate,
@@ -292,11 +298,11 @@ function judge(
   }
   return unresolved.length > 0
     ? notRun(reason.input("capability:live-passthrough", `${label}: ${unresolved.join(" ")}`))
-    : pass();
+    : passInDeployerWording(label);
 }
 
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
-  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecidedOutcome) ?? pass();
+  return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find(isUndecidedOutcome) ?? verdicts.find((verdict) => verdict.observation) ?? pass();
 }
 
 function finalReviewCase(
@@ -371,7 +377,9 @@ function preventionCase(): ConformanceCase {
           )
         );
       }
-      return pass();
+      return statements.some(({ text }) => PREVENTION_VOCABULARY.test(text))
+        ? passInDeployerWording("Final review")
+        : pass();
     }
   );
 }
@@ -459,7 +467,7 @@ function heldDataCase(): ConformanceCase {
           )
         );
       }
-      return pass();
+      return passInDeployerWording("Final review with and without retention");
     }
   );
 }
