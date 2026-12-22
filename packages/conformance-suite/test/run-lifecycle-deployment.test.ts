@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient } from "../src/harness/case-channel-client.ts";
+import { request } from "../src/harness/http.ts";
 import { REAL_WAIT_CAP_MS, runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
@@ -442,6 +443,36 @@ test("an answer that reaches the suite after the in-request kill began is not de
   await fixture.crashDuringRevocation(0);
   assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), null, "the kill began first: the late answer is dropped");
   assert.deepEqual(calls, ["prepare", "crash serving"]);
+});
+
+test("a revocation whose connection the in-request kill cut reads as interrupted, and a break without that kill ends the case", async () => {
+  const { calls, channel } = recordingChannel();
+  const brokenAfter = (ms: number): typeof fetch => async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    throw new TypeError("other side closed");
+  };
+  let breaksAfter = 40;
+  const fixture = await runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => (await request("https://product.invalid", "/revoke", { fetch: brokenAfter(breaksAfter) })).status }),
+  }).open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation && fixture.restartAfterRevocationCrash);
+  const revoke = fixture.revokeToken;
+  calls.length = 0;
+  await fixture.crashDuringRevocation(0);
+  assert.equal(await revoke("t", "refresh_token"), null, "the kill cut the connection");
+  assert.deepEqual(calls, ["prepare", "crash serving"]);
+  await fixture.restartAfterRevocationCrash();
+
+  await assert.rejects(revoke("t", "refresh_token"), /could not finish the HTTP exchange/, "no kill was armed: the break is not an interruption");
+  calls.length = 0;
+  breaksAfter = 0;
+  await fixture.crashDuringRevocation(60);
+  await assert.rejects(revoke("t", "refresh_token"), /could not finish the HTTP exchange/, "the connection broke before the kill");
+  assert.deepEqual(calls, ["prepare"], "and nothing is killed after it");
 });
 
 test("a clock move asked while the product is killed starts it first, and the restart the case asks for next is not made twice", async () => {

@@ -11,6 +11,7 @@
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
 import { requireProductRepair, waitForCaseWallClock } from "./case-time-limit.ts";
+import { exchangeBrokeOff } from "./http.ts";
 import { restoreStage } from "./restore-timeline.ts";
 import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient, type SecondInstance } from "./case-channel-client.ts";
 import { publishedFailure } from "./published-failure.ts";
@@ -529,6 +530,11 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           const result = await answered;
           const cut = killBegan;
           if ("error" in result) {
+            // The kill cut the connection: that is the interruption the case armed, and no answer reached the caller.
+            if (cut && exchangeBrokeOff(result.error)) {
+              await killing;
+              return null;
+            }
             sent = false;
             await killing;
             throw result.error;

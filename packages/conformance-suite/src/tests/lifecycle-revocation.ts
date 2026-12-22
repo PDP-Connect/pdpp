@@ -347,8 +347,8 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     const { refreshToken } = grant;
     // The retry, the read after it and the owner's receipt decide P4-7; the suite keeps its own record of each reply.
     const { value: retried, exchanges: retryExchanges } = await withExchangeLog(async () => ({
-      // An unanswered retry is sent once more: the same request with the same credential is what the case retries.
-      retry: (await revokeToken(refreshToken, "refresh_token", request)) ?? (await revokeToken(refreshToken, "refresh_token", request)),
+      // A retry whose exchange broke off is sent again: the same request with the same credential is what the case retries.
+      retry: await pastBrokenExchange(() => revokeToken(refreshToken, "refresh_token", request)),
       after: await query(grant),
     }));
     const { retry, after } = retried;
@@ -598,8 +598,8 @@ async function retainedNotReplaced(
   const refreshToken = grant.refreshToken;
   // The two retries and the read after them decide the record; the suite keeps its own record of each reply.
   const { value: decided, exchanges } = await withExchangeLog(async () => {
-    const different = await revokeToken(refreshToken, "refresh_token", other);
-    const matching = await revokeToken(refreshToken, "refresh_token", request);
+    const different = await pastBrokenExchange(() => revokeToken(refreshToken, "refresh_token", other));
+    const matching = await pastBrokenExchange(() => revokeToken(refreshToken, "refresh_token", request));
     return { different, matching, after: await query(grant) };
   });
   const deciding = [...exchanges];
@@ -954,8 +954,8 @@ async function retryAfterSplit(
   }
   const other = { disposition: "keep" as const, reportedAt: choseAt + HOUR };
   const { value: decided, exchanges } = await withExchangeLog(async () => {
-    const different = await revokeToken(refreshToken, "refresh_token", other);
-    const matching = await revokeToken(refreshToken, "refresh_token", request);
+    const different = await pastBrokenExchange(() => revokeToken(refreshToken, "refresh_token", other));
+    const matching = await pastBrokenExchange(() => revokeToken(refreshToken, "refresh_token", request));
     return { different, matching, after: await query(grant) };
   });
   const log = [...exchanges];
