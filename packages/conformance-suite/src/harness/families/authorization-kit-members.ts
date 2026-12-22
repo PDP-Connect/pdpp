@@ -34,6 +34,12 @@ export interface EligibilityMembers {
   readonly restore: () => Promise<void>;
 }
 
+/** A handle for a connection in this run's fixture; a restorable first instance keeps its identity. */
+export function selectionRegistrationHandle(run: KitRun, sourceId: string, first: string, fresh: string, second: boolean): string | undefined {
+  if (second) return connectionOf(run, sourceId, fresh, "second");
+  return run.parameters.instanceRemoval === "retires-handle" ? fresh : first;
+}
+
 /**
  * The owner's eligibility from the kit's owner routes: `eligible` is a connection of the fixture source holding the
  * suite's records, `no-instance` is none. A product that retires a removed connection's handle for good gets a new
@@ -65,7 +71,11 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
   };
 
   const connect = async (registerOnly: boolean) => {
-    const handle = `${prefix}${randomUUID()}`;
+    const fresh = `${prefix}${randomUUID()}`;
+    const handle = selectionRegistrationHandle(run, SELECTION_SOURCE.id, first, fresh, registerOnly);
+    if (handle === undefined || present.has(handle)) {
+      throw stop.control("seed", "A distinct, resolved connection handle for the suite's fixture source");
+    }
     await connectSelectionInstance({ handle, registerOnly, run, ...(session && { session }) });
     present.add(handle);
     return handle;

@@ -109,6 +109,7 @@ test("eligibility is the owner's connection: removed for no-instance, registered
       sourceAliases: { "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection" },
       connectionAliases: { "https://pdpp-conformance.invalid/source/selection": "selection:owner" },
       passive: { instanceIdPrefix: "conn_" },
+      instanceRemoval: "retires-handle",
       routes: {
         instanceRegister: { method: "PUT", url: "{rs}/connections/{instanceId}", as: "owner", body: { source_id: "{sourceAlias}" } },
         instanceDisconnect: { method: "DELETE", url: "{rs}/connections/{instanceId}", as: "owner" },

@@ -6,11 +6,28 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import { ownerInstanceControl } from "../src/harness/families/flip-res-owner-instance.ts";
+import { selectionRegistrationHandle } from "../src/harness/families/authorization-kit-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 
 const SOURCE = "fixture";
 const STORED = ["served-first", "served-second"] as const;
 const WRITE = ["write-first", "write-second"] as const;
+
+it("reuses the original fixture handle for a restorable connection", () => {
+  const run: KitRun = {
+    bases: { as: "http://127.0.0.1:1", rs: "http://127.0.0.1:1" },
+    secrets: {},
+    multiInstance: true,
+    parameters: { instanceRemoval: "restorable", connectionAliases: { [SOURCE]: { first: WRITE[0], second: WRITE[1] } } },
+  };
+  assert.equal(selectionRegistrationHandle(run, SOURCE, WRITE[0], "fresh", false), WRITE[0]);
+  assert.equal(selectionRegistrationHandle(run, SOURCE, WRITE[0], "fresh", true), WRITE[1]);
+  const retired: KitRun = { ...run, parameters: { ...run.parameters, instanceRemoval: "retires-handle" } };
+  assert.equal(selectionRegistrationHandle(retired, SOURCE, WRITE[0], "fresh", false), "fresh");
+  const unbound: KitRun = { ...run, parameters: {} };
+  assert.equal(selectionRegistrationHandle(unbound, SOURCE, WRITE[0], "fresh", false), WRITE[0]);
+  assert.equal(selectionRegistrationHandle(unbound, SOURCE, WRITE[0], "fresh", true), "fresh");
+});
 
 async function checkRoutes(aliases: boolean, minted = false) {
   const calls: { path: string; body: unknown }[] = [];
