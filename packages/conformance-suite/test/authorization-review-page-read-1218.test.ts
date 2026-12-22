@@ -255,6 +255,28 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
+  it("reads a retention worded as the app's promise, and nothing from a sentence that promises nothing", async () => {
+    const live = await product();
+    try {
+      const read = async (text: string, extra: object = {}) => {
+        const { journey } = journeyOn(live.origin, PAGE, { retention: { found: true, text }, ...extra });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.shown;
+      };
+      const promise = "Notes.app promises to delete its copy after 30 days. This server cannot enforce this promise.";
+      assert.deepEqual((await read(promise))?.retention, { max_duration: "P30D", on_expiry: "delete" });
+      assert.deepEqual((await read("This app promises to anonymize its copy after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
+      for (const text of ["This app never promises to delete its copy after 30 days.", "This app does not say. Others promises to delete its copy after 30 days.", "This app promises to delete its copy after 30 days without a request."]) {
+        assert.equal((await read(text))?.retention, undefined, text);
+      }
+      // The client identifier is what the page draws, never the one the route answers with.
+      assert.equal((await read(promise, { clientId: { found: true, text: " shown-client " } }))?.clientId, "shown-client");
+      assert.equal((await read(promise, { clientId: { found: false } }))?.clientId, undefined);
+    } finally {
+      await live.close();
+    }
+  });
+
   it("takes a stream's window from the route only when the page's time wording was read", async () => {
     const live = await product();
     try {

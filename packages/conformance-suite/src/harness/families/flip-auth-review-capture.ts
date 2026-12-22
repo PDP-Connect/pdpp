@@ -61,12 +61,14 @@ export function displayedAccessModeOf(
 
 function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
   // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
-  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "");
+  // "[App] promises to delete its copy after 30 days." states the same term as the app's promise, which is all it is.
+  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "")
+    ?? /^(?:[^.]|\.(?=\S))+(?<!\b(?:never|not|no longer)) promises to (delete|anonymize) its copy after (P\d+[YMD]|\d+ (?:days?|months?|years?))(?=\.|$)/iu.exec(words ?? "");
   if (!match?.[1] || !match[2]) return undefined;
   const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
   return {
     max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : match[2].toUpperCase(),
-    on_expiry: match[1].toLowerCase() === "deleted" ? "delete" : "anonymize",
+    on_expiry: match[1].toLowerCase().startsWith("delete") ? "delete" : "anonymize",
   };
 }
 
@@ -321,6 +323,7 @@ export async function readOpenReview(
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
   const linkOf = (key: string) => shownRegion(key)?.href;
   const requesterLinks = requesterLinkObservations(regions);
+  const clientIdShown = shownRegion("clientId")?.text?.trim() || (requesterLabel !== undefined && requesterLabel === artifact?.clientId ? requesterLabel : undefined);
   // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
   const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId
     ? {
@@ -345,8 +348,8 @@ export async function readOpenReview(
     ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
-    // A requester with no display name is drawn by its client identifier: the page then shows the identifier itself.
-    ...(requesterLabel && artifact?.clientId === requesterLabel && { clientId: requesterLabel }),
+    // The identifier where the page draws it, or the name's place when a requester with no display name is drawn by it.
+    ...(clientIdShown !== undefined && { clientId: clientIdShown }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
