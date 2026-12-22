@@ -41,7 +41,11 @@ describe("envelopeConsentFromKit", () => {
   });
   it("finds the wording missing when the review does not carry it", async () => {
     const fixture = await envelopeConsentFromKit({ journey: journey([], "refused", ["nothing", "nothing"]), run })?.();
-    assert.deepEqual((await fixture?.openReview("required"))?.disclosure, { identifiesRecord: false, explainsIdentifierRemainsWhenFieldWithheld: false, words: "nothing\nnothing" });
+    assert.deepEqual((await fixture?.openReview("required"))?.disclosure, { identifiesRecord: false, explainsIdentifierRemainsWhenFieldWithheld: false, words: "Identifiers: nothing\nExplanation: nothing" });
+  });
+  it("says that nothing was read when the page has neither named part", async () => {
+    const fixture = await envelopeConsentFromKit({ journey: journey([], "refused", ["", ""]), run })?.();
+    assert.equal((await fixture?.openReview("required"))?.disclosure?.words, "");
   });
   it("declines an optional stream by narrowing, a required one by denying, and approves when accepted", async () => {
     const calls: { decision?: string; choice?: unknown }[] = [];

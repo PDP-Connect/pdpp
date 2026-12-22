@@ -3518,6 +3518,20 @@ describe("ordinary disposable Section 4 operator cases", () => {
       });
       assert.equal(legacyOutcomeName(result.outcome), fault === "none" ? "pass" : "fail", legacyDetail(result));
     }
+    // Words that the kit read on the page go to a person, whether or not its patterns match; no words found decides nothing.
+    for (const [words, matches, asked] of [["Record number", true, /names? the identifiers/u], ["Record number", false, /names? the identifiers/u], ["", false, /envelopeStatement/u]] as const) {
+      const fixture: EnvelopeConsentFixture = {
+        controlStream: "control",
+        restrictedStream: "restricted",
+        openReview: () => Promise.resolve({
+          disclosure: { identifiesRecord: matches, explainsIdentifierRemainsWhenFieldWithheld: matches, words },
+          decide: () => Promise.resolve({ outcome: "issued", grantedStreams: ["control", "restricted"] }),
+        }),
+      };
+      const result = await runWireFixture(disclosureCase, () => undefined, { envelopeConsentFixture: () => Promise.resolve(fixture) });
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      assert.match(legacyDetail(result), asked);
+    }
   });
 
   it("checks owner reference access with independent target-read controls", async () => {

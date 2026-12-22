@@ -24,7 +24,8 @@ import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
-import { comparePrivacyHeaders, type HeaderComparison } from "./privacy-header-comparison.ts";
+import { PROBE_LOGIN_HINT } from "../harness/families/prompt-probes.ts";
+import { comparePrivacyHeaders, type ComparisonClocks, type HeaderComparison, replyClock } from "./privacy-header-comparison.ts";
 
 import {
   normalizeDenial,
@@ -239,6 +240,11 @@ type Comparable = ReturnType<typeof comparable>;
 const headerControl = (control: TranscriptControl | undefined) =>
   control ? [privacyHeaders(control[0]), privacyHeaders(control[1])] as const : undefined;
 
+const clocksOf = (a: AuthorizationPrivacyTranscript, b: AuthorizationPrivacyTranscript, control: TranscriptControl | undefined): ComparisonClocks => ({
+  pair: [replyClock(a.headers), replyClock(b.headers)],
+  ...(control && { control: [replyClock(control[0].headers), replyClock(control[1].headers)] as const }),
+});
+
 function withoutHeaders<T extends { readonly headers: unknown }>(snapshot: T): Omit<T, "headers"> {
   const { headers: _headers, ...rest } = snapshot;
   return rest;
@@ -255,15 +261,16 @@ function compareWithControl(a: AuthorizationPrivacyTranscript, b: AuthorizationP
   const same = varying
     ? isDeepStrictEqual(comparableWithout(a, varying), comparableWithout(b, varying))
     : isDeepStrictEqual(withoutHeaders(comparable(a)), withoutHeaders(comparable(b)));
-  return same ? comparePrivacyHeaders(privacyHeaders(a), privacyHeaders(b), headerControl(control)) : "different";
+  return same ? comparePrivacyHeaders(privacyHeaders(a), privacyHeaders(b), headerControl(control), clocksOf(a, b, control)) : "different";
 }
 
 export function compareBeyondControl(control: TranscriptControl, a: AuthorizationPrivacyTranscript, b: AuthorizationPrivacyTranscript): HeaderComparison {
   return compareWithControl(a, b, control);
 }
 
-/** The probe's own `prompt=none` and its `login_hint`, plain or percent-encoded inside another URL. */
-const PROBE_PARAMETERS = /(?:&|%(?:25)*26)(?:prompt(?:=|%(?:25)*3D)none(?=&|%(?:25)*26|#|$)|login_hint(?:=|%(?:25)*3D)(?:(?!%(?:25)*26)[^&#\s])*)/giu;
+/** The probe's own `prompt=none` and the exact `login_hint` it sent, plain or percent-encoded inside another URL. */
+const [HINT_NAME, HINT_HOST] = PROBE_LOGIN_HINT.replaceAll(".", "\\.").split("@") as [string, string];
+const PROBE_PARAMETERS = new RegExp(`(?:&|%(?:25)*26)(?:prompt(?:=|%(?:25)*3D)none|login_hint(?:=|%(?:25)*3D)${HINT_NAME}(?:@|%(?:25)*40)${HINT_HOST})(?=&|%(?:25)*26|#|$)`, "giu");
 
 /** A redirect that repeats the request's own query repeats the probe's two parameters; that echo is not a decision. No other header is changed. */
 function withoutProbeParameters(capture: AuthorizationPrivacyTranscript): AuthorizationPrivacyTranscript {
@@ -286,11 +293,13 @@ function finalComparable(transcript: AuthorizationPrivacyTranscript): Comparable
     : comparable(transcript);
 }
 
-function compareFinal(a: Comparable, b: Comparable, control?: TranscriptControl): HeaderComparison {
+function compareFinal(declined: AuthorizationPrivacyTranscript, ineligible: AuthorizationPrivacyTranscript, control?: TranscriptControl): HeaderComparison {
+  const [a, b] = [finalComparable(declined), finalComparable(ineligible)];
+  if (!(a && b)) return "undecided";
   if (!isDeepStrictEqual(withoutHeaders(a), withoutHeaders(b))) return "different";
   const first = control && finalComparable(control[0]);
   const second = control && finalComparable(control[1]);
-  return comparePrivacyHeaders(a.headers, b.headers, first && second ? [first.headers, second.headers] : undefined);
+  return comparePrivacyHeaders(a.headers, b.headers, first && second ? [first.headers, second.headers] : undefined, clocksOf(declined, ineligible, control));
 }
 
 
@@ -758,15 +767,15 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
 
       const denials = (events: readonly AuthorizationReviewEvent[]) =>
         events.slice(events.findIndex(({ kind }) => kind === "owner-interaction-completed") + 1)
-          .flatMap((event) => event.kind === "client" ? [finalComparable(event.transcript)] : []);
+          .flatMap((event) => event.kind === "client" ? [event.transcript] : []);
       const declinedResults = denials(declined);
       const ineligibleResults = denials(ineligible);
-      if (declinedResults.some((item) => item === null) || ineligibleResults.some((item) => item === null)) {
+      if ([...declinedResults, ...ineligibleResults].some((item) => finalComparable(item) === null)) {
         return notRun(reason.fixture("paired-post-review-decisions", "A decoded post-review denial and its observed callback correlation."));
       }
       const after = declinedResults.length === ineligibleResults.length
         ? mergeHeaderComparisons(declinedResults.map((item, i) =>
-            compareFinal(item as Comparable, ineligibleResults[i] as Comparable, boundary.afterControls?.[i])))
+            compareFinal(item, ineligibleResults[i] as AuthorizationPrivacyTranscript, boundary.afterControls?.[i])))
         : "different";
       if (after === "different") {
         return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
@@ -814,7 +823,8 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         return fail("The comparison includes an invalid ordinary PAR receipt; both must be accepted pre-owner binding receipts.");
       }
       const headerDifference = comparePrivacyHeaders(
-        eligible.otherObservables.headers, ineligible.otherObservables.headers, headerControl(pushed.control)
+        eligible.otherObservables.headers, ineligible.otherObservables.headers, headerControl(pushed.control),
+        clocksOf(pushed.eligible, pushed.ineligible, pushed.control)
       );
       // Report fixed channel names only. Do not include a header value or a name supplied by a transcript.
       const channels = (["status", "body", "callback", "transactionStates"] as const)

@@ -15,7 +15,8 @@ type Extra = Readonly<Record<string, string>>;
 
 const PROMPT_NONE = { prompt: "none" };
 /** An address no account has: a hint names an owner, it never proves one. */
-const WITH_HINT = { ...PROMPT_NONE, login_hint: "owner@conformance.invalid" };
+export const PROBE_LOGIN_HINT = "owner@conformance.invalid";
+const WITH_HINT = { ...PROMPT_NONE, login_hint: PROBE_LOGIN_HINT };
 /** Between the two ordinary requests, so a header that counts seconds shows that it varies. */
 const SECOND_APART_MS = 1_100;
 

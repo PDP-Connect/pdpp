@@ -20,9 +20,34 @@ test("a redirect that carries the server's own counter is not a difference, and 
   assert.equal(compare("location", login("urn:request:7"), login("urn:request:10", "/none"), login("urn:request:8"), login("urn:request:9")), "different");
 });
 
-test("a cookie's expiry moment and a measured duration are the server's clock", () => {
-  const cookie = (id: string, time: string) => `sid=${id}; Path=/; Expires=Tue, 22 Dec 2026 ${time} GMT; HttpOnly`;
-  assert.equal(compare("set-cookie", cookie("aaaa1111", "20:31:59"), cookie("bbbb2222", "20:32:04"), cookie("cccc3333", "20:31:58"), cookie("dddd4444", "20:31:58")), "same");
+const at = (time: string) => Date.parse(`Tue, 22 Dec 2026 ${time} GMT`);
+const expiring = (id: string, time: string) => `sid=${id}; Path=/; Expires=Tue, 22 Dec 2026 ${time} GMT; HttpOnly`;
+/** Four replies, each with the time it was sent and the expiry it set: the pair, and then the control. */
+const compareExpiry = (...replies: readonly (readonly [sent: string, expires: string])[]) => {
+  const [a, b, first, second] = replies.map(([, expires], i) => ({ "set-cookie": expiring(`${"abcd"[i]}aaa1111`, expires) })) as readonly Record<string, string>[] as [Record<string, string>, Record<string, string>, Record<string, string>, Record<string, string>];
+  const [sentA, sentB, sentFirst, sentSecond] = replies.map(([sent]) => at(sent)) as [number, number, number, number];
+  return comparePrivacyHeaders(a, b, [first, second], { pair: [sentA, sentB], control: [sentFirst, sentSecond] });
+};
+
+test("a cookie that lives equally long, or ends at one fixed moment, is not a difference", () => {
+  assert.equal(compareExpiry(["19:31:59", "20:31:59"], ["19:38:10", "20:38:10"], ["19:31:00", "20:31:00"], ["19:31:01", "20:31:01"]), "same");
+  assert.equal(compareExpiry(["19:31:59", "23:59:59"], ["19:38:10", "23:59:59"], ["19:31:00", "23:59:59"], ["19:31:01", "23:59:59"]), "same");
+});
+
+test("a cookie that ends a few minutes sooner for one owner is a difference", () => {
+  assert.equal(compareExpiry(["19:31:59", "20:31:59"], ["19:32:05", "20:27:05"], ["19:31:00", "20:31:00"], ["19:31:01", "20:31:01"]), "different");
+});
+
+test("an expiry that equal requests do not agree on, or that is rounded to the minute, is not decided", () => {
+  assert.equal(compareExpiry(["19:31:59", "20:31:59"], ["19:32:05", "20:27:05"], ["19:31:00", "20:31:00"], ["19:31:01", "20:11:01"]), "undecided");
+  assert.equal(compareExpiry(["19:31:59", "20:31:00"], ["19:32:05", "20:32:00"], ["19:31:00", "20:31:00"], ["19:31:01", "20:31:00"]), "undecided");
+});
+
+test("without the replies' own clocks a small distance is not decided", () => {
+  assert.equal(compare("set-cookie", expiring("aaaa1111", "20:31:59"), expiring("bbbb2222", "20:32:04"), expiring("cccc3333", "20:31:58"), expiring("dddd4444", "20:31:58")), "undecided");
+});
+
+test("a measured duration is the server's clock", () => {
   assert.equal(compare("server-timing", "db;dur=12.31", "db;dur=9.1", "db;dur=3", "db;dur=4.25"), "same");
 });
 

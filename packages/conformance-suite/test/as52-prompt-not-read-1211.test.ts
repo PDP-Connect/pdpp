@@ -89,6 +89,16 @@ test("prompt=none answered like an ordinary request, no credential: not applicab
   assert.ok(cited.every((row) => row.wire !== undefined));
 });
 
+test("a redirect that repeats the probe's own query is no decision; one that names another account is", async () => {
+  const echo = (hint: string) => login(`d&prompt=none&login_hint=${hint}`);
+  const own = await run([probe("broker /pdpp/authorize", { none: login("c&prompt=none"), hint: echo("owner%40conformance.invalid") })]);
+  assert.equal(own.outcome, "not-applicable");
+  const other = await run([probe("broker /pdpp/authorize", { hint: echo("someone%40example.com") })]);
+  assert.equal(other.outcome, "inconclusive");
+  const longer = await run([probe("broker /pdpp/authorize", { hint: echo("owner%40conformance.invalid.known") })]);
+  assert.equal(longer.outcome, "inconclusive");
+});
+
 test("prompt=none probes the recorder did not keep leave the absence unobserved: not run, never not applicable", async () => {
   const { value: verdict } = await withExchangeLog(() => run([probe("broker /pdpp/authorize")], true));
   assert.equal(verdict.outcome, "not-run");

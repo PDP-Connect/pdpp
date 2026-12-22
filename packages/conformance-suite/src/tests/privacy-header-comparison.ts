@@ -17,11 +17,41 @@ const EPOCH = /^1\d+$/u;
 const momentsOf = (value: string): readonly number[] =>
   MOMENTS.flatMap((moment) => value.match(moment) ?? []).map((text) => EPOCH.test(text) ? Number(text) * (text.length === 10 ? 1000 : 1) : Date.parse(text.replace(/(\d{2})-([A-Z][a-z]{2})-(\d{4})/u, "$1 $2 $3")));
 
-/** Two answers of one run are minutes apart. A moment further away, such as a shorter cookie life, is a difference. */
-const SAME_RUN_MS = 10 * 60_000;
-function momentsAgree(a: string, b: string): boolean {
+/** When each reply was sent, from its own Date header; undefined for a reply without a readable one. */
+export type ReplyClocks = readonly [number | undefined, number | undefined];
+export interface ComparisonClocks {
+  readonly pair: ReplyClocks;
+  readonly control?: ReplyClocks;
+}
+export function replyClock(headers: Readonly<Record<string, string>>): number | undefined {
+  const at = Date.parse(Object.entries(headers).find(([name]) => name.toLowerCase() === "date")?.[1] ?? "");
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/** Whole seconds in one header and milliseconds in another round apart by at most this. */
+const ROUNDING_MS = 2_000;
+/** A server that rounds its moments to the minute moves one by up to a minute between two equal replies. */
+const COARSE_MS = 60_000 + ROUNDING_MS;
+
+/**
+ * Two moments are the same when they are the same instant (a fixed deadline), or lie equally far from their own reply (a
+ * lifetime that starts with the reply). Any other distance is a deadline that differs, such as a shorter cookie life.
+ */
+function compareMoments(a: string, b: string, clocks: ReplyClocks | undefined): HeaderComparison {
   const [left, right] = [momentsOf(a), momentsOf(b)];
-  return left.length === right.length && left.every((at, i) => Math.abs(at - (right[i] as number)) <= SAME_RUN_MS);
+  if (left.length !== right.length) return "different";
+  const [sentA, sentB] = clocks ?? [];
+  let result: HeaderComparison = "same";
+  for (const [i, at] of left.entries()) {
+    const apart = at - (right[i] as number);
+    if (Math.abs(apart) <= ROUNDING_MS) continue;
+    // Without both clocks the distance to the reply is not known, so a lifetime cannot be told from a deadline.
+    const off = sentA === undefined || sentB === undefined ? undefined : Math.abs(apart - (sentA - sentB));
+    if (off !== undefined && off <= ROUNDING_MS) continue;
+    if (off !== undefined && off > COARSE_MS) return "different";
+    result = "undecided";
+  }
+  return result;
 }
 
 /**
@@ -83,28 +113,32 @@ function plausibleUnsampledVariation(name: string, a: string, b: string): boolea
   return a.replace(dynamic, replacement) === b.replace(dynamic, replacement);
 }
 
-function compareValue(name: string, a: string, b: string, first?: string, second?: string): HeaderComparison {
+function compareValue(name: string, a: string, b: string, first?: string, second?: string, clocks?: ComparisonClocks): HeaderComparison {
   if (a === b) return "same";
-  if (withoutMoments(a) === withoutMoments(b)) return momentsAgree(a, b) ? "same" : "different";
+  const compared = compareMoments(a, b, clocks?.pair);
+  // A moment that two equal requests do not agree on either says nothing about the difference between the pair.
+  const steady = first === undefined || second === undefined || compareMoments(first, second, clocks?.control) === "same";
+  const moments = compared === "different" && !steady ? "undecided" : compared;
+  if (withoutMoments(a) === withoutMoments(b)) return moments;
   if (first === undefined || second === undefined) return plausibleUnsampledVariation(name, a, b) ? "undecided" : "different";
   const [left, right, u, v] = [a, b, first, second].map(tokens) as [string[], string[], string[], string[]];
   // The control itself changes form, so it gives no position-by-position pattern: not a wildcard, and not a difference.
   if (u.length !== v.length) return "undecided";
-  if (left.length !== u.length || right.length !== u.length || !momentsAgree(a, b)) return "different";
-  let result: HeaderComparison = "same";
+  if (left.length !== u.length || right.length !== u.length || moments === "different") return "different";
+  let result: HeaderComparison = moments;
   for (const [i, part] of u.entries()) {
     const [l, r, other] = [left[i], right[i], v[i]] as [string, string, string];
     if (l === r) continue;
     // A small counter or duration can repeat by chance in the control, so a number is then not decided either way.
-    const compared = part !== other ? compareVarying(l, r, part, other)
+    const token = part !== other ? compareVarying(l, r, part, other)
       : [l, r, part].every((value) => NUMBER.test(value)) ? "undecided" : "different";
-    if (compared === "different") return "different";
-    if (compared === "undecided") result = "undecided";
+    if (token === "different") return "different";
+    if (token === "undecided") result = "undecided";
   }
   return result;
 }
 
-export function comparePrivacyHeaders(a: HeaderValues, b: HeaderValues, control?: HeaderControl): HeaderComparison {
+export function comparePrivacyHeaders(a: HeaderValues, b: HeaderValues, control?: HeaderControl, clocks?: ComparisonClocks): HeaderComparison {
   let result: HeaderComparison = "same";
   for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
     const left = a[name], right = b[name];
@@ -112,7 +146,7 @@ export function comparePrivacyHeaders(a: HeaderValues, b: HeaderValues, control?
       if (left !== right) return "different";
       continue;
     }
-    const compared = compareValue(name, left, right, control?.[0][name], control?.[1][name]);
+    const compared = compareValue(name, left, right, control?.[0][name], control?.[1][name], clocks);
     if (compared === "different") return "different";
     if (compared === "undecided") result = "undecided";
   }

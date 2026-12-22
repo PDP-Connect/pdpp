@@ -847,16 +847,17 @@ function suiteOnlyReviewRows(rows: ReviewRows): ReviewRows {
 /**
  * What a signer reads: the words the kit files under `facets`, and then everything else each review shows about held data
  * and recipients. A qualifier that the kit files elsewhere, or does not file at all, is then in front of the signer too.
+ * The kit names the page parts, so the text says that it is not the whole page, and the question covers the rest.
  */
 function wordsAbout(reviews: readonly ReviewRows[], facets: readonly DisclosureFacet[]): string {
   const about = ({ facet }: DisclosureStatement) => facet !== undefined && facets.includes(facet);
   const lines = (rows: ReviewRows) => [...new Set(rows.map(({ text }) => text.trim()))].filter(Boolean).join("\n");
-  return reviews.map((rows, index) => [
+  return ["These are the parts of the page that the kit names. The page can have other parts.", ...reviews.map((rows, index) => [
     `Review ${index + 1} of ${reviews.length}:`,
     lines(rows.filter(about)),
     "The rest of what this review shows about held data and recipients:",
     lines(rows.filter((row) => !about(row))),
-  ].join("\n")).join("\n\n");
+  ].join("\n"))].join("\n\n");
 }
 
 /**
@@ -874,7 +875,7 @@ function recognisedWordingOutcome(
     ? readingPending({
         kind: "final review wording",
         text: wordsAbout(words.reviews, words.facets),
-        asks: `whether these words state ${topic}`,
+        asks: `whether these words state ${topic}, and whether no other part of the page qualifies or contradicts them`,
       })
     : reviewWordingOutcome(wording, topic, source);
 }

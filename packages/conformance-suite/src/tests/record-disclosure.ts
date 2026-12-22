@@ -8,7 +8,7 @@ import { judgeCapturedOwnerScope } from "../harness/resource-read-provenance.ts"
 import { withReferenceReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
 function ownerReferenceRecord(testCase: ConformanceCase): ConformanceCase {
@@ -117,11 +117,10 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
       }
       const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld, words } = transaction.disclosure;
-      if (words && !(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
-        return notRun(reason.input(INPUT.review("owner-review-wording"),
-          "The review shows words about the record's identifiers that the kit's patterns do not match, so a person has to read them."));
+      if (words === "") {
+        return notRun(reason.control("owner-review", "The kit's page parts envelopeIdentifiers and envelopeStatement, found on the review: neither was, so nothing says what the page shows about the envelope."));
       }
-      if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
+      if (words === undefined && !(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
         return fail(
           "Owner review omitted the fixture record identifier or its availability outside the data projection."
         );
@@ -130,7 +129,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       if (approved.outcome !== "issued" || !approved.grantedStreams.includes(fixture.restrictedStream)) {
         return fail("The accepted envelope was not included in the control grant.");
       }
-      // Patterns from the kit's author found the words; what the words say is a person's reading.
+      // The kit names where the words are; what they say is a person's reading, whether or not the kit's patterns match.
       return words === undefined
         ? pass()
         : caseReading([{
