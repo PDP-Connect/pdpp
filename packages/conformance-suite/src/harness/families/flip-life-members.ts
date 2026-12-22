@@ -120,7 +120,9 @@ export function clientRoster(run: KitRun, fixtureSerial = 0) {
       if (known !== undefined) {
         return known;
       }
-      if (label.startsWith(DEDICATED_CLIENT_PREFIX)) {
+      // A kit that registers no short-lived client gives that label a client of its own, never the kit's `client`: the
+      // cases read its grants as those of another client.
+      if (label.startsWith(DEDICATED_CLIENT_PREFIX) || label === EXPIRY_CLIENT_ID) {
         // A run that registers its clients by document gives the case a client of its own, so its whole-app ending holds only its own grants.
         if (declared.some((client) => client.name === "client2" && client.registration === "metadata-document")) {
           const own = `${PRIVATE_CLIENT_PREFIX}${label}#${fixtureSerial}`;
@@ -216,10 +218,17 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
     const stream = castStream();
     const asked = Date.now();
+    const routes = run.parameters.routes ?? {};
+    // A product whose owner chooses the ending gives the grant exactly the ending the case asked for.
+    const ownerEnding =
+      options.expiresAt !== undefined && Number.isFinite(options.expiresAt) && [routes.reviewRead, routes.reviewDecision].some((route) => route !== undefined && carries(route, "ownerExpiresAt"))
+        ? new Date(options.expiresAt).toISOString()
+        : undefined;
     const issued = await (otherOwner && parts.issueOtherOwnerGrant ? parts.issueOtherOwnerGrant : parts.issueGrant)({
       streams: [{ name: stream.name, fields: options.fields ?? stream.fields }],
       ...(asking !== "client" && { client: asking }),
       ...(owner !== undefined && { owner }),
+      ...(ownerEnding !== undefined && { ownerExpiresAt: ownerEnding }),
       ...(options.accessMode && { accessMode: options.accessMode }),
       ...(options.retentionDays !== undefined && { retention: { maxDuration: `P${options.retentionDays}D`, onExpiry: "delete" as const } }),
     }).catch(async (error: unknown) => {

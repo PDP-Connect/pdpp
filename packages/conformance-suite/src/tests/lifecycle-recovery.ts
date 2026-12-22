@@ -74,7 +74,7 @@ const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompar
  * registered reason code. Never a grant, client, owner, session or product prose, so the next live round can
  * tell "issue returned no grant" apart from "the kit declared no such control" without leaking fixture data.
  */
-export type ContrastMissing = "issue returned no grant" | `control stop ${string}`;
+export type ContrastMissing = "issue returned no grant" | "issued to the same client" | `control stop ${string}`;
 
 /** Missing independently observed ownership contrasts cannot establish the entire record. */
 export function missingRecoveryOwnershipEvidence(
@@ -182,7 +182,9 @@ const requestShapes = lifecycleCase(
     // The expiry client is a different client of this server, so its grant is a foreign-client shape.
     const otherClientIssue = await issueIfProvided(fixture, { client: REAL_EXPIRY_CLIENT, ownerId: OWNER });
     const otherOwnerIssue = await issueIfProvided(fixture, { ownerId: "distinct-fixture-owner" });
-    const otherClient = otherClientIssue.grant;
+    // A grant the server issued to the same client is no foreign grant: that shape stays unconstructed.
+    const sameClient = otherClientIssue.grant?.clientId === pair[0].clientId;
+    const otherClient = sameClient ? null : otherClientIssue.grant;
     const otherOwner = otherOwnerIssue.grant;
     const [live, ended] = pair;
     const control = await decidingRun(() => probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]));
@@ -236,7 +238,7 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
-    const coverage = missingRecoveryOwnershipEvidence(otherClientIssue.missing, otherOwnerIssue.missing,
+    const coverage = missingRecoveryOwnershipEvidence(sameClient ? "issued to the same client" : otherClientIssue.missing, otherOwnerIssue.missing,
       [...otherClientIssue.evidence, ...otherOwnerIssue.evidence]);
     if (coverage) return coverage;
     return noDecision

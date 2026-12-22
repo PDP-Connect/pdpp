@@ -75,6 +75,12 @@ describe("the clients a lifecycle fixture names by label", () => {
     assert.equal(clientRoster(withClients("client")).clientFor("dedicated-app-ending"), undefined);
   });
 
+  it("never gives the short-lived label the kit's own client: another client, or none", () => {
+    assert.equal(clientRoster(withClients("client", "client2"), 1).clientFor("lifecycle_expiry"), "private:lifecycle_expiry#1");
+    assert.equal(clientRoster(preregistered()).clientFor("lifecycle_expiry"), "client2");
+    assert.equal(clientRoster(withClients("client")).clientFor("lifecycle_expiry"), undefined);
+  });
+
   it("has no second client to give when the kit declares none (broken twin)", () => {
     const roster = clientRoster(withClients("client"));
     assert.equal(roster.clientFor("fixture-a"), "client");
@@ -98,7 +104,7 @@ describe("a second client's grant", () => {
     tokenResponseBody: { access_token: `at-${clientId}`, refresh_token: `rt-${clientId}`, expires_in: 3600, authorization_details: [{ grant: { grant_id: `grt-${clientId}`, client: { client_id: clientId } } }] },
   });
 
-  async function fixture(clients: readonly ("client" | "client2")[]) {
+  async function fixture(clients: readonly ("client" | "client2")[], more: KitRun["parameters"]["routes"] = {}) {
     const asked: GrantRequest[] = [];
     const revoked: string[] = [];
     const server = createServer((incoming, outgoing) => {
@@ -120,7 +126,7 @@ describe("a second client's grant", () => {
     const base = runFor(origin);
     const run: KitRun = {
       ...base,
-      parameters: { ...base.parameters, clients: clients.map(hosted), routes: { ...base.parameters.routes, grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" } } },
+      parameters: { ...base.parameters, clients: clients.map(hosted), routes: { ...base.parameters.routes, ...more, grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" } } },
     };
     const members = lifecycleMembersFromRoutes({
       run,
@@ -142,6 +148,21 @@ describe("a second client's grant", () => {
       assert.deepEqual([a?.clientId, b?.clientId], ["doc-first", "doc-second"]);
     } finally {
       await p.close();
+    }
+  });
+
+  it("carries the ending a case asks for only when a route takes the owner's ending", async () => {
+    const expiresAt = Date.parse("2030-01-02T03:04:05.000Z");
+    const review = { method: "POST", url: "{as}/review", as: "owner", body: { expires_at: "{ownerExpiresAt?}" } } as const;
+    for (const [routes, sent] of [[{ reviewRead: review }, "2030-01-02T03:04:05.000Z"], [{}, undefined]] as const) {
+      const p = await fixture(["client"], routes);
+      try {
+        // The stand-in's grant names no ending, so the case stops after the request.
+        await assert.rejects(Promise.resolve(p.members.issue?.({ expiresAt })), CaseStop);
+        assert.equal(p.asked[0]?.ownerExpiresAt, sent);
+      } finally {
+        await p.close();
+      }
     }
   });
 

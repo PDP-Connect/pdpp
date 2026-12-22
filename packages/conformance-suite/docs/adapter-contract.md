@@ -461,8 +461,9 @@ returns `clientId` and `clientSecret`; the suite keeps the secret in memory only
 A case that waits for a grant to end names a short-lived client, `expiry`: `type` `public`, `registration` `preregistered`,
 and the `clientId` `lifecycle_expiry`, which the product registers with a grant lifetime of a few real seconds (about 20).
 The suite makes the grant as that client on the same flow routes as `client`; the ending the product answers is the
-deadline, and the ending the case asked for is a lower bound. A kit with no `expiry` entry leaves those cases `not-run`
-on `lifecycleDeployment.issue.identity`.
+deadline, and the ending the case asked for is a lower bound. A product whose owner chooses the ending at approval needs no
+such client: its `reviewRead` or `reviewDecision` route carries `{ownerExpiresAt?}`, and the grant ends when the case asked.
+A kit with neither leaves those cases `not-run` on `lifecycleDeployment.issue.lifetimes`.
 
 A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
 third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`

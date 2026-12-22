@@ -165,8 +165,9 @@ export function approvalMembersOver(parts: {
   const { run, tokenExchange } = parts;
   const reviews = new Map<string, RouteReply>();
 
-  const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
+  const stage = async (wanted: GrantRequest, given?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
     const asked = requestOf(wanted);
+    const values = wanted.ownerExpiresAt === undefined ? given : { ...given, ownerExpiresAt: wanted.ownerExpiresAt };
     const client = await parts.client(wanted.client);
     const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }), ...(wanted.owner !== undefined && { owner: wanted.owner }) });
     reviews.set(staged.sessionId, staged.read);

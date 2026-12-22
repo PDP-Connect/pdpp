@@ -1187,6 +1187,11 @@ export interface GrantRequest {
    * A target that cannot approve as the named owner says so and issues no grant.
    */
   readonly owner?: "owner" | "secondOwner";
+  /**
+   * The ending the owner chooses at approval (RFC 3339), for a case that waits for a grant to end. Set only when the kit's
+   * review or decision route carries `{ownerExpiresAt}`.
+   */
+  readonly ownerExpiresAt?: string;
   readonly accessMode?: "single_use" | "continuous" | "recurring";
   /**
    * Client-authored, non-enforceable statements about THIS authorization
