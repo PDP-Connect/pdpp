@@ -12,7 +12,7 @@ const opened = { outcome, arrivedBefore: 1, callback: { redirectUri, state: "thi
 const callback = new URL(`${redirectUri}?state=this-review&error=access_denied`);
 const older = new URL(`${redirectUri}?state=other-review&error=access_denied`);
 function journey(arrivalLog: URL[], ownerPage: () => Promise<unknown>) {
-  return { arrivalLog, ownerPage, queue: Promise.resolve(), decideOpenReview: AuthorizationJourney.prototype.decideOpenReview } as unknown as AuthorizationJourney;
+  return { arrivalLog, ownerPage, queue: Promise.resolve(), stagedReviews: new WeakMap(), decideOpenReview: AuthorizationJourney.prototype.decideOpenReview } as unknown as AuthorizationJourney;
 }
 
 test("an opted-in ineligible review returns its exact pre-decision browser callback without a click", async () => {

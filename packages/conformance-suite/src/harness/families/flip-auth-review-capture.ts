@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
+import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { AuthorizationReview } from "./authorization.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
@@ -133,7 +134,8 @@ export async function readOpenReview(
   /** The source the request named, as the product knows it: the owner credential for the review route is for that source. */
   sourceAlias?: string,
   /** The owner's narrowing as the review route reads it (`{ownerReviewQuery}`), when the owner narrows before approving. */
-  ownerReviewQuery?: string
+  ownerReviewQuery?: string,
+  finalChoice?: { readonly values: Readonly<Record<string, unknown>>; readonly originalSession?: string },
 ) {
   // The display may redirect while loading. Its named regions belong to the page the task began on, not
   // to another page that happened to be open when the owner runner stopped. The full captured address
@@ -151,10 +153,19 @@ export async function readOpenReview(
     const region = regions?.[key];
     return region?.found ? text(region.text) : undefined;
   };
-  const sessionId = await sessionOfPage(run, owner, outcome.url);
+  const detected = await sessionOfPage(run, owner, outcome.url);
+  if (finalChoice?.originalSession !== undefined && detected !== undefined && detected !== finalChoice.originalSession) {
+    throw stop.control("owner-review", "The final-review page named a different pending owner session.");
+  }
+  const sessionId = detected ?? finalChoice?.originalSession;
   const route = run.parameters.routes?.reviewRead;
+  if (finalChoice !== undefined && (sessionId === undefined || route === undefined)) {
+    throw stop.control("owner-review", "A reviewRead route on the pending session is needed for the final-review page.");
+  }
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
-  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
+  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, {
+    ...baseValues(run), ...finalChoice?.values, sessionId, ...(sourceAlias !== undefined && { sourceAlias }),
+  }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
   // The declaration's name as the review bound it (identity, exact string, chosen language): the review's display values.
   const boundName = Array.isArray(returned.displayValues)
@@ -167,7 +178,7 @@ export async function readOpenReview(
   // The page is read before the owner narrows, so it draws the request's own terms; the review the owner approves is the one
   // the product's review route states for the narrowing (the signed adapter read it there). Its streams are the narrowed ones.
   const narrowedRead =
-    ownerReviewQuery !== undefined && ownerReviewQuery !== "" && sessionId !== undefined && route !== undefined && JSON.stringify(route).includes("{ownerReviewQuery}")
+    finalChoice === undefined && ownerReviewQuery !== undefined && ownerReviewQuery !== "" && sessionId !== undefined && route !== undefined && JSON.stringify(route).includes("{ownerReviewQuery}")
       ? await callRoute(route, { ...baseValues(run), sessionId, ownerReviewQuery, ...(sourceAlias !== undefined && { sourceAlias }) }, context)
       : undefined;
   const narrowed = narrowedRead?.reply.status === 200 ? reviewTermsOf({ ...returned, ...narrowedRead.returned }) : null;

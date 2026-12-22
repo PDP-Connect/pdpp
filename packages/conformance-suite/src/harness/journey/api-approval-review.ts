@@ -100,10 +100,10 @@ function retainedTermsOf(row: Record<string, unknown>): AuthorizationReviewTerms
  * The case values that carry the owner's choice, or the stop that names the choice the routes cannot carry. The control
  * names are the ones the page flow stops with, so a product with neither keeps the same reason.
  */
-export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice | undefined): Readonly<Record<string, unknown>> {
+export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice | undefined, alreadyChosenOnPage = false): Readonly<Record<string, unknown>> {
   if (choice === undefined) return {};
   const { reviewRead, reviewDecision } = run.parameters.routes ?? {};
-  const carried = (...names: string[]) => names.some((name) => routeCarries(reviewRead, name) || routeCarries(reviewDecision, name));
+  const carried = (...names: string[]) => alreadyChosenOnPage || names.some((name) => routeCarries(reviewRead, name) || routeCarries(reviewDecision, name));
   const values: Record<string, unknown> = {};
   if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
     // A representative decides on the same route, sent as the grantor (route rules); one the kit gives no identity cannot.

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 import Ajv from "ajv/dist/2020.js";
+import { finalReviewMarkerError } from "../harness/browser/final-review-marker.ts";
 import { PROBES_WRITTEN } from "./absence-3.ts";
 import { type Discovery, reviewContract3 } from "./intake-3.ts";
 import { RETURN_NAMES } from "./origin.ts";
@@ -157,6 +158,15 @@ export function intake(input: IntakeInput): Contract {
   }
   const version = contract === V3 ? 3 : 2;
   const cwd = resolve(input.launcherCwd ?? dirname(resolve(input.parametersFile)));
+  if (version === 3 && Array.isArray(parameters.value.pages)) {
+    parameters.value.pages.forEach((candidate: unknown, index: number) => {
+      if (typeof candidate !== "object" || candidate === null) return;
+      const page = candidate as { readonly task?: unknown; readonly commands?: unknown };
+      if (!Array.isArray(page.commands)) return;
+      const problem = finalReviewMarkerError(page.task, page.commands);
+      if (problem !== undefined) reasons.push(`parameters.pages[${index}].commands: ${problem}`);
+    });
+  }
   validate(`adapter-declaration-${version}.schema.json`, declaration.value, "declaration", reasons);
   validate(`adapter-parameters-${version}.schema.json`, parameters.value, "parameters", reasons);
   const typed = parameters.value as unknown as Parameters;

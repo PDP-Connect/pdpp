@@ -2704,6 +2704,29 @@
                 }
               }
             }
+          },
+          {
+            "properties": {
+              "commands": {
+                "contains": { "$ref": "#/$defs/finalReviewCommand" },
+                "minContains": 0,
+                "maxContains": 1
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "commands": {
+                  "contains": { "$ref": "#/$defs/finalReviewCommand" }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "task": { "enum": ["narrow", "set-expiry", "set-language"] }
+              }
+            }
           }
         ]
       },
@@ -4406,7 +4429,7 @@
       }
     },
     "pageCommand": {
-      "description": "[\"text\", by, selector, value] | [\"click\", by, selector] | [\"wait\", by, selector, seconds?] | [\"check\" | \"uncheck\", by, selector, \"if-offered\"?] | [\"each\", list, name, commands]. by is id, css or xpath. A text value is exactly one suite case value.",
+      "description": "A page command, including [\"final-review\"] in an owner-choice task. A text value is exactly one suite case value.",
       "oneOf": [
         {
           "$ref": "#/$defs/textCommand"
@@ -4428,7 +4451,19 @@
         },
         {
           "$ref": "#/$defs/offeredCommand"
+        },
+        {
+          "$ref": "#/$defs/finalReviewCommand"
         }
+      ]
+    },
+    "finalReviewCommand": {
+      "description": "[\"final-review\"]: pause an owner-choice task to read the final review before resuming it for approval.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "prefixItems": [
+        { "const": "final-review" }
       ]
     },
     "offeredCommand": {

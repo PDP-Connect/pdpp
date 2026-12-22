@@ -19,7 +19,8 @@ import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts"
 import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
-import { narrowingByKind, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
+import { narrowingByKind, ownerChoiceValues, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
+import { containsFinalReviewMarker } from "../browser/final-review-marker.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
@@ -278,7 +279,20 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
     const picks = picked.length > 0 ? picked : undefined;
     const open = () => journey.openReview(location, picks, expected);
-    const opened = kit === undefined ? await open() : await openRecovering(kit, open);
+    const initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    let opened = initial;
+    let finalChoice: { readonly values: Readonly<Record<string, unknown>>; readonly originalSession?: string } | undefined;
+    if (kit && choice && initial.outcome.kind === "awaiting-decision" && plan && !isUnplayable(plan) &&
+        kit.parameters.pages?.some(({ task, commands }) => task === plan.decision && containsFinalReviewMarker(commands))) {
+      if (!readsOpenReview(kit)) {
+        throw stop.control(`owner-review.${plan.decision}`, "The final-review command requires reviewRead and the pending reviewEntry address.");
+      }
+      const originalSession = await sessionOfPage(kit, journey, initial.outcome.url);
+      opened = await journey.stageFinalReview(initial, plan.decision, plan.choice);
+      if (opened !== initial) {
+        finalChoice = { values: ownerChoiceValues(kit, choice, true), ...(originalSession !== undefined && { originalSession }) };
+      }
+    }
     if (opened.outcome.kind === "returned") {
       const arrival = opened.arrival;
       if (arrival === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
@@ -297,7 +311,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       if (refusal !== undefined) {
         throw new OwnerPageRefusal("authorization.review", refusal);
       }
-      throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
+      throw stop.control(
+        finalChoice && plan && !isUnplayable(plan) ? `owner-review.${plan.decision}` : "owner-review",
+        `The product's own pages did not open the owner's review: ${opened.outcome.reason}`
+      );
     }
     const shown = opened.outcome.captures.at(-1)?.html;
     // The statements the kit's `show` task captured from the final review, when the kit named where they are.
@@ -308,12 +325,20 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured, disclosureTemplate);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource, choice?.streams !== undefined && Object.keys(choice.streams).length > 0 ? ownerReviewQuery(choice.streams) : undefined) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(
+      kit, journey, opened.outcome,
+      sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource,
+      choice?.streams !== undefined && Object.keys(choice.streams).length > 0 ? ownerReviewQuery(choice.streams) : undefined,
+      finalChoice,
+    ) : undefined;
     const digest = read?.revision;
     if (read?.refusal !== undefined) {
       // The review the owner was refused: the owner's only offered action is to decline it, on the session this page opened.
       refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
       throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
+    }
+    if (finalChoice && !digest) {
+      throw stop.control("owner-review", "The final-review command needs reviewRead to return the final review's revision.");
     }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
@@ -394,7 +419,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
             ? await callRoute(
                 decideByRoute,
-                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+                { ...baseValues(kit), ...finalChoice?.values, sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
                 routeContext(kit, await journey.signedInOwner())
               )
             : undefined;
@@ -404,10 +429,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
+        if (finalChoice && revision !== undefined && revision !== digest) {
+          throw stop.control("owner-review", "The final-review decision needs reviewDecision to carry a different revision.");
+        }
         // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
         // (the product's own page need not have a control for every stream, field or window).
         const narrows = narrowsOnRoute;
-        if (decision === "approve" && narrows && choice?.streams && kit && read && decideByRoute && routeCarries(decideByRoute, "ownerNarrowing") && read.sessionId !== undefined && digest !== undefined) {
+        if (!finalChoice && decision === "approve" && narrows && choice?.streams && kit && read && decideByRoute && routeCarries(decideByRoute, "ownerNarrowing") && read.sessionId !== undefined && digest !== undefined) {
           const routed = await callRoute(
             decideByRoute,
             { ...baseValues(kit), sessionId: read.sessionId, decision: "approve", reviewDigest: digest, ownerNarrowing: narrowingByKind(choice.streams), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
@@ -422,9 +450,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
         }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
-        const taking = decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
+        const taking = !finalChoice && decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
-        if (played.arrival === undefined && taking === undefined && kit && pageOfferedNoDecision(played.outcome)) {
+        if (!finalChoice && played.arrival === undefined && taking === undefined && kit && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
           // The session is the one the review read named, or the one the page's own addresses name now.
           const sessionId = read?.sessionId ?? (opened.outcome.kind === "awaiting-decision" ? await sessionOfPage(kit, journey, opened.outcome.url).catch(() => undefined) : undefined);

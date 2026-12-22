@@ -10,9 +10,11 @@
 
 import { publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
+import { containsFinalReviewMarker, finalReviewMarkerError } from "./final-review-marker.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
 export type PageCommand =
+  | readonly ["final-review"]
   | readonly ["text", string, string, string]
   /** `if-offered` as a fourth member leaves the click out when the page has no such control (a "show" button the page has already pressed for the owner). */
   | readonly ["click", string, string, ...string[]]
@@ -474,6 +476,8 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   }
 }
 
+type DecisionWitness = string | { readonly url: string; readonly documentEpoch: number };
+
 async function runCommand(
   page: BrowserPage,
   command: PageCommand,
@@ -481,12 +485,13 @@ async function runCommand(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion>,
   settled = false,
-  beforeClick?: () => Promise<string>
+  beforeClick?: () => Promise<DecisionWitness>
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
     return;
   }
+  if (command[0] === "final-review") throw new SuiteStepError("An unsplit final-review marker cannot run as a page command.");
   if (command[0] === "capture") {
     const selector = fillSelector(command[2], values);
     // A region of one stream's row is read once the review names its streams, not on the task's first pass.
@@ -593,9 +598,11 @@ async function runCommand(
       await page.evaluate(`${find}.click()`);
       return;
     }
-    const witnessedUrl = await beforeClick();
+    const witnessed = await beforeClick();
+    const witnessedUrl = typeof witnessed === "string" ? witnessed : witnessed.url;
+    const sameDocument = typeof witnessed === "string" ? "true" : `performance.timeOrigin === ${JSON.stringify(witnessed.documentEpoch)}`;
     const clicked = await page.evaluate<boolean>(`(() => {
-      if (window.location.href !== ${JSON.stringify(witnessedUrl)} || !(${find})) return false;
+      if (window.location.href !== ${JSON.stringify(witnessedUrl)} || !(${sameDocument}) || !(${find})) return false;
       ${find}.click();
       return true;
     })()`);
@@ -617,9 +624,13 @@ export async function runCommands(
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion> = {},
-  beforeFinalClick?: () => Promise<string>,
+  beforeFinalClick?: () => Promise<DecisionWitness>,
   decisionReturned?: () => boolean,
 ): Promise<void> {
+  // An unsplit script must never play any part of a choice marked for a separate final review.
+  if (containsFinalReviewMarker(commands)) {
+    throw new SuiteStepError("A final-review marker requires a separate final review before running this task.");
+  }
   let settled = false;
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
@@ -629,7 +640,7 @@ export async function runCommands(
     if (decisionReturned?.()) throw new SuiteStepError("The product returned before the final approval control was observed.");
   };
   for (const [index, command] of commands.entries()) {
-    if (final >= 0 && index <= final) assertPending();
+    if (decisionReturned && (final < 0 || index <= final)) assertPending();
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
       const origin = originOf(url);
@@ -834,6 +845,110 @@ async function playOwnerInner(options: {
     : stuck(await page.url().catch(() => ""), "The pages used up the task limit.");
 }
 
+/** Stage a declared choice without approving it, keeping a one-use continuation on the page that was shown. */
+export async function stageOwnerFinalReview(
+  options: Omit<Parameters<typeof playOwnerInner>[0], "decision" | "startUrl" | "decisionEvidence">,
+  choiceTask: PageDecision,
+): Promise<{ readonly outcome: OwnerOutcome; readonly assertCurrent?: () => Promise<void>; readonly resume?: () => Promise<OwnerOutcome> } | undefined> {
+  const { page, origins, returned, script, secrets, values } = options;
+  const url = await page.url();
+  const task = script.find(({ task, commands }) => task === choiceTask && containsFinalReviewMarker(commands));
+  if (!task) return undefined;
+  const mark = task.commands.findIndex(([action]) => action === "final-review");
+  const message = (why: string) => `The "${choiceTask}" task did not complete its final-review command: ${why}`;
+  const record = async () => {
+    const here = await page.url().catch(() => "");
+    return { captures: [], finalOrigin: originOf(here), ran: [] };
+  };
+  const stuck = async (why: string): Promise<OwnerOutcome> =>
+    ({ kind: "stuck", url: await page.url().catch(() => url), reason: message(why), ...(await record()) });
+  const returnedOutcome = async (): Promise<OwnerOutcome> => ({ kind: "returned", ...(await record()) });
+  const problem = finalReviewMarkerError(task.task, task.commands);
+  if (problem !== undefined) return { outcome: await stuck(problem) };
+  if (!addressMatches(fill(task.match, undefined, values), url)) {
+    return { outcome: await stuck("its marked task did not match the current owner page") };
+  }
+  if (!onDeclared(url, origins)) return { outcome: await stuck("the review was not on a declared origin") };
+  if (returned()) return { outcome: await returnedOutcome() };
+
+  const watched = async (commands: readonly PageCommand[], beforeLastClick?: () => Promise<DecisionWitness>) => {
+    const { watchWrites } = await import("./flip-pages-owner-browser.ts");
+    const watch = watchWrites(page, origins);
+    try {
+      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned);
+    } finally {
+      await watch.settle().catch(() => undefined);
+      watch.stop();
+    }
+  };
+
+  try {
+    const lists = ownerLists(options.lists);
+    const beforePart = task.commands.slice(0, mark);
+    const before = expandCommands(beforePart, lists);
+    const after = expandCommands(task.commands.slice(mark + 1), lists);
+    const allow = after.at(-1);
+    if (allow?.[0] !== "click" || allow[3] === "if-offered" ||
+        after.slice(0, -1).some(([action]) => action !== "wait" && action !== "offered")) {
+      return { outcome: await stuck("a final required approval click, with no further edits, must follow the marker") };
+    }
+    if (beforePart.some((command) => typesMore(command) || command[0] === "capture" || command[0] === "capture-render" ||
+        (command[0] === "each" && command[3].some(([action]) => action === "capture" || action === "capture-render")))) {
+      return { outcome: await stuck("the choice prefix may carry only the owner's declared choice, not display captures") };
+    }
+    await watched(before);
+    if (!before.every(startsNoNavigation) && !returned()) await page.waitForLoad();
+    if (returned()) return { outcome: await returnedOutcome() };
+    const displayEpoch = await page.evaluate<number>("performance.timeOrigin");
+    const shown = await playOwner({ ...options, decision: "none", script: script.filter(({ task }) => task === "show") });
+    if (shown.kind === "returned") return { outcome: shown };
+    if (shown.kind !== "awaiting-decision" || shown.ran.at(-1)?.task !== "show") {
+      return { outcome: await stuck(shown.kind === "stuck" ? shown.reason : "the final page did not run the show task") };
+    }
+    const showCaptures = shown.captures.slice(-2);
+    if (showCaptures.length !== 2 || showCaptures.some((capture) => capture.task !== "show" || capture.url !== shown.url)) {
+      return { outcome: await stuck("the final page moved while its terms were shown") };
+    }
+    const finalUrl = shown.url;
+    const session = await page.cookieHeader(finalUrl);
+    const documentEpoch = await page.evaluate<number>("performance.timeOrigin");
+    if (!Number.isFinite(documentEpoch) || documentEpoch !== displayEpoch) return { outcome: await stuck("the final document changed or its identity was unavailable") };
+    let used = false;
+    const assertCurrent = async (): Promise<void> => {
+      if (used || returned() || await page.url() !== finalUrl || await page.cookieHeader(finalUrl) !== session ||
+          await page.evaluate<number>("performance.timeOrigin") !== documentEpoch || await page.url() !== finalUrl || returned()) {
+        throw new SuiteStepError("The final review is no longer open on the owner's original page and session.");
+      }
+    };
+    return {
+      outcome: {
+        ...shown,
+        ran: [{ address: addressOf(url), task: choiceTask, commands: before }, ...shown.ran],
+      },
+      assertCurrent,
+      resume: async () => {
+        try {
+          await assertCurrent();
+          await watched(after, async () => {
+            await assertCurrent();
+            used = true;
+            return { url: finalUrl, documentEpoch };
+          });
+          const deadline = Date.now() + DECISION_WAIT_MS;
+          while (!returned() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+          return returned() ? returnedOutcome() : stuck("the final approval did not return to the registered client");
+        } catch (error) {
+          return stuck(publishedFailure(error));
+        } finally {
+          used = true;
+        }
+      },
+    };
+  } catch (error) {
+    return { outcome: returned() ? await returnedOutcome() : await stuck(publishedFailure(error)) };
+  }
+}
+
 /**
  * Sign the owner in on the product's own sign-in page and stop there. A product whose owner routes need the owner's
  * signed-in session as well as a bearer is then reached with that session (see `AuthorizationJourney.ownerSession`).
@@ -880,8 +995,11 @@ export async function signInOwner(options: {
   if (!onDeclared(ended, origins)) {
     return result(false, "The sign-in ended outside the origins the product declared.");
   }
-  const [, by, selector] = task.commands[0] as PageCommand;
-  const stillAsking = await page.evaluate<boolean>(`${finder(by, selector as string)} !== null`).catch(() => false);
+  const first = task.commands[0];
+  if (first === undefined || first[1] === undefined || typeof first[2] !== "string") {
+    return result(false, "The sign-in task does not name a usable sign-in field.");
+  }
+  const stillAsking = await page.evaluate<boolean>(`${finder(first[1], first[2])} !== null`).catch(() => false);
   if (stillAsking) {
     return result(false, "The sign-in page still asks for the owner's sign-in.");
   }

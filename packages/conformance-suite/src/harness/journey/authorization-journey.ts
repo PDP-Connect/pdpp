@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
 import { carriedAddresses } from "../browser/request-log.ts";
 import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type FinalDecisionPage, type PageDecision, type PageLists, type RanTask, playOwner } from "../browser/owner-pages.ts";
+import { stageOwnerFinalReview } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
@@ -192,6 +193,11 @@ export async function listenOnCallbackPort(listener: Server, callback: string | 
 export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
+  private lastOpenedReview: OpenedReview | undefined;
+  private readonly stagedReviews = new WeakMap<OpenedReview, {
+    readonly assertCurrent: () => Promise<void>;
+    readonly resume: () => Promise<OwnerOutcome>;
+  }>();
   private readonly arrivalLog: URL[];
   private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
   private readonly listener: Server;
@@ -447,7 +453,39 @@ export class AuthorizationJourney {
       const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice);
       const arrivalUrl = arrival();
       if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
-      return { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
+      const opened = { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
+      this.lastOpenedReview = opened;
+      return opened;
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Continue the current review up to its marker, not to approval. No marker means no change. */
+  stageFinalReview(opened: OpenedReview, task: PageDecision, choice: OwnerPageChoice): Promise<OpenedReview> {
+    const next = this.queue.then(async () => {
+      if (opened.outcome.kind !== "awaiting-decision") return opened;
+      if (this.lastOpenedReview !== opened || (await (await this.ownerPage()).url()) !== opened.outcome.url) {
+        throw stop.control(`owner-review.${task}`, "The original owner page was no longer open before the final-review command.");
+      }
+      const arrival = () => this.callbackSince(opened.arrivedBefore, opened.callback);
+      const staged = await this.withOwnerPlayback(() => arrival() !== undefined, choice, (options) => stageOwnerFinalReview(options, task));
+      if (staged === undefined) return opened;
+      const received = arrival();
+      if (received !== undefined) recordProductExchange({ method: "GET", url: received.href, status: 200 });
+      const original = opened.outcome;
+      const outcome = {
+        ...staged.outcome,
+        captures: [...original.captures, ...staged.outcome.captures],
+        ran: [
+          ...original.ran.map((entry) => entry.task === "show" ? { ...entry, task: "initial-review" } : entry),
+          ...staged.outcome.ran,
+        ],
+      };
+      const reviewed = { ...opened, outcome, ...(received && { arrival: received.searchParams, arrivalUrl: received.href }) };
+      if (staged.assertCurrent && staged.resume) this.stagedReviews.set(reviewed, { assertCurrent: staged.assertCurrent, resume: staged.resume });
+      this.lastOpenedReview = reviewed;
+      return reviewed;
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -465,6 +503,14 @@ export class AuthorizationJourney {
     options?: { readonly observeProductReturn?: boolean }
   ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams; readonly arrivalUrl?: string; readonly beforeDecision?: true }> {
     const next = this.queue.then(async () => {
+      const staged = this.stagedReviews.get(opened);
+      if (staged) {
+        if (this.lastOpenedReview !== opened) throw stop.control("owner-review", "The final-review page no longer belongs to the current owner request.");
+        await staged.assertCurrent();
+        if (decision !== "approve" && decision !== "deny") {
+          throw stop.control("owner-review", "A final-review continuation accepts only approval or decline.");
+        }
+      }
       const expected = opened.callback;
       const alreadyReturned = () => {
         if (!expected) return undefined;
@@ -491,6 +537,7 @@ export class AuthorizationJourney {
       }
       const whileReading = alreadyReturned();
       if (whileReading) return whileReading;
+      if (staged && here !== reviewUrl) throw stop.control("owner-review", "The final-review page moved before the owner's decision.");
       // Do not reload a refused page with a potentially consumed request
       // URI or click a different transaction after the owner tab has moved.
       if (decision === "deny" && opened.outcome.kind === "stuck" && here !== opened.outcome.url) {
@@ -498,7 +545,17 @@ export class AuthorizationJourney {
       }
       const arrivedBefore = this.arrivalLog.length;
       const arrival = () => this.callbackSince(arrivedBefore, opened.callback);
-      const played = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, () => arrival() !== undefined, choice);
+      const played: OwnerOutcome = staged
+        ? decision === "approve"
+          ? await this.asOwner(() => staged.resume())
+          : await this.withOwnerPlayback(() => arrival() !== undefined, undefined, async (options) => {
+              await staged.assertCurrent();
+              return playOwner({ ...options, decision: "deny", script: options.script.filter(({ task }) => task === "deny") });
+            })
+        : await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, () => arrival() !== undefined, choice);
+      if (staged) {
+        this.lastOpenedReview = undefined;
+      }
       const arrivalUrl = arrival();
       // A decision that ended away from the product's pages with no accepted answer says what the callback did receive.
       const outcome = played.kind === "stuck" && arrivalUrl === undefined && opened.callback !== undefined && !declaredOrigins(this.run).has(played.finalOrigin)
@@ -516,9 +573,19 @@ export class AuthorizationJourney {
   }
 
   private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
+    return await this.withOwnerPlayback(returned, choice, (options) => playOwner({
+      ...options, decision,
+    }), startUrl);
+  }
+
+  private async withOwnerPlayback<T>(
+    returned: () => boolean,
+    choice: OwnerPageChoice | undefined,
+    play: (options: Omit<Parameters<typeof playOwner>[0], "decision" | "decisionEvidence">) => Promise<T>,
+    startUrl?: string,
+  ): Promise<T> {
     const owner = this.run.parameters.identities?.owner;
-    return await this.asOwner((page) => playOwner({
-      decision,
+    return await this.asOwner((page) => play({
       origins: declaredOrigins(this.run),
       page,
       returned,
