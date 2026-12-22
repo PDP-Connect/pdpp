@@ -66,7 +66,7 @@ export function capabilitiesOf(declaration: Json, parameters: KitParameters, rol
   const rs = roles.includes("resource-server");
   const owner = parameters.identities?.owner?.credential !== undefined;
   return {
-    separatedDeployment: declaration.topology === "separated",
+    separatedDeployment: declaration.topology === "separate" || declaration.topology === "separated",
     ownerTokens: owner,
     selfExport: owner && rs,
     incrementalSync: rs,

@@ -7,9 +7,14 @@
 // one service or two, and offers that as `verified-metadata` evidence, with the digest of the documents it read. The kit
 // states no evidence of its own: it supplies nothing the suite cannot read from the product.
 //
+// A product may serve both roles from one process on two ports. Its documents then show two origins, but Core line 90 calls
+// it one deployment. Where the suite runs on the product's machine it reads for itself which process listens on both, and
+// offers that as `observed-process` evidence.
+//
 // Nothing here widens what the kit may claim. Evidence is offered only when the documents show the state the kit declared;
 // a disagreement offers none, so the duties keep the reason they have.
 
+import { processListeningOnAll } from "../../run/fence.ts";
 import { rfc8414Document } from "../evidence-routes.ts";
 import { createHash } from "node:crypto";
 import type { TopologyDeclaration } from "../../requirements/applicability.ts";
@@ -88,6 +93,18 @@ async function readDocument(url: string, issuer?: string): Promise<unknown> {
   }
 }
 
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** The process that listens on both addresses of this machine, read twice. Undefined for any address elsewhere. */
+function oneProcess(issuer: string, resource: URL): { readonly pid: number; readonly start: number } | undefined {
+  const addresses = [URL.parse(issuer), resource];
+  const ports = addresses.map((url) => (url && LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined));
+  if (!ports.every((port) => port !== undefined)) return undefined;
+  const first = processListeningOnAll(ports);
+  const second = first && processListeningOnAll(ports);
+  return second && second.pid === first.pid && second.start === first.start ? first : undefined;
+}
+
 /** A checked discovery pair, independent of a kit's declared boolean. A mismatched pair shows nothing. */
 export async function observeBoundTopology(input: {
   readonly authorizationServerUrl: string;
@@ -107,6 +124,21 @@ export async function observeBoundTopology(input: {
   if (!resource || !rsDocument || resource.origin !== rsDocument.origin ||
       typeof issuer !== "string" || !named.includes(issuer)) return undefined;
   const state = observedState(authorizationServer, resourceServer, input.resourceServerUrl);
+  const process = named.every((entry) => entry === issuer) && state === "separated" ? oneProcess(issuer, resource) : undefined;
+  if (process) {
+    const seen = { "authorization-server": authorizationServer, "resource-server": resourceServer, process };
+    return {
+      state: "co-located",
+      evidence: [
+        {
+          kind: "observed-process",
+          source: `one process listens on both ${URL.parse(issuer)?.origin} and ${resource.origin}, and the resource server names no other authorization server (${input.resourceServerUrl} and ${input.authorizationServerUrl})`,
+          observedState: "co-located",
+          sha256: createHash("sha256").update(canonical(seen)).digest("hex"),
+        },
+      ],
+    };
+  }
   return topologyEvidenceFor(state, { ...input, authorizationServer, resourceServer });
 }
 

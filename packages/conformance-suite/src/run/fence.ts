@@ -259,6 +259,45 @@ function listeningInodes(ports: ReadonlySet<number>): Set<string> {
   return inodes;
 }
 
+/**
+ * The one process that holds the listening sockets of every one of these ports, as the machine shows it. Undefined when
+ * a port has no listener, when any port is held by more than one process, when two processes share the work, or when
+ * the process table cannot be read. Each port is read on its own, so a process that holds one of them proves nothing.
+ */
+export function processListeningOnAll(ports: readonly number[]): { readonly pid: number; readonly start: number } | undefined {
+  if (!HAS_PROC || ports.length === 0) return undefined;
+  const pids = readdirSync("/proc").map(Number).filter(Number.isInteger);
+  const held = new Map<number, ReadonlySet<string>>();
+  for (const pid of pids) {
+    const sockets = new Set<string>();
+    try {
+      for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+        try {
+          const target = readlinkSync(`/proc/${pid}/fd/${fd}`);
+          if (target.startsWith("socket:")) sockets.add(target);
+        } catch {
+          // Closed since the folder was read.
+        }
+      }
+    } catch {
+      // Another user's process, or already gone.
+    }
+    held.set(pid, sockets);
+  }
+  let only: number | undefined;
+  for (const port of new Set(ports)) {
+    const inodes = [...listeningInodes(new Set([port]))];
+    if (inodes.length === 0) return undefined;
+    // Every listening socket of the port must be seen in a process: an unseen holder could be a second one.
+    if (!inodes.every((inode) => [...held.values()].some((sockets) => sockets.has(inode)))) return undefined;
+    const holders = [...held].filter(([, sockets]) => inodes.some((inode) => sockets.has(inode))).map(([pid]) => pid);
+    if (holders.length !== 1 || (only !== undefined && holders[0] !== only)) return undefined;
+    only = holders[0];
+  }
+  const proc = only === undefined ? undefined : readProc(only);
+  return proc && proc.state !== "Z" && proc.state !== "X" ? { pid: proc.pid, start: proc.start } : undefined;
+}
+
 interface Ties {
   readonly holdsState: boolean;
   readonly listens: boolean;

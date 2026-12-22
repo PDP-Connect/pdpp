@@ -537,7 +537,7 @@ that hold records and so still lists a withdrawn stream whose records the produc
 
 `internalSubject` (`${NAME}`) names the launcher value holding the subject the product keeps the owner under, which the launcher computes outside the product; the cases that judge what a product's introspection says of a client or owner token compare it with that value, never with the answer itself.
 
-`localResourceResolution` (`{ "source": "..." }`) is the product's own statement that its resource server resolves resource tokens in process, beside a co-located authorization server, with `source` citing where. With it, the co-located local-resolution cases run against the product's introspection answers; there is no RS-to-AS exchange to capture. Without it, those cases stay Not run: the suite never infers in-process resolution from a kit route.
+`localResourceResolution` (`{ "source": "..." }`) is the product's own statement that its resource server resolves resource tokens within the same deployment as its authorization server, either by a local equivalent or by calling an introspection endpoint in that deployment. `source` cites where the product does it. With it, the co-located local-resolution cases run against the product's introspection answers; they do not establish that a separate-deployment exchange occurred. Without it, those cases stay Not run. The suite never infers local resolution from a kit route.
 
 `recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
 
@@ -1310,6 +1310,10 @@ product's two discovery documents and decides from them whether the servers are 
 authorization server but the issuer the authorization server states, on the origin the resource server states for itself) or
 two. When that equals the declared topology the declaration carries these documents as `verified-metadata` evidence, with
 their digest, and a duty Core states only for the other topology is not applicable on it; a disagreement offers no evidence.
+A product that serves both roles from one process on two loopback ports is one deployment (Core line 90), although its
+documents show two origins. When the resource server names no issuer but the product's own, the suite reads the process table
+of the machine it runs on; if one process holds both listening sockets, the declaration carries that reading as
+`observed-process` evidence for `co-located`. Two processes, an address elsewhere or an unreadable table offer nothing.
 The kit supplies no manifest of its own.
 
 A source shows where the product states its answer. It is not proof: the checks in section 7.1 are (D10).

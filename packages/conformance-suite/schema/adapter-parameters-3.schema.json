@@ -729,7 +729,7 @@
       ]
     },
     "localResourceResolution": {
-      "description": "The product's own statement that its resource server resolves resource tokens in process, beside a co-located authorization server, so no RS-to-AS introspection exchange exists to observe. `source` cites where the product does it. The suite never infers this from a kit route.",
+      "description": "The product's own statement that its resource server resolves resource tokens within the same deployment as its authorization server, whether by a local equivalent or by calling an introspection endpoint in that deployment. `source` cites where the product does it. The suite never infers this from a kit route.",
       "type": "object",
       "additionalProperties": false,
       "required": [

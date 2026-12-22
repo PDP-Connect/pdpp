@@ -368,7 +368,9 @@ export class HttpTargetAdapter implements TargetAdapter {
     });
     this.checkedDiscoveryTopology = topology;
     this.checkedDiscoveryUrl = authorizationServerUrl;
-    if (topology && topology.state === declaration.topology) this.applicability = { ...this.applicability, topology };
+    // The declaration's word for two servers is "separate" (adapter-declaration-3).
+    const declared = declaration.topology;
+    if (topology && topology.state === (declared === "separate" ? "separated" : declared)) this.applicability = { ...this.applicability, topology };
   }
 
   /**
@@ -1128,7 +1130,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const session = probed && kitRun ? await this.openJourney(kitRun).then((journey) => journey.ownerSession()).catch(() => undefined) : undefined;
     const extra = async () => {
       const observed = this.checkedDiscoveryTopology;
-      const entry = observed?.evidence.find((row) => row.kind === "verified-metadata");
+      const entry = observed?.evidence.find((row) => row.kind === "verified-metadata" || row.kind === "observed-process");
       if (!(observed && entry && this.checkedDiscoveryUrl)) return undefined;
       return {
         request: { credential: "none" as const, method: "GET" as const, url: this.checkedDiscoveryUrl },

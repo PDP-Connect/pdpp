@@ -13,8 +13,11 @@ import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { CoreCondition } from "./catalog.ts";
 
-/** Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list. */
-export const TOPOLOGY_EVIDENCE_KINDS = ["role-manifest", "verified-metadata"] as const;
+/**
+ * Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list.
+ * `observed-process` is the suite's own reading of the machine it runs on, so a declaration file may not carry it.
+ */
+export const TOPOLOGY_EVIDENCE_KINDS = ["role-manifest", "verified-metadata", "observed-process"] as const;
 export type TopologyEvidenceKind = (typeof TOPOLOGY_EVIDENCE_KINDS)[number];
 
 export interface TopologyEvidence {
@@ -346,7 +349,7 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
   }
   const evidence = topology.evidence.map((item): TopologyEvidence => {
     const entry = object(item);
-    if (!(entry && TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === entry.kind) && nonBlank(entry.source))) {
+    if (!(entry && (entry.kind === "role-manifest" || entry.kind === "verified-metadata") && nonBlank(entry.source))) {
       throw new Error("Topology evidence must be a role manifest or verified metadata, with its source.");
     }
     return {
