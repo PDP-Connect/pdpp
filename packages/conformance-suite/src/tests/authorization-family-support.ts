@@ -2514,7 +2514,9 @@ export async function observeDeferral(
       const wrong = result.responses.find((response) =>
         privateCallbackHasWrongError(response, probe.registeredRedirectUri ?? family.client.redirectUri, probe.state)
       );
-      if (wrong) {
+      // A server that also refuses the matched valid request may be refusing something both requests carry.
+      const matchedRefused = result.state.kind === "undecided" && control !== undefined && (await earlyOf(family, control)).hop === "refused";
+      if (wrong && !matchedRefused) {
         // A public unsupported-capability refusal is still possible unless a valid request established support.
         const unsettled = capability && (await capabilityUnsettled(family, probe.entry, label, capability));
         if (unsettled) {
