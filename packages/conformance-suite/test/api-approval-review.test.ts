@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
+import { claimBindingConditions } from "../src/tests/authorization-family-review.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { reviewBySession, reviewTermsOf } from "../src/harness/journey/api-approval-review.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -188,6 +189,26 @@ describe("the owner's review read from the product's own routes", () => {
       assert.equal(review.artifact, null);
       assert.equal(review.shown, null);
     }));
+
+  it("binds the claims the review states to the client it attributes them to", () => {
+    const stated = { streams: [{ name: "notes", fields: ["id"] }], accessMode: "continuous", clientId: "client-1" };
+    const artifact = reviewTermsOf({ ...stated, clientClaims: ["A promise."], claimAttribution: "Fixture client" });
+    assert.deepEqual([artifact?.clientClaims, artifact?.claimAttribution], [["A promise."], "Fixture client"]);
+    assert.equal(reviewTermsOf({ ...stated, claimAttribution: "Fixture client" })?.claimAttribution, undefined, "no claims, nothing to attribute");
+    const conditions = (attribution: string | undefined) =>
+      claimBindingConditions({
+        artifact: attribution === undefined ? reviewTermsOf({ ...stated, clientClaims: ["A promise."] }) : reviewTermsOf({ ...stated, clientClaims: ["A promise."], claimAttribution: attribution }),
+        changed: { artifact: reviewTermsOf({ ...stated, clientClaims: ["Another promise."] }), revision: "d-2" },
+        clientId: "client-1",
+        clientName: "Fixture client",
+        retained: null,
+        revision: "d-1",
+        sent: ["A promise."],
+      });
+    assert.ok(conditions("Fixture client").every(({ ok }) => ok === true));
+    assert.equal(conditions("Another client").find(({ name }) => name.endsWith("attribution"))?.ok, false);
+    assert.equal(conditions(undefined).find(({ name }) => name.endsWith("attribution"))?.ok, undefined);
+  });
 
   it("leaves out every term the kit does not map", () => {
     assert.deepEqual(reviewTermsOf({ streams: [{ name: "notes", fields: ["id"] }], accessMode: "single_use" }), {

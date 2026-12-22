@@ -4781,6 +4781,7 @@
               "clientDisplay",
               "requesterLabel",
               "clientClaims",
+              "claimAttribution",
               "redirectUri",
               "clientIds",
               "sourceIds",

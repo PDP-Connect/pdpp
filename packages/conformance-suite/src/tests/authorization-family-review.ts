@@ -1171,6 +1171,10 @@ export function claimsAbsentFrom(name: string, grant: unknown, sent: readonly st
   };
 }
 
+/** Who the approval artifact attributes the client's claims to; undefined when the artifact states no attribution. */
+const artifactClaimAttribution = (artifact: AuthorizationReviewTerms | null): string | null | undefined =>
+  artifact?.claimAttribution ?? artifact?.claimPresentation?.attributedTo;
+
 /**
  * Core 7.2-10: the approval artifact and the review revision bind the exact claims, attributed to the client. The claims
  * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
@@ -1193,7 +1197,7 @@ export function claimBindingConditions({
   readonly revision: string;
   readonly sent: readonly string[];
 }): Condition[] {
-  const attributedTo = artifact?.claimPresentation?.attributedTo;
+  const attributedTo = artifactClaimAttribution(artifact);
   const moved = artifact?.clientClaims !== undefined && changed.artifact?.clientClaims !== undefined;
   return [
     equals("approval artifact claims (code-point equality with the claims sent)", artifact?.clientClaims, sent),
@@ -1236,6 +1240,12 @@ export function requesterDisplayVerdict(
 ): AssertionOutcome {
   return joinWithReadings([unapprovedLogoVerdict(html, logoUri, trace), ...remaining]);
 }
+
+/** Whether the page's markup holds an address, written whole or as its path on the page's own origin. */
+const drawnIn = (html: string, address: string): boolean => {
+  const url = URL.parse(address);
+  return [address, ...(url ? [`"${url.pathname}${url.search}"`] : [])].some((written) => html.includes(written) || html.includes(written.replaceAll("&", "&amp;")));
+};
 
 /**
  * Core 1034 obligation 6: an unapproved client logo is neither shown nor requested. A rendered capture is a
@@ -1286,7 +1296,7 @@ export function unapprovedLogoVerdict(
     );
   }
   const visible = evidence.visibleIconUrl;
-  if (visible && !(html.includes(visible) && evidence.requestedUrls.includes(visible))) {
+  if (visible && !(drawnIn(html, visible) && evidence.requestedUrls.includes(visible))) {
     return notRunFixture(
       "approved-logo-provenance",
       "Provenance attributing the visible approved icon to the matching approved-proxied or verified policy branch in the captured trace."
@@ -2407,8 +2417,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const artifactAttribution: Condition = {
       name: "artifact claim attribution",
-      ok: attributedTo(artifact?.claimPresentation?.attributedTo),
-      observed: artifact?.claimPresentation?.attributedTo,
+      ok: attributedTo(artifactClaimAttribution(artifact)),
+      observed: artifactClaimAttribution(artifact),
       expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
     };
     const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);

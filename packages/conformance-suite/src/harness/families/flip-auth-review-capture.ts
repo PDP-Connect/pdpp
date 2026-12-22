@@ -78,6 +78,28 @@ export function approvalDigest(plain: Readonly<Record<string, unknown>>, narrowe
 }
 
 /**
+ * The addresses the open review requested, beside the requester's logo as the page drew it (null: a settled page drew none).
+ * The policy branch is the one the kit's registration of this client puts it in: a trusted client that holds a logo is
+ * verified, a client whose logo the product serves from an approved copy is proxied, and any other client's logo is denied.
+ * A logo region the kit does not name, or a page not read, leaves the trace incomplete.
+ */
+export function requesterAssetTrace(
+  run: Pick<KitRun, "parameters">,
+  clientId: string | undefined,
+  pageUrl: string,
+  logoSrc: string | null | undefined,
+  assets: { readonly complete: boolean; readonly requestedUrls: readonly string[] }
+): NonNullable<AuthorizationReview["assetTrace"]> {
+  const registered = run.parameters.identityClients?.find((client) => client.clientId === clientId && client.logoUri !== undefined);
+  return {
+    complete: assets.complete && logoSrc !== undefined,
+    logoPolicy: registered?.proxiedLogoOrigin !== undefined ? "approved-proxied" : registered?.trusted ? "verified" : "denied",
+    requestedUrls: assets.requestedUrls,
+    ...(logoSrc !== undefined && { visibleIconUrl: logoSrc === null ? null : (URL.parse(logoSrc, pageUrl)?.href ?? logoSrc) }),
+  };
+}
+
+/**
  * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it.
  */
@@ -218,6 +240,7 @@ export async function readOpenReview(
         }
       : undefined;
   const logo = shownRegion("requesterLogo");
+  const assetTrace = onePage && owner.pageAssets ? requesterAssetTrace(run, artifact?.clientId, outcome.url, logo?.src ?? (absent("requesterLogo") ? null : undefined), await owner.pageAssets()) : undefined;
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
   const linkOf = (key: string) => shownRegion(key)?.href;
   const requesterLinks = requesterLinkObservations(regions);
@@ -288,6 +311,7 @@ export async function readOpenReview(
     shown: reviewTermsOf({ ...terms, accessMode }),
     ...(displayedAccessMode && { displayedAccessMode }),
     ...(requesterLinks && { requesterLinks }),
+    ...(assetTrace && { assetTrace }),
     // The digest the owner approves with is the one of the review as narrowed (a product digests the narrowed selection).
     revision: approvalDigest(returned, narrowedRead?.reply.status === 200 ? narrowedRead.returned : undefined),
     // The display values the review route says it chose, with their languages: what the approval binds (AS-34).

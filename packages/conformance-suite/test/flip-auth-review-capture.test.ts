@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnerOutcome } from "../src/harness/browser/owner-pages.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
-import { approvalDigest, readOpenReview } from "../src/harness/families/flip-auth-review-capture.ts";
+import { approvalDigest, readOpenReview, requesterAssetTrace } from "../src/harness/families/flip-auth-review-capture.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { parametersFor } from "./fixtures/kit-stand-in.ts";
 
@@ -136,4 +136,23 @@ test("the owner approves with the digest of the narrowed review, else of the pla
   assert.equal(approvalDigest({ reviewDigest: "plain" }, { reviewDigest: "narrowed" }), "narrowed");
   assert.equal(approvalDigest({ reviewDigest: "plain" }, undefined), "plain");
   assert.equal(approvalDigest({ reviewDigest: "plain" }, {}), "plain");
+});
+
+test("the asset trace is the browser's own requests beside the logo the page drew, under the policy the kit registered", async () => {
+  const assets = { complete: true, requestedUrls: [`${origin}/api/review`] };
+  const traced = { ...owner, pageAssets: async () => assets };
+  const read = async (reader: PushedOwner, regions: Record<string, { found: boolean; text?: string; src?: string }>) => (await readOpenReview(run, reader, withRegions(regions))).assetTrace;
+  const terms = { accessMode: { found: true, text: "Ongoing access" } };
+  assert.deepEqual(await read(traced, { ...terms, requesterLogo: { found: false } }), { complete: true, logoPolicy: "denied", requestedUrls: assets.requestedUrls, visibleIconUrl: null });
+  assert.equal((await read(traced, { ...terms, requesterLogo: { found: true, src: "/logo/1" } }))?.visibleIconUrl, `${origin}/logo/1`);
+  // A kit that names no logo region, or a browser record that is not whole, does not show that no logo was drawn or requested.
+  assert.equal((await read(traced, terms))?.complete, false);
+  assert.equal(requesterAssetTrace(run, "c", current, null, { ...assets, complete: false }).complete, false);
+  assert.equal(await read(owner, { ...terms, requesterLogo: { found: false } }), undefined);
+  const registered = (client: object) => ({ parameters: { ...run.parameters, identityClients: [{ clientId: "c", sources: ["registration"], trusted: false, logoUri: "https://logo.invalid/a.png", ...client }] } }) as unknown as KitRun;
+  const policy = (client: object, id = "c") => requesterAssetTrace(registered(client), id, current, null, assets).logoPolicy;
+  assert.equal(policy({}), "denied");
+  assert.equal(policy({ trusted: true }), "verified");
+  assert.equal(policy({ proxiedLogoOrigin: origin }), "approved-proxied");
+  assert.equal(policy({ trusted: true }, "another"), "denied");
 });

@@ -333,6 +333,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       shown: read?.shown ?? null,
       ...(read?.displayedAccessMode && { displayedAccessMode: read.displayedAccessMode }),
       ...(read?.requesterLinks && { requesterLinks: read.requesterLinks }),
+      ...(read?.assetTrace && { assetTrace: read.assetTrace }),
       ...(statements !== undefined && { disclosureStatements: statements }),
       // Declaration wording the owner's steps before this review showed, from their own captures.
       ...(read !== undefined && read.earlierSteps.length > 0 && { earlierSteps: read.earlierSteps }),

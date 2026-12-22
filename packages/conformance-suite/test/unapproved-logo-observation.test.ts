@@ -28,3 +28,11 @@ test("AS-7a needs real asset provenance, not an inert input serialized into the 
   assert.equal(requesterDisplayVerdict(embedded, logo, { ...trace, requestedUrls: [logo] }, []).outcome, "fail");
   assert.equal(requesterDisplayVerdict(embedded, logo, { ...trace, visibleIconUrl: logo }, []).outcome, "fail");
 });
+
+test("an approved copy counts when the page draws it by its path and the browser requested it", () => {
+  const copy = "https://owner.invalid/logos/1?w=64&v=2";
+  const shown = { ...trace, logoPolicy: "approved-proxied" as const, requestedUrls: [copy], visibleIconUrl: copy };
+  assert.equal(unapprovedLogoVerdict('<img src="/logos/1?w=64&amp;v=2">', logo, shown).outcome, "pass");
+  assert.equal(unapprovedLogoVerdict(page, logo, shown).outcome, "not-run");
+  assert.equal(unapprovedLogoVerdict('<img src="/logos/1?w=64&amp;v=2">', logo, { ...shown, logoPolicy: "denied" }).outcome, "fail");
+});

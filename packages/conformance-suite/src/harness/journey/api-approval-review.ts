@@ -61,6 +61,7 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...(text(returned.clientId) && { clientId: text(returned.clientId) }),
     ...(Object.keys(display).length > 0 && { clientDisplay: display }),
     ...(claims && { clientClaims: claims }),
+    ...(claims && text(returned.claimAttribution) && { claimAttribution: text(returned.claimAttribution) }),
     ...(text(returned.requesterLabel) && { requesterLabel: text(returned.requesterLabel) }),
     // Read from the page's regions (`readOpenReview`); a reply of the route states none of these.
     ...(returned.requesterMonogram === null || typeof returned.requesterMonogram === "string" ? { requesterMonogram: returned.requesterMonogram as string | null } : {}),

@@ -14,6 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
+import { carriedAddresses } from "../browser/request-log.ts";
 import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type FinalDecisionPage, type PageDecision, type PageLists, type RanTask, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
@@ -549,6 +550,16 @@ export class AuthorizationJourney {
     // The browser's network events, then its resource timing: the timing keeps only its first 250 entries, which a development page's script chunks can fill.
     const timed = await page.evaluate<string[]>("performance.getEntriesByType('resource').map((entry) => entry.name)").catch(() => []);
     return [...new Set([...timed, ...page.requests.addresses()])];
+  }
+
+  /**
+   * Every address the page the owner is on requested since it loaded, from the browser's own network events, and whether that
+   * record is whole. An address another one carries as a parameter (an image service's `?url=`) counts as requested too.
+   */
+  async pageAssets(): Promise<{ readonly complete: boolean; readonly requestedUrls: readonly string[] }> {
+    const { requests } = await this.page();
+    const requested = requests.addresses();
+    return { complete: requested.length > 0 && requests.whole(), requestedUrls: [...new Set(requested.flatMap((address) => [address, ...carriedAddresses(address)]))] };
   }
 
   async pageWords(): Promise<string> {

@@ -61,6 +61,8 @@ export interface PushedOwner {
    * a journey without it finds the session only by the page's own location.
    */
   pageAddresses?(): Promise<readonly string[]>;
+  /** Every address that page requested since it loaded, and whether the record is whole. Optional: without it no asset trace is made. */
+  pageAssets?(): Promise<{ readonly complete: boolean; readonly requestedUrls: readonly string[] }>;
   /** What the page the owner is on says, shortened, for a stop that names the page. */
   pageWords?(): Promise<string>;
   /** Which of these values the page the owner is on shows in its text. Optional: only the count and choice are used, never published. */
