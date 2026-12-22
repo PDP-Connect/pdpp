@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notRun } from "../harness/runner.ts";
@@ -28,7 +29,7 @@ export const REAL_EXPIRY_CLIENT = "lifecycle_expiry";
 const LONGEST_REQUEST_MS = 600_000;
 
 export const sleepUntil = (instant: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, Math.max(0, instant - Date.now())));
+  waitForCaseWallClock(Math.max(0, instant - Date.now()));
 
 export interface ShortGrant {
   readonly grant: LifecycleGrantFixture;

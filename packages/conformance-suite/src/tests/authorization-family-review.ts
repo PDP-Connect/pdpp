@@ -2098,6 +2098,16 @@ function directionVerdict(shown: boolean | undefined): AssertionOutcome {
       );
 }
 
+/** Pair count only: review revisions and chosen labels are not public diagnostic values. */
+export function sharedDisplayRevisionCount(
+  approvals: readonly { readonly revision: unknown; readonly expected: { readonly language: string; readonly text: string } }[]
+): number {
+  return approvals.reduce((count, first, index) => count + approvals.slice(index + 1).filter((second) =>
+    (first.expected.language !== second.expected.language || first.expected.text !== second.expected.text) &&
+    first.revision === second.revision
+  ).length, 0);
+}
+
 export const AUTHORIZATION_REVIEW_CASES = [
   {
     ...defineAuthorizationCase(["6.R1057-1", "6.5-4", "6.5-1"], "server-access-mode-prose-and-language", async (family) => {
@@ -2685,7 +2695,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "Localized consent and immutable approval record",
           false,
           "",
-          `The captured consent page did not show the chosen label for ui_locales ${pageLacks.map(({ locale, expected }) => `"${locale}" (expected "${expected.text}")`).join(", ")}.`
+          `The captured consent page did not show the chosen label for ${pageLacks.length} approved vector(s).`
         );
       }
       if (accepting.length > 0 && uncaptured.length > 0) {
@@ -2736,12 +2746,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // request under different chosen labels, so a revision that stays the same while the shown label changes does not
     // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).
     const labelKey = ({ expected }: (typeof results)[number]) => `${expected.language}\u0000${expected.text}`;
-    const sharedRevision = accepting.flatMap((first, index) =>
-      accepting
-        .slice(index + 1)
-        .filter((second) => labelKey(second) !== labelKey(first) && second.revision === first.revision)
-        .map((second) => `ui_locales "${first.locale}" ("${first.expected.text}") and "${second.locale}" ("${second.expected.text}") share revision ${first.revision}`)
-    );
+    const sharedRevision = sharedDisplayRevisionCount(accepting);
     const labelsApproved = new Set(accepting.map(labelKey)).size;
     // AS item 34 binds EACH declaration display value shown, and these vectors vary only the source's name. The name's
     // binding therefore decides the record only where an independent reader of each approved page found no other
@@ -2776,12 +2781,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const legacyRevisionBinding: AssertionOutcome =
       binding.outcome !== "pass"
         ? binding
-        : sharedRevision.length > 0
+        : sharedRevision > 0
           ? observed(
               "Localized consent and immutable approval record",
               false,
               "",
-              `The review revision did not move with the shown declaration label: ${sharedRevision.join("; ")}.`
+              `The review revision did not move with the shown declaration label in ${sharedRevision} approval pair(s).`
             )
           : labelsApproved < 2
             ? {
@@ -2792,7 +2797,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // Only the additional AS-34c record uses these optional disposable controls. The
     // localization, direction and retained-name records keep their own observations.
     let revisionBinding = legacyRevisionBinding;
-    if (binding.outcome === "pass" && sharedRevision.length === 0 && labelsApproved >= 2 &&
+    if (binding.outcome === "pass" && sharedRevision === 0 && labelsApproved >= 2 &&
       accepting.some(({ declarationText }) => declarationText === "more-shown") && setDisplayValue) {
       const localized = await Promise.all(
         accepting.filter(({ declarationText }) => declarationText !== "name-only")

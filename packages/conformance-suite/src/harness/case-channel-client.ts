@@ -13,6 +13,7 @@ import { request } from "node:http";
 import { recordClockMove } from "./browser/product-clock.ts";
 import { CaseRecoveryError, caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
 import { restoreStage } from "./restore-timeline.ts";
+import { STARTUP_FAILURE_TEXT, startupFailureCode, type StartupFailureCode } from "./startup-failure.ts";
 
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
 
@@ -167,8 +168,8 @@ export { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 export class CaseChannelError extends Error {
   readonly action: string;
   readonly status: number;
-  readonly publicCode: "restart-not-ready" | undefined;
-  constructor(action: string, status: number, message: string, publicCode?: "restart-not-ready") {
+  readonly publicCode: StartupFailureCode | undefined;
+  constructor(action: string, status: number, message: string, publicCode?: StartupFailureCode) {
     super(`the run could not ${action}: ${message}`);
     this.action = action;
     this.status = status;
@@ -272,7 +273,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
               fail(new CaseChannelError(
                 action, response.statusCode ?? 0,
                 typeof value.error === "string" ? value.error : `answer ${response.statusCode}`,
-                value.code === "restart-not-ready" ? value.code : undefined
+                startupFailureCode(value.code)
               ));
             }
           });
@@ -313,7 +314,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
             throw new CaseRecoveryError("restart", "not ready", { cause: error });
           }
           if (error instanceof CaseChannelError && error.status >= 400) {
-            throw new CaseRecoveryError("restart", "failed", { cause: error, status: error.status });
+            throw new CaseRecoveryError("restart", "failed", {
+              cause: error, status: error.status,
+              ...(error.publicCode && { named: STARTUP_FAILURE_TEXT[error.publicCode] }),
+            });
           }
           throw new CaseRecoveryError("transport", "failed", { cause: error });
         });

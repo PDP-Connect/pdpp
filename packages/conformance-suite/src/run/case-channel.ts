@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
 import { STORED_CHANGES } from "../harness/case-channel-client.ts";
 import { caseLifecycleFence, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "../harness/case-lifecycle-fence.ts";
+import { RunStartupError, type StartupFailureCode } from "../harness/startup-failure.ts";
 import type { ExecContext, InstanceView } from "./executor.ts";
 
 /** The variable the executor's child reads the channel's address from. */
@@ -60,8 +61,8 @@ export interface CaseChannel {
 
 class ChannelError extends Error {
   readonly status: number;
-  readonly publicCode: "restart-not-ready" | undefined;
-  constructor(status: number, message: string, options?: ErrorOptions & { readonly publicCode?: "restart-not-ready" }) {
+  readonly publicCode: StartupFailureCode | undefined;
+  constructor(status: number, message: string, options?: ErrorOptions & { readonly publicCode?: StartupFailureCode }) {
     super(message, options);
     this.status = status;
     this.publicCode = options?.publicCode;
@@ -364,7 +365,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       }
     } catch (error) {
       const unchanged = !started || (error instanceof ChannelError && error.status === 400);
-      const publicCode = error instanceof ChannelError ? error.publicCode : undefined;
+      const publicCode = error instanceof ChannelError ? error.publicCode : error instanceof RunStartupError ? error.code : undefined;
       reply(error instanceof ChannelError ? error.status : 500, {
         error: (error as Error).message,
         ...(publicCode && { code: publicCode }),

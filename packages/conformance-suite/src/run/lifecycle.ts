@@ -52,6 +52,7 @@ import {
   rowsProblem,
 } from "./result-folder.ts";
 import { Root } from "./safe-remove.ts";
+import { RunStartupError, type StartupFailureCode } from "../harness/startup-failure.ts";
 
 export const EXIT = { usage: 64, refused: 70, cleanupUnconfirmed: 75 } as const;
 
@@ -107,10 +108,10 @@ export interface RunOptions {
 class Refusal extends Error {}
 
 /** The launcher's `up` ended before it wrote the env file: the product did not come up. `said` is the tail of its stderr. */
-class UpEnded extends Refusal {
+class UpEnded extends RunStartupError {
   readonly said: string;
-  constructor(message: string, said: string) {
-    super(message);
+  constructor(code: StartupFailureCode, message: string, said: string) {
+    super(code, message);
     this.said = said;
   }
 }
@@ -485,7 +486,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       }
       await new Promise((done) => setTimeout(done, interval));
     }
-    throw new Refusal(`The product did not answer ${url} with a success status in time (last: ${last}). Its logs are under instances/.`);
+    throw new RunStartupError("restart-not-ready", `The product did not answer ${url} with a success status in time (last: ${last}). Its logs are under instances/.`);
   };
 
   const RESERVED = new Set(["as", "rs", "app"]);
@@ -520,11 +521,13 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       }
       if (ended) {
         const said = ended.stderr.trim().split("\n").slice(-6).join(" | ");
-        throw new UpEnded(`The launcher's \`up\` ended (${ended.status}, exit ${ended.exit}) before it wrote $PDPP_ENV_FILE: ${said}`, ended.stderr);
+        const code = ended.status === "not-offered" ? "restart-configuration-refused"
+          : ended.status === "spawn-failed" ? "restart-launcher-unavailable" : "restart-exited-before-ready";
+        throw new UpEnded(code, `The launcher's \`up\` ended (${ended.status}, exit ${ended.exit}) before it wrote $PDPP_ENV_FILE: ${said}`, ended.stderr);
       }
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Refusal(`The launcher's \`up\` did not write $PDPP_ENV_FILE within ${timings.startSeconds} s`);
+    throw new RunStartupError("restart-env-not-ready", `The launcher's \`up\` did not write $PDPP_ENV_FILE within ${timings.startSeconds} s`);
   };
 
   // Executors and the case channel can hold references to a view across restarts.

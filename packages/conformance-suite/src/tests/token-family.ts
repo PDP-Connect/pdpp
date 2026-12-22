@@ -4391,6 +4391,15 @@ async function selfContainedRevocation(
   );
 }
 
+/** Search actual JSON member names, not prose, partial names or their string values. */
+export function containsProtocolMember(value: unknown, key: string): boolean {
+  if (Array.isArray(value)) return value.some((item) => containsProtocolMember(item, key));
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([name, item]) => name === key || containsProtocolMember(item, key));
+}
+
+const BINDINGS_MEMBER = "pdpp_instance_bindings";
+
 /**
  * AS-18b: what the AS returns to the client itself. The client-facing answers are the token response, the
  * introspection answer to the client's own credential (a refusal is an answer) and the client's records response.
@@ -4403,7 +4412,7 @@ async function bindingsToClient(
   granted: Awaited<ReturnType<typeof issue>>
 ): Promise<AssertionOutcome> {
   const source = "Token response and the client's own introspection call";
-  const inTokenResponse = JSON.stringify(granted.body).includes("pdpp_instance_bindings");
+  const inTokenResponse = containsProtocolMember(granted.body, BINDINGS_MEMBER);
   if (inTokenResponse) {
     return observed(source, false, "", "The token response carried pdpp_instance_bindings to the client.");
   }
@@ -4417,15 +4426,16 @@ async function bindingsToClient(
   // Positive control: the product answered the client's own credential with a decoded introspection response (HTTP 200
   // and a boolean active). An unavailable, unauthorised or undecodable answer lacks the member only because nothing was read.
   const answered = object(answer.body);
+  if (containsProtocolMember(answer.body, BINDINGS_MEMBER)) {
+    return observed(source, false, "", "The client's own introspection answer carried pdpp_instance_bindings.");
+  }
   if (answer.status === 200 && typeof answered.active === "boolean") {
-    if ("pdpp_instance_bindings" in answered) return observed(
-      source, false, "", "The client's own introspection answer carried pdpp_instance_bindings.");
     const read = await family.read(granted.token).catch(() => undefined);
     if (!read || read.status !== 200) return unresolved(source, "A decoded records response to the client's own token");
-    const readText = await read.text().catch(() => undefined);
-    if (readText === undefined) return unresolved(source, "A decoded records response to the client's own token");
+    const readBody: unknown = await read.json().catch(() => undefined);
+    if (readBody === undefined) return unresolved(source, "A decoded records response to the client's own token");
     return observed(
-      source, ![JSON.stringify(answered), readText, [...read.headers].join("\n")].some((value) => value.includes("pdpp_instance_bindings")),
+      source, !containsProtocolMember(readBody, BINDINGS_MEMBER) && ![...read.headers].join("\n").includes(BINDINGS_MEMBER),
       "The token, client introspection and client records responses carried no pdpp_instance_bindings.",
       "A client-facing response carried pdpp_instance_bindings."
     );
@@ -4452,14 +4462,13 @@ async function bindingsToClient(
   if (read === undefined || read.status !== 200) {
     return unresolved(source, "A decoded records response to the client's own token");
   }
-  const readText = await read.text().catch(() => undefined);
-  if (readText === undefined) {
+  const readBody: unknown = await read.json().catch(() => undefined);
+  if (readBody === undefined) {
     return unresolved(source, "A decoded records response to the client's own token");
   }
-  const clientOutputs = [JSON.stringify(granted.body), JSON.stringify(answer.body), readText, [...read.headers].join("\n")];
   return observed(
     source,
-    clientOutputs.every((output) => !output.includes("pdpp_instance_bindings")),
+    !containsProtocolMember(readBody, BINDINGS_MEMBER) && ![...read.headers].join("\n").includes(BINDINGS_MEMBER),
     `The resource server's introspection of this token carries pdpp_instance_bindings. The client's own introspection call was refused with HTTP ${answer.status}, and neither that refusal, the token response nor the client's records response (HTTP ${read.status}) carried pdpp_instance_bindings.`,
     "A client-facing output (token response, introspection refusal or records response) carried pdpp_instance_bindings."
   );

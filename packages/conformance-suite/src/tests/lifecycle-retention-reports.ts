@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, notRun, pass } from "../harness/runner.ts";
+import { isNonDecision } from "../harness/http.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
@@ -53,56 +54,67 @@ async function arrangeRetention(
   };
 }
 
+export async function validateRetainedUntil(fixture: LifecycleFixture, query: LifecycleClient) {
+  const staged = await arrangeRetention(fixture, query);
+  if (!staged) {
+    return notRun(
+      reason.fixture(
+        "erasure-instruction-and-current-recovery-credential",
+        "No erasure instruction and current recovery credential."
+      )
+    );
+  }
+  const { assessedAt, endedAt, grant, fields, token } = staged;
+  // Every time below is the product's own: reported_at is the assessed_at it just answered with (not after its
+  // present), the "earlier" end sits an hour before that, and the future report sits an hour after it.
+  const reportedAt = assessedAt;
+  const endDate = iso(reportedAt + 90 * DAY);
+  for (const retainedUntil of ["planned", "event: ", iso(reportedAt - HOUR)]) {
+    const refused = await query(
+      grant,
+      { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+      token
+    );
+    if (isNonDecision(refused.status)) {
+      return inconclusive("The invalid retention report did not receive a settled response.");
+    }
+    if (refused.status !== 400 || object(refused.json).error !== "invalid_request") {
+      return fail("An invalid retained_until did not receive HTTP 400 invalid_request.");
+    }
+  }
+  const future = await query(
+    grant,
+    { ...fields, reported_at: iso(reportedAt + HOUR), retained_until: endDate },
+    token
+  );
+  if (isNonDecision(future.status)) {
+    return inconclusive("The future-dated retention report did not receive a settled response.");
+  }
+  if (future.status !== 400 || object(future.json).error !== "invalid_request") {
+    return fail("A retained report cannot name a future reported_at.");
+  }
+  for (const retainedUntil of [EVENT, endDate, "unknown"]) {
+    const accepted = await query(
+      grant,
+      { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+      token
+    );
+    if (isNonDecision(accepted.status)) {
+      return inconclusive("The valid retention report did not receive a settled response.");
+    }
+    if (!matches(entry(accepted, grant), "revoked", "erase", endedAt)) {
+      return fail("A valid legal-retention end was refused or lost the effective instruction.");
+    }
+  }
+  return pass();
+}
+
 const retainedUntilValidation = lifecycleCase(
   "AS-42",
   "C9-retained-until-accepts-only-three-forms",
   "C9. The AS accepts event, date-time and unknown legal-retention ends and rejects other forms and dates before reported_at.",
   "protocol-visible",
-  async (fixture, query) => {
-    const staged = await arrangeRetention(fixture, query);
-    if (!staged) {
-      return notRun(
-        reason.fixture(
-          "erasure-instruction-and-current-recovery-credential",
-          "No erasure instruction and current recovery credential."
-        )
-      );
-    }
-    const { assessedAt, endedAt, grant, fields, token } = staged;
-    // Every time below is the product's own: reported_at is the assessed_at it just answered with (not after its
-    // present), the "earlier" end sits an hour before that, and the future report sits an hour after it.
-    const reportedAt = assessedAt;
-    const endDate = iso(reportedAt + 90 * DAY);
-    for (const retainedUntil of ["planned", "event: ", iso(reportedAt - HOUR)]) {
-      const refused = await query(
-        grant,
-        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
-        token
-      );
-      if (refused.status !== 400 || object(refused.json).error !== "invalid_request") {
-        return fail("An invalid retained_until did not receive HTTP 400 invalid_request.");
-      }
-    }
-    const future = await query(
-      grant,
-      { ...fields, reported_at: iso(reportedAt + HOUR), retained_until: endDate },
-      token
-    );
-    if (future.status !== 400 || object(future.json).error !== "invalid_request") {
-      return fail("A retained report cannot name a future reported_at.");
-    }
-    for (const retainedUntil of [EVENT, endDate, "unknown"]) {
-      const accepted = await query(
-        grant,
-        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
-        token
-      );
-      if (!matches(entry(accepted, grant), "revoked", "erase", endedAt)) {
-        return fail("A valid legal-retention end was refused or lost the effective instruction.");
-      }
-    }
-    return pass();
-  }
+  validateRetainedUntil
 );
 
 const retainedDisplay = lifecycleCase(

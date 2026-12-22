@@ -14,9 +14,9 @@ export class CaseRecoveryError extends Error {
   readonly stage: "budget" | "transport" | "restart" | "adopt" | "owner verification" | "owner mint" | "history read" | "history re-establish";
   readonly classification: "unavailable" | "failed" | "invalid receipt" | "timed out" | "not ready" | "invalid response" | "still not current";
   readonly diagnostic: string;
-  constructor(stage: CaseRecoveryError["stage"], classification: CaseRecoveryError["classification"], options?: ErrorOptions & { readonly status?: number }) {
+  constructor(stage: CaseRecoveryError["stage"], classification: CaseRecoveryError["classification"], options?: ErrorOptions & { readonly status?: number; readonly named?: string }) {
     const status = options?.status;
-    const diagnostic = `${stage}: ${status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : classification}`;
+    const diagnostic = `${stage}: ${options?.named ?? (status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : classification)}`;
     super(diagnostic, options);
     this.diagnostic = diagnostic;
     this.stage = stage;

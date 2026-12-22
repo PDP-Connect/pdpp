@@ -5,6 +5,8 @@
 // suite.stderr). It carries only typed fields: which member answered, the status, a code Core registers, or the suite's
 // own stop kind. A product's own text, an unregistered code and any suite message (which may quote a product reply) stay out.
 
+import { CaseChannelError } from "./case-channel-client.ts";
+import { STARTUP_FAILURE_TEXT, startupFailureCode } from "./startup-failure.ts";
 import { CaseStop } from "./case-stop.ts";
 import { ProductAnswer, validProductMember } from "./product-answer.ts";
 import { OwnerPageRefusal, ownerPageNoticeText } from "./owner-page-notice.ts";
@@ -69,6 +71,10 @@ const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
  * and a registered code only. The typed error itself still reaches the cases that depend on the step, which report it.
  */
 export function publishedFailure(error: unknown): string {
+  if (error instanceof CaseChannelError) {
+    const code = startupFailureCode(error.publicCode);
+    if (code !== undefined) return `restart failure: ${STARTUP_FAILURE_TEXT[code]}`;
+  }
   if (error instanceof OwnerPageRefusal) return `product-answered:${error.member} ${ownerPageNoticeText(error.notice)}`;
   if (error instanceof ProductAnswer) {
     const member = validProductMember(error.member) ? error.member : "unrecognized";
