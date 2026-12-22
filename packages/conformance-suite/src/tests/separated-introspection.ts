@@ -253,6 +253,15 @@ function bindingsMatch(actual: unknown, expected: readonly Json[], keys: readonl
   );
 }
 
+/** Which members of the bindings differ, by name only: the values are stored handles, which a report does not carry. */
+function bindingDifference(actual: unknown, expected: readonly Json[], keys: readonly string[]): string {
+  if (!Array.isArray(actual)) return "no list of bindings";
+  if (!actual.every((row) => object(row))) return "a row is not an object";
+  if (actual.length !== expected.length) return `${actual.length} rows for ${expected.length} approved`;
+  const members = keys.filter((key) => !isDeepStrictEqual(sortedRows(actual, [key]), sortedRows(expected, [key])));
+  return members.length > 0 ? `different ${members.join(" and ")}` : "the members are paired differently";
+}
+
 function includesPrivate(value: unknown, syntheticInternalId?: string): boolean {
   if (Array.isArray(value)) {
     return value.some((member) => includesPrivate(member, syntheticInternalId));
@@ -391,7 +400,7 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
   }
   return bindingsMatch(context?.pdpp_instance_bindings, expectedBindings, CLIENT_BINDING)
     ? undefined
-    : "the answer's pdpp_instance_bindings differed from the approved handle-to-stored mapping";
+    : `the answer's pdpp_instance_bindings differed from the approved handle-to-stored mapping (${bindingDifference(context?.pdpp_instance_bindings, expectedBindings, CLIENT_BINDING)})`;
 }
 
 function scopeHandles(capture: IntrospectedIssuance) {

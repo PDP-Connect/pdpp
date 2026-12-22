@@ -45,6 +45,8 @@ interface Options {
   readonly exp?: (nowSeconds: number) => unknown;
   readonly expiresIn?: number | undefined;
   readonly subject?: string;
+  /** The stored instance the product's answer names, when it is not the approved one. */
+  readonly answeredInstance?: string;
   readonly list?: unknown;
   readonly withoutIntrospect?: true;
   /** The product's own name for the suite's source: the grant names it, the fixture carries it as `productSourceId`. */
@@ -98,7 +100,7 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
                 subject_id: options.subject ?? OWNER,
                 exp: exp(Date.now() / 1000),
                 authorization_details: details,
-                pdpp_instance_bindings: [{ source_id: own.source.id, stream: "items", instance_id: HANDLE, rs_instance: STORED }],
+                pdpp_instance_bindings: [{ source_id: own.source.id, stream: "items", instance_id: HANDLE, rs_instance: options.answeredInstance ?? STORED }],
               },
             }),
           }),
@@ -151,6 +153,11 @@ test("AS-9: the product's own context for a client token agrees with its issued 
   assert.equal((await verdict(AS9, await family({}))).name, "pass");
   const wrong = await verdict(AS9, await family({ subject: "pairwise-a" }));
   assert.equal(wrong.name, "fail", wrong.detail);
+  // The failure names the member that differs, never the stored handle itself.
+  const other = await verdict(AS9, await family({ answeredInstance: "stored-instance-0002" }));
+  assert.equal(other.name, "fail", other.detail);
+  assert.match(other.detail, /\(different rs_instance\)/u);
+  assert.doesNotMatch(other.detail, /stored-instance/u);
 });
 
 test("AS-9: a product that names the source by its own id passes when the kit's alias is carried, and fails without it", async () => {

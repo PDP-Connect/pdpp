@@ -472,7 +472,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // is read from the grant it issued, as localClientContext reads the revision and client.
       const requiredFields = approved.requiredFields ?? (Array.isArray(floor) && floor.every((field) => typeof field === "string") ? (floor as string[]) : undefined);
       if (!(issued && handle && typeof revision === "string" && requiredFields)) return undefined;
-      const answer = await askForGrant(grant.token, { source: approved.logicalSource, sourceAlias: approved.sourceId, instance: approved.stored });
+      const answer = await askForGrant(grant.token, { source: approved.logicalSource, sourceAlias: sourceAliasOf(kit, approved.logicalSource), instance: approved.stored });
       if (!answer) return undefined;
       return {
         approved: {
@@ -513,7 +513,7 @@ export class HttpTargetAdapter implements TargetAdapter {
                 [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: [stored] }],
                 { sourceId: FOREIGN_SOURCE }
               ),
-              { clientId: journey.client().id, logicalSource: FOREIGN_SOURCE, sourceId: alias, stream: foreign.stream, stored }
+              { clientId: journey.client().id, logicalSource: FOREIGN_SOURCE, sourceId: productSourceId(kit, FOREIGN_SOURCE), stream: foreign.stream, stored }
             )
           : undefined;
       return {

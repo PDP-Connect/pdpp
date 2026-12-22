@@ -741,6 +741,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       // What the page itself showed for the label: the sink the kit declared for it, matched to a chosen value.
       const sinkName = input.label.member === "display.name" ? "source-name" : `stream-label:${SELECTION_FIXTURE.stream}`;
       const shownText = review.render.sinks.find((sink) => sink.name === sinkName)?.visibleText;
+      if (shownText === undefined) {
+        // No place on the page was read for this label, so nothing says that the page shows another one.
+        throw stop.control("consentRender", `The page's place for the label, read as the sink ${sinkName} of the kit's capture-render command. The page had ${review.render.sinks.length === 0 ? "no sink" : `only ${[...new Set(review.render.sinks.map(({ name }) => name))].join(", ")}`}`);
+      }
       const chosenValue = Object.entries(input.label.values).find(([, value]) => value === shownText);
       const shown =
         shownText !== undefined && chosenValue !== undefined
