@@ -162,8 +162,19 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             const seen = await sendForEverySource(ownerDecommission);
             if (seen.some(({ status }) => status !== 200)) throw stop.fixture("owner-ending-scope", "The owner's own read of the grants a decommission would end (parameters.routes.ownerDecommission)");
             const inScope = (row: Record<string, unknown>) => ("grantId" in scope ? row.grant_id === scope.grantId : row.client_id === scope.clientId);
-            const others = Object.fromEntries(seen.flatMap(({ json }) => listOf((json as { grants?: unknown } | null)?.grants)).filter((row) => !(inScope(row) || row.disposition)).map((row) => [String(row.grant_id), "keep"]));
-            return await send(decommissionConfirm, { dispositions: { ...others, ...choices } });
+            const rows = seen.flatMap(({ json }) => listOf((json as { grants?: unknown } | null)?.grants));
+            const others = Object.fromEntries(rows.filter((row) => !(inScope(row) || row.disposition)).map((row) => [String(row.grant_id), "keep"]));
+            const reply = await send(decommissionConfirm, { dispositions: { ...others, ...choices } });
+            // The confirmation covers the whole server, and the owner's read can show less than that. A refusal that names grants
+            // the read did not show is about other clients' grants, so each of those is kept and the same choices are sent once
+            // more. A grant of this scope is never given a choice the case did not make.
+            const named = reply.status === 200 ? undefined : (reply.json as { missing?: unknown } | null)?.missing;
+            const lacking = Array.isArray(named) ? named.filter((id): id is string => typeof id === "string" && !(id in others) && !(id in choices)) : [];
+            if (lacking.length === 0) return reply;
+            const own = new Set([...rows.filter(inScope).map((row) => String(row.grant_id)), ...(await grantsOf(scope)).map(({ id }) => id)]);
+            const unseen = lacking.filter((id) => !own.has(id));
+            if (own.size === 0 || unseen.length === 0) return reply;
+            return await send(decommissionConfirm, { dispositions: { ...Object.fromEntries(unseen.map((id) => [id, "keep"])), ...others, ...choices } });
           },
         };
       case "account":

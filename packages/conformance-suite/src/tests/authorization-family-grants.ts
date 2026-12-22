@@ -776,11 +776,12 @@ export function withOwnerStepNotes(run: Parameters<typeof defineAuthorizationCas
         if (property !== "review" || !review) {
           return Reflect.get(target, property, receiver);
         }
-        return async (location: Parameters<typeof review>[0], choice: Parameters<typeof review>[1]) => {
+        // Every argument goes on: the last one names the callback the product's answer must come back to.
+        return async (...args: Parameters<typeof review>) => {
           try {
-            return await review(location, choice);
+            return await review(...args);
           } finally {
-            const note = family.ownerStepNote?.(location);
+            const note = family.ownerStepNote?.(args[0]);
             if (note) notes.add(note);
           }
         };

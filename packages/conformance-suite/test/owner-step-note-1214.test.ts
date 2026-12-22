@@ -45,3 +45,13 @@ test("a review the product refused still counts, and a choice the page carried a
   const plain = (await refused(family(() => undefined), undefined as never)) as unknown as { evidence: unknown[] };
   assert.equal(plain.evidence.length, 1);
 });
+
+test("the wrapped review is given every argument, the expected callback included", async () => {
+  const given: unknown[][] = [];
+  const run = withOwnerStepNotes(async (f) => {
+    await (f.review as unknown as (...args: unknown[]) => Promise<unknown>)("loc-1", undefined, { state: "s", redirectUri: "https://client.invalid/callback" });
+    return pass as never;
+  });
+  await run({ review: async (...args: unknown[]) => void given.push(args) } as never, undefined as never);
+  assert.deepEqual(given, [["loc-1", undefined, { state: "s", redirectUri: "https://client.invalid/callback" }]]);
+});

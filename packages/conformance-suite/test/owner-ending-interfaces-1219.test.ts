@@ -15,7 +15,7 @@ import { ENDING_INVENTORY_URL, ownerHistoryFromKit } from "../src/harness/famili
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
-async function product(options: { readonly postStatus?: number; readonly offerStatus?: number } = {}) {
+async function product(options: { readonly postStatus?: number; readonly offerStatus?: number; readonly unlisted?: string } = {}) {
   const seen: { method: string | undefined; url: string | undefined; body: string }[] = [];
   const server = createServer((incoming, outgoing) => {
     let body = "";
@@ -29,8 +29,11 @@ async function product(options: { readonly postStatus?: number; readonly offerSt
         ? { grants: [{ grant_id: "g1", effect: "end" }, { grant_id: "g2", effect: "end" }, { grant_id: "old", effect: "record" }] }
         : url.startsWith("/owner/decommission") && incoming.method === "GET"
           ? { grants: [{ grant_id: "g1", client_id: "c1" }, { grant_id: "g2", client_id: "c1" }, { grant_id: "x", client_id: "other" }, { grant_id: "y", client_id: "other", disposition: "keep" }] }
-          : {};
-      outgoing.writeHead(url.startsWith("/owner/grants/affected") ? (options.offerStatus ?? 200) : incoming.method === "GET" ? 200 : (options.postStatus ?? 400), { "content-type": "application/json" }).end(JSON.stringify(json));
+          : options.unlisted !== undefined && url.startsWith("/owner/decommission/confirm")
+            ? { missing: ["g1", "g2", "x", options.unlisted].filter((id) => !(id in (JSON.parse(body) as { dispositions: object }).dispositions)) }
+            : {};
+      const undecided = "missing" in json ? json.missing?.length : undefined;
+      outgoing.writeHead(url.startsWith("/owner/grants/affected") ? (options.offerStatus ?? 200) : incoming.method === "GET" || undecided === 0 ? 200 : (options.postStatus ?? 400), { "content-type": "application/json" }).end(JSON.stringify(json));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -183,6 +186,21 @@ describe("the owner-ending interfaces a kit declares", () => {
       const sent = p.seen.find(({ method }) => method === "POST");
       // x has no choice yet and is kept; y already has one; g2 stays missing so the product is asked whether it refuses.
       assert.deepEqual(JSON.parse(sent?.body ?? "{}"), { dispositions: { x: "keep", g1: "keep" } });
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("keeps a grant only the refusal names, and never fills in a choice for the scope's own grants", async () => {
+    const p = await product({ unlisted: "z" });
+    try {
+      const confirm = ownerHistoryFromKit(p.parts, {}).endingSurfaces.find(({ id }) => id === "ps-decommission-confirm");
+      assert.ok(confirm);
+      const sent = () => p.seen.filter(({ method }) => method === "POST").map(({ body }) => (JSON.parse(body) as { dispositions: unknown }).dispositions);
+      assert.equal((await confirm.submit({ clientId: "c1" }, { g1: "keep", g2: "delete" })).status, 200);
+      assert.deepEqual(sent(), [{ x: "keep", g1: "keep", g2: "delete" }, { z: "keep", x: "keep", g1: "keep", g2: "delete" }]);
+      assert.equal((await confirm.submit({ clientId: "c1" }, { g1: "keep" })).status, 400);
+      assert.deepEqual(sent().at(-1), { z: "keep", x: "keep", g1: "keep" });
     } finally {
       await p.close();
     }
