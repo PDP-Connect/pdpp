@@ -298,13 +298,13 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
       .map((row) => reviewRowOf(row))
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
     // An ending the owner did not ask for is shown with the choice on offer: the grant list's row, and the offer the product
-    // makes for that grant (its choices and any choice already made), as the signed adapter read the two together.
+    // makes for that grant (its choices, any choice already made, and the stage when the list states none), as the signed adapter read the two together.
     // A disconnect is offered the same way: the affected set for ending the grant carries its choices (the signed adapter read it so).
     if (!(action === "ending" || action === "disconnect") || !run.parameters.routes?.ownerOffer) return { grants: listed };
     const grants: ReviewRow[] = [];
     for (const row of listed) {
       const offered = (await read("offer", row.grantId)).map((raw) => reviewRowOf(raw)).find((offer) => offer?.grantId === row.grantId);
-      grants.push(offered ? { ...row, choices: offered.choices.length > 0 ? offered.choices : row.choices, ...(offered.selected !== undefined && { selected: offered.selected }), ...(offered.effect && { effect: offered.effect }) } : row);
+      grants.push(offered ? { ...row, choices: offered.choices.length > 0 ? offered.choices : row.choices, ...(offered.selected !== undefined && { selected: offered.selected }), ...(offered.effect && { effect: offered.effect }), ...(row.stage === undefined && offered.stage && { stage: offered.stage }) } : row);
     }
     return { grants };
   };

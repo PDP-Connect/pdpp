@@ -27,10 +27,11 @@ async function product(declare: { readonly listing: boolean; readonly securityEn
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const json = (incoming.url ?? "").startsWith("/affected") ? { grants: [{ grantId: "grt_1", choices: { keep: {}, delete: {} } }] } : declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { issuer: origin, revocation_endpoint: `${origin}/revoke` } : {
+      const json = (incoming.url ?? "").startsWith("/affected") ? { grants: ["grt_1", "grt_3"].map((grantId) => ({ grantId, stage: "offered", choices: { keep: {}, delete: {} } })) } : declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { issuer: origin, revocation_endpoint: `${origin}/revoke` } : {
         grants: [
           { grant_id: "grt_1", erasure: { latest_stage: "receipt_reported", receipt: "2027-01-02T03:04:05.000Z" } },
           { grant_id: "grt_2", erasure: { latest_stage: "sent" } },
+          { grant_id: "grt_3" },
         ],
       };
       outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
@@ -140,7 +141,7 @@ describe("the owner lifecycle fixture from a kit", () => {
     try {
       const history = ownerHistoryFromKit(p.parts, {});
       const view = await history.view("erasure");
-      assert.equal((view.json as { grants: unknown[] }).grants.length, 2);
+      assert.equal((view.json as { grants: unknown[] }).grants.length, 3);
       assert.equal(p.seen.at(-1)?.authorization, `Bearer ${OWNER_TOKEN}`);
       assert.equal(history.captures?.endpoints.erasure, `${p.parts.run.bases.as}/grants`);
       assert.equal(history.captures?.endpoints.securityEnd, `${p.parts.run.bases.as}/security-endings`);
@@ -235,6 +236,20 @@ describe("the owner lifecycle fixture from a kit", () => {
       const run = { ...p.parts.run, parameters: { ...p.parts.run.parameters, routes: { ...p.parts.run.parameters.routes, ownerOffer: { method: "GET", url: "{as}/affected?grant_id={grantId}", as: "owner" } } } } as typeof p.parts.run;
       const shown = await ownerReviewFromKit({ ...p.parts, run })?.("disconnect", ["grt_1"]);
       assert.deepEqual(shown?.grants[0]?.choices, ["keep", "delete"]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("shows an undecided ending as offered when only the offer states the stage, and keeps the stage the grant list states", async () => {
+    const p = await product({ listing: true, securityEnd: false, decoder: true });
+    try {
+      const run = { ...p.parts.run, parameters: { ...p.parts.run.parameters, routes: { ...p.parts.run.parameters.routes, ownerOffer: { method: "GET", url: "{as}/affected?grant_id={grantId}", as: "owner" } } } } as typeof p.parts.run;
+      const shown = await ownerReviewFromKit({ ...p.parts, run })?.("ending", ["grt_1", "grt_3"]);
+      assert.deepEqual(shown?.grants.map(({ grantId, stage }) => ({ grantId, stage })), [
+        { grantId: "grt_1", stage: "receipt-reported" },
+        { grantId: "grt_3", stage: "offered" },
+      ]);
     } finally {
       await p.close();
     }
