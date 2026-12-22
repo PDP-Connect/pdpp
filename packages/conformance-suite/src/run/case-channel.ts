@@ -85,6 +85,9 @@ export async function answers(url: string): Promise<{ readonly up: boolean; read
   }
 }
 
+/** How near this machine's clock the product's counts as set right: the tolerance of a clock move (section 4.8). */
+const SETTLED_SECONDS = 2;
+
 /** A gateway's own word that nothing serves behind it. */
 const GATEWAY_DOWN = new Set([502, 503, 504]);
 
@@ -256,6 +259,17 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       return { text: readFileSync(file, "utf8") };
     },
     clock: async (body) => {
+      const before = await answers(context.instance().health);
+      if (body.settle === true) {
+        // A case that moved the clock is over. How far the product still is from this machine is read, not assumed: a start
+        // the case made since may have ended the move already.
+        if (!before.up) throw new ChannelError(409, "the product is not running, so its clock cannot be read; start it first");
+        if (before.date === undefined) throw new ChannelError(409, "the product's answer carries no HTTP Date header, so its clock cannot be read");
+        // The header drops the part of the second.
+        const ahead = Math.round((before.date + 500 - Date.now()) / 1000);
+        if (Math.abs(ahead) <= SETTLED_SECONDS) return {};
+        body = ahead > 0 ? { setBack: ahead } : { advance: -ahead };
+      }
       const advance = body.advance;
       const setBack = body.setBack;
       const amount = advance ?? setBack;
@@ -266,7 +280,9 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       try {
         moved = await context.clock(advance === undefined ? "set-back" : "advance", amount as number);
       } catch (error) {
-        refusal ??= (error as Error).message;
+        // Nothing ran before the move and nothing runs after it: no later check can read a wrong clock, so only this case
+        // stops. A product that runs after a refused move refuses the run (section 4.8), and so does one the move took down.
+        if (before.up || (await answers(context.instance().health)).up) refusal ??= (error as Error).message;
         throw refusedBy(error);
       }
       if (moved === "not-offered") {

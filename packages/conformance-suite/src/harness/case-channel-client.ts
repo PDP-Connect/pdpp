@@ -10,7 +10,7 @@ import { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
-import { recordClockMove } from "./browser/product-clock.ts";
+import { recordClockMove, resetProductClock } from "./browser/product-clock.ts";
 import { CaseRecoveryError, caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
 import { restoreStage } from "./restore-timeline.ts";
 import { STARTUP_FAILURE_TEXT, startupFailureCode, type StartupFailureCode } from "./startup-failure.ts";
@@ -115,6 +115,8 @@ export interface CaseChannelClient {
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
   readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  /** Take a running product's clock back to the machine's, by what the run reads it to be off now; a stopped product is refused. */
+  readonly settleClock: () => Promise<void>;
   /**
    * The launcher's `fault <name> [--arg v]` (section 4.12). The run checks the instance is stopped for the faults that change
    * stored state, and answers the verb's stdout; a fault the kit does not offer is a CaseChannelError (status 409).
@@ -408,6 +410,12 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       await call("clock", { ...move });
       caseEpoch.getStore()?.signal.throwIfAborted();
       recordClockMove(move);
+      await booted();
+    },
+    settleClock: async () => {
+      await call("clock", { settle: true });
+      caseEpoch.getStore()?.signal.throwIfAborted();
+      resetProductClock();
       await booted();
     },
     fault: async (name, argument) => {

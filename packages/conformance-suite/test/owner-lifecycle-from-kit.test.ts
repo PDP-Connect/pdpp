@@ -194,6 +194,7 @@ describe("the owner lifecycle fixture from a kit", () => {
         restoreState: async () => undefined,
         operatorEvents: async () => "",
         moveClock: async () => undefined,
+        settleClock: async () => undefined,
         fault: async () => "",
         secondInstance: async () => {
           throw new Error("not used");

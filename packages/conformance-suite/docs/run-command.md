@@ -155,7 +155,7 @@ Unix socket in the executor's private folder (0700), named in the child's `PDPP_
 | `save-state`, `restore-state` | none; `handle` | Copies the stopped product's state folder, named by an opaque handle; copies a handle back |
 | `search-state` | `values` (1 to 64 strings) | Read only: answers `files` (how many files the state folder holds) and `found` (one boolean per value: it occurs in some file). Never file bytes. The product may be up |
 | `operator-events` | none | The operator events file, only after a clean stop |
-| `clock` | `advance` or `setBack`, whole seconds | The run's `clock`: the launcher's verb, read back from the product's `Date` header. A move the product did not make refuses the run |
+| `clock` | `advance` or `setBack`, whole seconds; or `settle: true` | The run's `clock`: the launcher's verb, read back from the product's `Date` header. A move the product did not make refuses the run, unless the product was stopped before the move and still is: then only the case stops. `settle` takes the clock of a running product back to the machine's by the difference the `Date` header shows, and makes no move within 2 s |
 | `second-instance`, `second-instance-stop` | `configuration`, `restoreFrom` (a handle); `id` | The run's second instance (`PDPP_INSTANCE=2`); its health address must answer, and after the stop must not. Its addresses and credentials are in its private context file, never in the answer |
 
 An action the run could not confirm is answered with an error, so a product that does not restart, a crash that leaves

@@ -8,47 +8,52 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { productClockOffsetMs, recordClockMove, resetProductClock, restoreProductClock } from "../src/harness/browser/product-clock.ts";
 
-const channel = (calls: string[], failFirstMove = false) => {
-  let failed = false;
+/** A product with a clock: a start ends a move, and a stopped product has no clock to read. */
+const product = (offset: number, running = true) => {
+  const calls: string[] = [];
+  const state = { offset, running };
   return {
-    moveClock: async (move: { readonly advance: number } | { readonly setBack: number }) => {
-      if (failFirstMove && !failed) {
-        failed = true;
-        throw new Error("no owned server is running");
-      }
-      calls.push(JSON.stringify(move));
-      recordClockMove(move);
+    calls,
+    state,
+    settleClock: async () => {
+      if (!state.running) throw new Error("the product is not running");
+      calls.push(`settle ${state.offset}`);
+      state.offset = 0;
+      resetProductClock();
     },
     startAgain: async () => {
       calls.push("start");
+      state.running = true;
+      state.offset = 0;
     },
   };
 };
 
-test("a clock the case moved forward is set back by the same amount", async () => {
+test("a clock the case moved is taken back when the case ends", async () => {
   resetProductClock();
   recordClockMove({ advance: 120 });
-  const calls: string[] = [];
-  await restoreProductClock(channel(calls));
-  assert.deepEqual(calls, ['{"setBack":120}']);
+  const moved = product(120);
+  await restoreProductClock(moved);
+  assert.deepEqual(moved.calls, ["settle 120"]);
   assert.equal(productClockOffsetMs(), 0);
 });
 
 test("a clock nobody moved is left alone, and so is a run with no case channel", async () => {
   resetProductClock();
-  const calls: string[] = [];
-  await restoreProductClock(channel(calls));
+  const untouched = product(0);
+  await restoreProductClock(untouched);
   recordClockMove({ advance: 30 });
   await restoreProductClock(undefined);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(untouched.calls, []);
   resetProductClock();
 });
 
-test("a product the case left stopped is started before the clock is taken back (broken twin: the move alone is refused)", async () => {
+test("a product the case left stopped is started first, and the start that ended the move is not followed by a move back", async () => {
   resetProductClock();
   recordClockMove({ advance: 60 });
-  const calls: string[] = [];
-  await restoreProductClock(channel(calls, true));
-  assert.deepEqual(calls, ["start", '{"setBack":60}']);
+  const stopped = product(60, false);
+  await restoreProductClock(stopped);
+  assert.deepEqual(stopped.calls, ["start", "settle 0"]);
+  assert.equal(stopped.state.offset, 0);
   assert.equal(productClockOffsetMs(), 0);
 });

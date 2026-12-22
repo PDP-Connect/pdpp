@@ -38,6 +38,7 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
     restoreState: async (handle) => void calls.push(`restore ${handle}`),
     operatorEvents: async () => "",
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
+    settleClock: async () => void calls.push("settle clock"),
     fault: async (name, argument) => {
       calls.push(`fault ${name}${argument === undefined ? "" : ` ${argument}`}`);
       if (name === "pending-action-write-observe") return JSON.stringify({ failed: true });

@@ -19,23 +19,21 @@ export function recordClockMove(move: { readonly advance: number } | { readonly 
 
 /**
  * Take the product's clock back to the machine's when a case ends, pass or fail: the next case, which may share the
- * instance, then starts on a clock the run has not moved. The launcher moves the clock of a running product only, so a
- * product the case left stopped is started first. A clock that cannot be taken back is thrown, never ignored: every
- * later verdict would rest on it.
+ * instance, then starts on a clock the run has not moved. The run reads how far the product is off at that moment, so a
+ * start that already ended the move is not followed by a second move. A product the case left stopped is started first. A
+ * clock that cannot be taken back is thrown, never ignored: every later verdict would rest on it.
  */
 export async function restoreProductClock(channel: {
-  readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  readonly settleClock: () => Promise<void>;
   readonly startAgain: () => Promise<void>;
 } | undefined): Promise<void> {
-  const seconds = Math.round(Math.abs(movedMs) / 1000);
-  if (channel === undefined || seconds < 1) return;
-  const back = movedMs > 0 ? { setBack: seconds } : { advance: seconds };
+  if (channel === undefined || Math.abs(movedMs) < 500) return;
   try {
-    await channel.moveClock(back);
+    await channel.settleClock();
   } catch (error) {
     if (isBootCredentialAdoptionError(error)) throw error;
     await channel.startAgain();
-    await channel.moveClock(back);
+    await channel.settleClock();
   }
 }
 

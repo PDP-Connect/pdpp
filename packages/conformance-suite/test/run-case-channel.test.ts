@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
-import { caseChannelClient } from "../src/harness/case-channel-client.ts";
+import { type CaseChannelClient, caseChannelClient } from "../src/harness/case-channel-client.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 import type { Executor, ExecContext, InstanceView } from "../src/run/executor.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
@@ -169,6 +169,56 @@ test("broken twin: a clock verb that moves the product's clock by another amount
   assert.match(String(refusal), /6(09|10|11) s, not 600 s/u);
 });
 
+test("a clock move asked of a stopped product stops the case, not the run; the clock is settled by what the product shows", async () => {
+  let skewMs = 0;
+  const health = createServer((_request, response) => {
+    response.setHeader("date", new Date(Date.now() + skewMs).toUTCString());
+    response.end("{}");
+  });
+  await new Promise<void>((done) => health.listen(0, "127.0.0.1", () => done()));
+  const up = `http://127.0.0.1:${(health.address() as { port: number }).port}`;
+  const down = "http://127.0.0.1:9";
+  const asked = async (address: string, offset: number, act: (client: CaseChannelClient) => Promise<void>, refuses = false) => {
+    skewMs = offset;
+    const moves: string[] = [];
+    const run = await fakeRun({
+      instance: () => ({ health: address, n: 1, values: {} }) as unknown as InstanceView,
+      clock: async (move, seconds) => {
+        if (refuses) throw new Error("The launcher's `clock` exited 1");
+        moves.push(`${move} ${seconds}`);
+        return "moved";
+      },
+    });
+    try {
+      const said = await act(run.client).then(() => "done", (error: Error) => error.message);
+      return { moves, said, refusal: run.refusal() };
+    } finally {
+      await run.close();
+    }
+  };
+  const settle = (client: CaseChannelClient) => client.settleClock();
+  const move = (client: CaseChannelClient) => client.moveClock({ advance: 60 });
+  try {
+    const stopped = await asked(down, 0, move, true);
+    assert.match(stopped.said, /exited 1/u);
+    assert.equal(stopped.refusal, undefined);
+    // Broken twin: the same refusal from a running product leaves its clock unknown, so the run is refused.
+    assert.match(String((await asked(up, 0, move, true)).refusal), /exited 1/u);
+    const unread = await asked(down, 0, settle);
+    assert.match(unread.said, /not running/u);
+    assert.deepEqual([unread.moves, unread.refusal], [[], undefined]);
+    assert.deepEqual(await asked(up, 0, settle), { moves: [], said: "done", refusal: undefined });
+    for (const [offset, direction] of [[120_000, "set-back"], [-120_000, "advance"]] as const) {
+      const settled = await asked(up, offset, settle);
+      assert.equal(settled.said, "done");
+      assert.match(settled.moves.join(), new RegExp(`^${direction} 1(19|20|21)$`, "u"));
+    }
+  } finally {
+    health.closeAllConnections();
+    await new Promise<void>((done) => health.close(() => done()));
+  }
+});
+
 test("no clock verb: the channel says so and a clock move is refused", async () => {
   let abilities: unknown;
   let said = "";
@@ -209,6 +259,7 @@ async function fakeRun(overrides: Partial<ChannelContext>) {
   const channel = await openCaseChannel(context, dir.path);
   return {
     client: caseChannelClient(channel.address, context.token),
+    refusal: channel.refusal,
     product,
     close: async () => {
       await channel.close();
