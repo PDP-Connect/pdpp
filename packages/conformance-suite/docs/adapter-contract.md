@@ -1092,8 +1092,11 @@ steps (the suite reads nothing there and decides nothing); the selector says whe
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 
+A final review attributes the client's claims with the client's name, or with the words your pages use for it: list those in
+`requesterWords` (for example `["the app", "this app"]`). The heading is the `claimsAttribution` capture of the `show` task.
+
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
-what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text`
+what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`
 captures of the `show` task called `category.requester`, `category.policy`, `category.data` and `category.client-claims`;
 the suite hands those words, unchanged, to the person who reads. A page that names no such region is read from its own
 `<section data-category="...">` elements. A named region the page does not draw leaves that reading undecided.

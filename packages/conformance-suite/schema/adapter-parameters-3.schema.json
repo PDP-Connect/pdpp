@@ -1037,6 +1037,21 @@
         "pattern": "\\$\\{"
       }
     },
+    "requesterWords": {
+      "description": "The words the product's owner pages use for the requesting client when they do not print its name, for example [\"the app\", \"this app\"]. A claims attribution that is one of these words attributes the claims to the client.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "not": {
+          "pattern": "\\$\\{"
+        }
+      }
+    },
     "ownerTermRefusal": {
       "description": "A regular expression for the words of the error description of the product's 409 stale_review when that answer refuses the owner's proposed term (the product has no error code of its own for the refusal). With none declared, no stale_review is read as a refusal of a term.",
       "type": "string",

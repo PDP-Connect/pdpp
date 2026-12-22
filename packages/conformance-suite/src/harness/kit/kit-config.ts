@@ -240,6 +240,8 @@ export interface KitParameters {
   readonly refusalStageAttribute?: string;
   readonly refusalKindAttribute?: string;
   readonly refusalStatusAttribute?: string;
+  /** The words the owner pages use for the requesting client in place of its name ("the app"). */
+  readonly requesterWords?: readonly string[];
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
   /**

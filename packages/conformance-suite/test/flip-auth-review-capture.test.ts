@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnerOutcome } from "../src/harness/browser/owner-pages.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
-import { approvalDigest, readOpenReview, requesterAssetTrace } from "../src/harness/families/flip-auth-review-capture.ts";
+import { approvalDigest, attributedRequester, readOpenReview, requesterAssetTrace } from "../src/harness/families/flip-auth-review-capture.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { parametersFor } from "./fixtures/kit-stand-in.ts";
 
@@ -155,4 +155,12 @@ test("the asset trace is the browser's own requests beside the logo the page dre
   assert.equal(policy({ trusted: true }), "verified");
   assert.equal(policy({ proxiedLogoOrigin: origin }), "approved-proxied");
   assert.equal(policy({ trusted: true }, "another"), "denied");
+});
+
+test("AS-7b, 6.R1051-1: a heading that calls the client by the kit's own words for it attributes the claims to that client", () => {
+  assert.equal(attributedRequester("The app", "Fixture Reader", ["the app"]), "Fixture Reader");
+  // Only the declared words: another name, a server's own heading and a kit that declares none stay as the page wrote them.
+  assert.equal(attributedRequester("Your server", "Fixture Reader", ["the app"]), "Your server");
+  assert.equal(attributedRequester("The app", "Fixture Reader", undefined), "The app");
+  assert.equal(attributedRequester("The app", undefined, ["the app"]), "The app");
 });

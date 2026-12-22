@@ -66,6 +66,13 @@ const listOf = (words: string | undefined): string[] | undefined => {
   return words !== undefined && colon > 0 ? words.slice(colon + 1).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
 };
 
+/**
+ * Who a claims heading names. Core 1051 asks that the claims are attributed to the client and gives "[client name] says:" as one
+ * example. A page that calls the client "the app" (the kit's `requesterWords`) has attributed them too: that is the client it shows.
+ */
+export const attributedRequester = (named: string, requesterLabel: string | undefined, words: readonly string[] | undefined): string =>
+  requesterLabel !== undefined && words?.some((word) => word.toLowerCase() === named.trim().toLowerCase()) ? requesterLabel : named;
+
 /** The fields a page's floor line names. A line that words the floor as "none" is the explicit empty floor, not a field named none. */
 export const floorOf = (words: string | undefined): string[] | undefined => {
   const named = listOf(words);
@@ -232,7 +239,7 @@ export async function readOpenReview(
     claimItems && claimItems.length > 0
       ? {
           claim: claimItems.join("\n"),
-          attributedTo: attributionWords ? attributionWords.replace(/\s*says:?$/u, "") : null,
+          attributedTo: attributionWords ? attributedRequester(attributionWords.replace(/\s*says:?$/u, ""), requesterLabel, run.parameters.requesterWords) : null,
           claimTreatment: `client-claims section; unverified=${claimsSection?.data?.unverified === "true"}; attribution heading=${attributionWords !== undefined}; disclaimer=${shownRegion("claimsDisclaimer") !== undefined}`,
           declarationTreatment: treatmentOf("declarationLabel"),
           fieldTreatment: treatmentOf("fieldsBlock"),
