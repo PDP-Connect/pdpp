@@ -44,7 +44,7 @@ import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -401,7 +401,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
-              if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
+              if (callback === undefined && ((plan === undefined && pageTookNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
                 const open = { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias };

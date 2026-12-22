@@ -36,7 +36,7 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigatio
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageOfferedNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
@@ -443,7 +443,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         const deciding = plain && (await journey.reviewStillOpen(opened)) === false ? initial : opened;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), deciding, taking?.choice);
         if ((!finalChoice || plain) && played.arrival === undefined && taking === undefined && kit &&
-            (pageOfferedNoDecision(played.outcome) || (played.outcome.kind === "stuck" && (await journey.shownRefusal()) !== undefined))) {
+            (pageTookNoDecision(played.outcome) || (played.outcome.kind === "stuck" && (await journey.shownRefusal()) !== undefined))) {
           // The page offered no way to take this decision, or shows a refusal in its place: the owner's call goes to the
           // product's decision route, which answers it. An approval that route still takes is the product's own.
           // The session is the one the review read named, or the one the page's own addresses name now.

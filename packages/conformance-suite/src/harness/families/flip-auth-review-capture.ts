@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { containsFinalReviewMarker } from "../browser/final-review-marker.ts";
-import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
+import { type CapturedRegion, FINAL_APPROVAL_KEPT, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { AuthorizationReview } from "./authorization.ts";
@@ -168,11 +168,13 @@ export async function stageOwnerChoice(
  */
 export async function stagePlainReview(
   run: KitRun,
-  owner: Pick<PushedOwner, "pageAddresses" | "stageFinalReview" | "shownRefusal">,
+  owner: Pick<PushedOwner, "pageAddresses" | "reviewStillOpen" | "stageFinalReview" | "shownRefusal">,
   opened: OpenedReview
 ): Promise<{ readonly opened: OpenedReview; readonly finalChoice: FinalChoice } | undefined> {
   const marked = run.parameters.pages?.some(({ task, commands }) => task === "approve" && containsFinalReviewMarker(commands));
   if (!marked || opened.outcome.kind !== "awaiting-decision" || (await owner.shownRefusal()) !== undefined) return undefined;
+  // The owner has one tab: when another request's page is on it already, this request is decided from its first page.
+  if ((await owner.reviewStillOpen?.(opened)) === false) return undefined;
   const staged = await stageOwnerChoice(run, owner, opened, { decision: "approve", choice: { lists: {}, values: {} } }, {});
   const reached = staged !== undefined && (staged.opened.outcome.kind !== "stuck" || (await owner.shownRefusal()) !== undefined);
   return reached ? staged : undefined;
@@ -432,8 +434,12 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
   return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
 }
 
-/** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
-export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
+/**
+ * True when the owner's page took no decision: it offered none (every task ran and the page stayed), or it answered the
+ * final approval with a page of its own, as a product does when the review has changed under the owner.
+ */
+export const pageTookNoDecision = (outcome: OwnerOutcome): boolean =>
+  outcome.kind === "stuck" && (outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || outcome.reason.endsWith(FINAL_APPROVAL_KEPT));
 
 /** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
 export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }, ownerTermRefusal?: string) => {

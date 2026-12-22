@@ -171,6 +171,8 @@ async function readFinalDecisionPage(
 }
 
 /** Why the owner stops when every task for the page ran and the page stayed: the page offered no way to take the decision. */
+/** The end of a stuck reason: the owner pressed the final approval and the product kept them on a page of its own. */
+export const FINAL_APPROVAL_KEPT = "the final approval did not return to the registered client";
 export const PAGE_DID_NOT_MOVE = "Every task for this page ran and the page did not move on.";
 
 /** A selector that still names `{stream}`: it points at one stream's row, and is read for each stream the review lists. */
@@ -950,7 +952,7 @@ export async function stageOwnerFinalReview(
           });
           const deadline = Date.now() + DECISION_WAIT_MS;
           while (!returned() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-          return returned() ? returnedOutcome() : stuck("the final approval did not return to the registered client");
+          return returned() ? returnedOutcome() : stuck(FINAL_APPROVAL_KEPT);
         } catch (error) {
           return stuck(publishedFailure(error));
         } finally {
