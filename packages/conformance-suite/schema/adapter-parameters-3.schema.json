@@ -1325,7 +1325,10 @@
                   ]
                 },
                 "body": {
-                  "const": "{document}"
+                  "anyOf": [
+                    { "const": "{document}" },
+                    { "type": "object", "description": "Intake requires one unchanged {document} member outside arrays and only fixed or permitted declaration-derived companion values." }
+                  ]
                 }
               },
               "required": [

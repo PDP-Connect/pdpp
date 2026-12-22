@@ -203,7 +203,7 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
   `instanceId`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
   `instanceId`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
-  `{document}` as its whole body; the `consentEntry` address `requestUri`. A value counts as carried only in what the
+  one unchanged `{document}` as its whole body or in a JSON object wrapper; the `consentEntry` address `requestUri`. A value counts as carried only in what the
   route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
   fix one.
 - **K-c. What the suite judges, it reads from the product's reply.** The request reference (`request_uri`), the access
@@ -491,7 +491,10 @@ withdraws the source's declaration; Core must then read it as withdrawn. `eligib
 a source.
 
 `declarationDocumentSubmit` sends one Core declaration document exactly as a case wrote it, unknown members and invalid
-values included: its whole body is `{document}` and a kit may not rebuild it (the suite refuses any other body). The
+values included: its body is `{document}` or a JSON wrapper containing exactly one `{document}` member outside arrays.
+The kit may not rebuild the document. Companion leaves are fixed text, numbers, booleans, `{sourceAlias}`, or the
+listed document-member placeholders (section 6.3). For example, `{"source_declaration":"{document}","name":"{document.display.name}","streams":"{document.streams?}"}`.
+Missing companion values are omitted; present values keep their JSON type, even if invalid. The
 admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
@@ -953,7 +956,8 @@ cannot be put where it leaks or tells the product which case runs:
 | `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete`; `{record.key}` also in `blobUpload`, naming the record the blob belongs to |
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
-| `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
+| `{document}` | the whole body of `declarationDocumentSubmit`, or exactly one unchanged member of a JSON wrapper outside arrays |
+| `{document.declaration_version}`, `{document.source.id}`, `{document.publisher.id}`, `{document.display.name}`, `{document.streams?}` | companion members of that wrapper only; values come from the document and retain their JSON type |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
 | `{grantIds}` | Body of `grantsEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
 | `{disposition}` | Body of `grantsEnd`: the owner's choice for those grants, `keep` or `delete` |

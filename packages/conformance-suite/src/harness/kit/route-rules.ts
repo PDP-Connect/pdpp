@@ -156,6 +156,37 @@ export function machineIntrospectionRoute(route: RouteTemplate): boolean {
     Object.keys(route.headers ?? {}).length === 0 && Object.keys(route.returns ?? {}).length === 0;
 }
 
+/** The members of the document a wrapper may repeat beside it (section 6.3). */
+export const DECLARATION_COMPANIONS: readonly string[] = [
+  "document.declaration_version", "document.source.id", "document.publisher.id", "document.display.name", "document.streams?",
+];
+
+/** A declaration route must carry the exact document unchanged, with no second source of truth. */
+export function declarationDocumentBodyError(body: unknown): string | undefined {
+  if (body === "{document}") return undefined;
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return "must send {document} or a JSON object containing it exactly once.";
+  }
+  const allowed = new Set(["sourceAlias", ...DECLARATION_COMPANIONS].map((name) => `{${name}}`));
+  let documents = 0;
+  function valid(value: unknown, insideArray: boolean): boolean {
+    if (value === "{document}") {
+      documents += 1;
+      return !insideArray;
+    }
+    if (typeof value === "string") return allowed.has(value) || !/[{}]/u.test(value);
+    if (typeof value === "number" || typeof value === "boolean") return true;
+    if (Array.isArray(value)) return value.every((item) => valid(item, true));
+    if (value === null || typeof value !== "object") return false;
+    return Object.entries(value).every(([key, member]) =>
+      key !== "$each" && key !== "$lines" && !/[{}]/u.test(key) && valid(member, insideArray)
+    );
+  }
+  return valid(body, false) && documents === 1
+    ? undefined
+    : "must contain exactly one {document} outside arrays and only fixed leaves or allowed declaration-derived values.";
+}
+
 /** Refuse a kit whose route breaks a rule, before anything is sent. */
 export function checkRouteRules(parameters: KitParameters): void {
   const { routes = {}, addresses = {}, authorizationEntry } = parameters;
@@ -178,7 +209,10 @@ export function checkRouteRules(parameters: KitParameters): void {
     if (!rule.actors.includes(route.as)) {
       throw kitFault("routes", `route "${name}" is sent as "${route.as}"; the suite sends it only as ${rule.actors.map((actor) => `"${actor}"`).join(" or ")}.`);
     }
-    if (rule.wholeBody !== undefined && route.body !== `{${rule.wholeBody}}`) {
+    if (name === "declarationDocumentSubmit") {
+      const error = declarationDocumentBodyError(route.body);
+      if (error) throw kitFault("routes", `route "${name}" ${error}`);
+    } else if (rule.wholeBody !== undefined && route.body !== `{${rule.wholeBody}}`) {
       throw kitFault("routes", `route "${name}" must send exactly {${rule.wholeBody}} as its body, so the product receives the document as the suite wrote it.`);
     }
     for (const alternatives of rule.requires) {

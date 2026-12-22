@@ -127,8 +127,23 @@ export function declarationSubmitMember(input: {
 }
 
 /**
+ * A member the case left out of the document must not stop the document reaching the product: read each companion as
+ * optional, so the body omits it.
+ */
+function optionalDeclarationCompanions(value: unknown): unknown {
+  if (typeof value === "string" && (
+    value === "{sourceAlias}" || /^\{document\.(declaration_version|source\.id|publisher\.id|display\.name)\}$/u.test(value)
+  )) return value.slice(0, -1) + "?}";
+  if (Array.isArray(value)) return value.map(optionalDeclarationCompanions);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, optionalDeclarationCompanions(member)]));
+  }
+  return value;
+}
+
+/**
  * The `submitDeclarationDocument` member, or undefined when the kit declares no `declarationDocumentSubmit` route. The
- * route's whole body is `{document}` (route-rules.ts), so the product receives the exact document the case wrote, every
+ * route embeds `{document}` unchanged, so the product receives the exact document the case wrote, every
  * member included, the one under test among them. The answer is the product's own: its status and error code.
  */
 export function declarationDocumentMember(input: {
@@ -139,7 +154,10 @@ export function declarationDocumentMember(input: {
   const route = run.parameters.routes?.declarationDocumentSubmit;
   if (route === undefined) return undefined;
   return async (document) => {
-    const sent = await callRoute(route, { ...baseValues(run), document }, routeContext(run, await input.session?.()));
+    const sourceId = text(plainObject(document.source).id);
+    const sourceAlias = sourceId === undefined ? undefined : run.parameters.sourceAliases?.[sourceId];
+    const bodyRoute = { ...route, body: optionalDeclarationCompanions(route.body) };
+    const sent = await callRoute(bodyRoute, { ...baseValues(run), document, sourceAlias }, routeContext(run, await input.session?.()));
     const { status, json } = sent.reply;
     const body = plainObject(json);
     const errorCode = text(body.error) ?? text(plainObject(body.error).code);

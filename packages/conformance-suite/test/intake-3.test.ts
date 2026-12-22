@@ -72,6 +72,20 @@ describe("version 3 intake", () => {
     });
   }
 
+  it("accepts a single declaration document wrapper and refuses duplicate, foreign or missing document values", () => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const check = (body: unknown) => reviewContract3(declaration, {
+      ...parameters,
+      routes: { ...(parameters.routes as Json), declarationDocumentSubmit: { method: "POST", url: "{as}/admin/declarations", as: "operator", body } },
+    }, worldOf({ discovery: DISCOVERY })).refusals;
+    assert.deepEqual(check({ name: "{document.display.name}", nested: { doc: "{document}" }, streams: "{document.streams?}" }), []);
+    assert.match(check({ a: "{document}", b: "{document}" }).join("\n"), /exactly one/);
+    assert.match(check({ doc: "{document}", owner: "{ownerSubject}" }).join("\n"), /allowed declaration-derived values|not allowed/);
+    assert.match(check({ label: "fixed" }).join("\n"), /exactly one/);
+    assert.match(check({ nested: [{ doc: "{document}" }] }).join("\n"), /outside arrays/);
+  });
+
   it("refuses a source alias that gives two suite sources one identity", () => {
     const declaration = read("../examples/adapter-3/server/declaration.json");
     const parameters = read("../examples/adapter-3/server/parameters.json");

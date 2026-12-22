@@ -303,7 +303,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               `A clock the suite can move: the launcher offers no clock verb, and ${Math.ceil(ahead / 1000)} s is past the suite's real-time wait cap of ${REAL_WAIT_CAP_MS / 1000} s`,
             );
           }
-          await waitForCaseWallClock(ahead);
+          // A timer can fire a moment before the clock reads the instant, so wait out what is left.
+          for (let left = ahead; left > 0; left = at - (Date.now() + offsetMs)) await waitForCaseWallClock(left);
         },
         restartAfterCrash: async () => {
           await channelAction("crash", () => channel.crash());

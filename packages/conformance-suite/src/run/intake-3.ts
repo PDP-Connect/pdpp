@@ -10,7 +10,7 @@
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
 import { CORE_QUERY_MEMBERS, REFERENCE_NAME } from "../harness/kit/kit-config.ts";
-import { machineIntrospectionRoute } from "../harness/kit/route-rules.ts";
+import { DECLARATION_COMPANIONS, declarationDocumentBodyError, machineIntrospectionRoute } from "../harness/kit/route-rules.ts";
 import type { RouteTemplate } from "../harness/kit/route-template.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { SHARED_SOURCE_ID } from "../harness/client-issuer.ts";
@@ -204,8 +204,10 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   // One member of the authorization details by its path (`authorizationDetails.0.source.id`), where the whole goes.
   if (name.startsWith("authorizationDetails.")) return FLOW_ROUTES.has(route) && position !== "url-start";
   if (name === "timing" || name === "advance") return position === "body" && route === "grantErase";
-  // The exact declaration document a case wrote is the whole body of its own route (section 4.4).
-  if (name === "document") return position === "body" && route === "declarationDocumentSubmit";
+  // The exact declaration document and its allowed companion values travel only in this route body.
+  if (name === "document" || DECLARATION_COMPANIONS.some((companion) => companion.replace("?", "") === name)) {
+    return position === "body" && route === "declarationDocumentSubmit";
+  }
   // The declaration version the suite sends travels with the declaration it versions.
   if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
   // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts) or on the pushed request itself.
@@ -257,6 +259,10 @@ function contextRefusals(parameters: Json): string[] {
   const bad: string[] = [];
   for (const [name, routeValue] of Object.entries(obj(parameters.routes))) {
     const route = obj(routeValue);
+    if (name === "declarationDocumentSubmit") {
+      const error = declarationDocumentBodyError(route.body);
+      if (error) bad.push(`route ${name} ${error}`);
+    }
     const url = str(route.url);
     [...url.matchAll(CASE_NAME)].forEach((match, index) => {
       const value = match[1] as string;
@@ -407,7 +413,7 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   for (const part of ["routes", "pages", "authorizationEntry", "addresses"]) {
     for (const value of caseNames(parameters[part] ?? {})) {
       if (part === "pages" && repeatNames.has(value.split(".")[0] ?? "")) continue;
-      if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request.") || /^authorizationDetails\.\d+(\.[A-Za-z_][A-Za-z0-9_]*)+$/u.test(value))) {
+      if (!(CASE_VALUES.has(value) || DECLARATION_COMPANIONS.includes(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request.") || /^authorizationDetails\.\d+(\.[A-Za-z_][A-Za-z0-9_]*)+$/u.test(value))) {
         bad.push(`unknown case value {${value}} (section 6.3)`);
       }
     }

@@ -16,7 +16,7 @@ import type { SourceDeclarationSubmission } from "../src/harness/adapter.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
-import { declarationSubmitMember } from "../src/harness/seed/declaration-submit.ts";
+import { declarationDocumentMember, declarationSubmitMember } from "../src/harness/seed/declaration-submit.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
 const OPERATOR_TOKEN = "operator-token";
@@ -185,4 +185,42 @@ describe("a candidate declaration offered on the kit's declaration route", () =>
     assert.equal(new HttpTargetAdapter(base).submitDeclaration, undefined);
     assert.equal(typeof new HttpTargetAdapter({ ...base, kit: runFor("http://127.0.0.1:9") }).submitDeclaration, "function");
   });
+});
+
+it("sends the same declaration in a typed wrapper and omits missing companions", async () => {
+  const seen: unknown[] = [];
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      seen.push(body);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const original = { source: { id: "https://fixture.invalid/candidate" }, declaration_version: 9, streams: [{ name: "notes" }], extra: { untouched: true } };
+    const run = runFor(origin);
+    const member = declarationDocumentMember({ run: {
+      ...run,
+      parameters: {
+        ...run.parameters,
+        sourceAliases: { "https://fixture.invalid/candidate": "notes" },
+        routes: { declarationDocumentSubmit: { method: "POST", url: "{as}/admin/declarations", as: "operator",
+          body: { source: "{sourceAlias}", doc: "{document}", version: "{document.declaration_version}", streams: "{document.streams?}" },
+        } },
+      },
+    } });
+    assert.ok(member);
+    await member(original);
+    assert.deepEqual(seen[0], { source: "notes", doc: original, version: 9, streams: original.streams });
+    const malformed = { source: original.source, declaration_version: { invalid: true }, extra: original.extra };
+    await member(malformed);
+    assert.deepEqual(seen[1], { source: "notes", doc: malformed, version: { invalid: true } });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
