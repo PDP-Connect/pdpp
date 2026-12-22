@@ -2644,6 +2644,41 @@ const PAIRWISE_IDENTIFIER_RECORDS = [
   "7-1390-4",
 ] as const;
 
+export function emptyRequiredFloorVerdicts(
+  issuedRow: unknown,
+  introspectionRow: unknown,
+  reviewRows: readonly unknown[]
+) {
+  const explicitlyEmpty = (row: unknown) => {
+    const floor = record(row).required_fields;
+    return Array.isArray(floor) && floor.length === 0;
+  };
+  const surfaces = [...reviewRows, issuedRow, introspectionRow];
+  const surfaceNames = ["final owner review", "review artifact", "retained consent evidence", "client-visible grant", "introspected grant"];
+  const missing = surfaceNames.filter((_, index) => surfaces[index] === undefined);
+  const matches = surfaces.filter((row) => row !== undefined).every(explicitlyEmpty);
+  const all: AssertionOutcome = matches && missing.length > 0
+    ? { outcome: "not-run", reason: reason.fixture(
+        "approved-request-surfaces",
+        `Review, grant and introspection rows for the empty-floor stream: no row stating required_fields on the ${missing.join(", ")}`
+      ) }
+    : observed(
+        "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
+        matches,
+        "Every surface carries required_fields as an explicit empty array.",
+        "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
+      );
+  const grant: AssertionOutcome = issuedRow === undefined
+    ? { outcome: "not-run", reason: reason.fixture("issued-grant-observation", "The issued grant row for the stream whose floor is empty.") }
+    : observed(
+        "Issued empty-floor grant",
+        explicitlyEmpty(issuedRow),
+        "The issued grant represents the empty floor as [].",
+        "The issued grant does not represent the empty floor as []."
+      );
+  return { "AS-51c": all, "7-1400-6": grant };
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   // Core 7.2-16: client_claims and the declaration display text the review bound stay outside the resolved grant. The
   // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
@@ -5481,76 +5516,23 @@ export const AUTHORIZATION_GRANT_CASES = [
           "Source declaration control for a stream whose schema requires no field"
         )
       );
-      const introspect = requiredObservation(
-        family.introspect,
-        reason.control("introspect", "Authenticated RS grant observation")
-      );
       const { stream: name, field } = await declare();
       const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
-      const token = requiredObservation(
-        text(issued.body.access_token),
-        reason.fixture("issued-grant-observation", "Access token for the empty-floor grant")
-      );
-      const rs = grantFrom(record(await introspect(token)));
+      const credential = text(issued.body.access_token);
+      // Corroboration for the multi-surface duty cannot veto a finding on the independently issued grant.
+      const introspected = credential && family.introspect
+        ? await Promise.resolve().then(() => family.introspect?.(credential)).catch(() => undefined)
+        : undefined;
+      const retained = await Promise.resolve().then(() => issued.review.retained()).catch(() => undefined);
       const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
         surface?.streams.find((row) => record(row).name === name);
-      const explicitlyEmpty = (row: unknown) => {
-        const floor = record(row).required_fields;
-        return Array.isArray(floor) && floor.length === 0;
-      };
       const grantRow = (grant: Detail) =>
         Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
-      const issuedRow = grantRow(issued.grant);
-      // A review-side row that states no required_fields is unread (the adapter may not carry it); a grant-side row that
-      // omits it is the product's own answer and does not show the floor as an explicit empty array.
-      const reviewRows = [
-        rowOf(issued.review.shown),
-        rowOf(issued.review.artifact),
-        rowOf(await issued.review.retained()),
-      ].map((row) => (row !== undefined && Object.hasOwn(record(row), "required_fields") ? row : undefined));
-      const grantRows = [issuedRow, grantRow(rs)];
-      const surfaces = [...reviewRows, ...grantRows];
-      const surfaceNames = ["final owner review", "review artifact", "retained consent evidence", "client-visible grant", "introspected grant"];
-      const unstated = surfaceNames.filter((_, index) => surfaces[index] === undefined);
-      // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
-      const present = surfaces.filter((row) => row !== undefined);
-      const matches = present.every(explicitlyEmpty);
-      const all = observed(
-        "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
-        matches,
-        "Every surface carries required_fields as an explicit empty array.",
-        "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
-      );
-      const grantFloor =
-        issuedRow === undefined
-          ? {
-              outcome: "not-run" as const,
-              reason: reason.fixture(
-                "issued-grant-observation",
-                "The issued grant row for the stream whose floor is empty."
-              ),
-            }
-          : observed(
-              "Issued empty-floor grant",
-              explicitlyEmpty(issuedRow),
-              "The issued grant represents the empty floor as [].",
-              "The issued grant does not represent the empty floor as []."
-            );
-      return {
-        byRecord: {
-          "AS-51c":
-            matches && present.length !== surfaces.length
-              ? {
-                  outcome: "not-run" as const,
-                  reason: reason.fixture(
-                    "approved-request-surfaces",
-                    `Review, grant and introspection rows for the empty-floor stream: no row stating required_fields on the ${unstated.join(", ")}`
-                  ),
-                }
-              : all,
-          "7-1400-6": grantFloor,
-        },
-      };
+      // A review-side row that does not expose the field is unobserved. An issued row
+      // that omits it is an independently observed failure for the grant-only rule.
+      const reviewRows = [rowOf(issued.review.shown), rowOf(issued.review.artifact), rowOf(retained)]
+        .map((row) => (row !== undefined && Object.hasOwn(record(row), "required_fields") ? row : undefined));
+      return { byRecord: emptyRequiredFloorVerdicts(grantRow(issued.grant), grantRow(grantFrom(record(introspected))), reviewRows) };
     }),
     verdict: "per-record" as const,
   },

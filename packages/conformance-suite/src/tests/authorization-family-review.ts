@@ -2003,6 +2003,21 @@ const ATTRIBUTED_CLAIMS_RECORDS = [
   "7-1379-7",
 ] as const;
 // One exchange shows the chosen language version of each declaration label, and the tag it is bound to.
+export function retainedDisplayBinding(
+  language: AssertionOutcome,
+  retainedMismatch: boolean,
+  retainedUnobserved: boolean
+): AssertionOutcome {
+  if (language.outcome === "fail") return language;
+  if (retainedMismatch) {
+    return observed("Localized consent and immutable approval record", false, "", "A captured retained label differed from the shown label.");
+  }
+  if (language.outcome !== "pass") return language;
+  return retainedUnobserved
+    ? { outcome: "not-run", reason: reason.fixture("retained-consent-evidence", "The retained consent label for every captured approval.") }
+    : language;
+}
+
 const LOCALIZED_DISPLAY_RECORDS = [
   "AS-34a",
   "AS-34b",
@@ -2666,7 +2681,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       results.flatMap(({ surfaces, expected }) =>
         surfaces === undefined ? [] : [{ label: surfaces[surface], matches: sameLabel(surface, surfaces[surface], expected) }]
       );
-    const describe = (surface: "shown" | "artifact" | "retained") =>
+    const describe = (surface: "shown" | "artifact") =>
       showing(surface)
         .filter(({ matches }) => !matches)
         .map(({ label }) => JSON.stringify(label ?? null))
@@ -2732,16 +2747,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // The retained consent evidence is a third surface. A target that publishes none leaves its binding unobserved, never failed.
     const retainedLabels = showing("retained");
     const language: AssertionOutcome = chosen();
-    const binding: AssertionOutcome =
-      language.outcome !== "pass" ? language :
-      retainedLabels.some(({ label, matches }) => label !== undefined && !matches)
-        ? observed("Localized consent and immutable approval record", false, "", "A captured retained label differed from the shown label.")
-        : retainedLabels.length === 0 || retainedLabels.some(({ label }) => label === undefined)
-          ? {
-              outcome: "not-run",
-              reason: reason.fixture("retained-consent-evidence", "The retained consent label for every captured approval."),
-            }
-          : language;
+    const binding = retainedDisplayBinding(
+      language,
+      language.outcome === "pass"
+        ? retainedLabels.some(({ label, matches }) => label !== undefined && !matches)
+        : accepting.some(({ renderedHtml, surfaces, expected }) =>
+            pageText(renderedHtml)?.includes(expected.text) && surfaces?.retained !== undefined &&
+            !sameLabel("retained", surfaces.retained, expected)
+          ),
+      retainedLabels.length === 0 || retainedLabels.some(({ label }) => label === undefined)
+    );
     // AS item 34 also binds each shown display value into the review revision or digest. The vectors approve the same
     // request under different chosen labels, so a revision that stays the same while the shown label changes does not
     // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).

@@ -83,6 +83,11 @@ async function issuedCursor(read: Reader, context: Context, what: string): Promi
   return value;
 }
 
+export function completedCheckpoint(reply: PdppResponse): string | undefined {
+  const { has_more: more, next_changes_since: next } = object(reply.json);
+  return decodedListReply(reply) && more === false && typeof next === "string" && next.length > 0 ? next : undefined;
+}
+
 export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-8"], async (family) => {
   const { cast, streams } = family.fixture;
   const seen = new Observation("A page cursor or changes_since token the target cannot honor", true);
@@ -106,7 +111,10 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
   const cursor = await issuedCursor(read, original, "the granted stream");
 
   const sync = decidedOrRerun(await read(original, { changes_since: "beginning", limit: "100" }), "a sync session");
-  const checkpoint = object(sync.json).next_changes_since;
+  const checkpoint = completedCheckpoint(sync);
+  const resumed = checkpoint === undefined ? undefined : await read(original, { changes_since: checkpoint, limit: "100" });
+  const ownCheckpointWorks = resumed !== undefined && completedCheckpoint(resumed) !== undefined;
+  if (!ownCheckpointWorks) seen.unresolved("A complete sync checkpoint accepted under its original grant before judging other contexts.");
 
   const trials: Trial[] = [
     { change: "a malformed page cursor", context: { ...original, query: { cursor: MALFORMED_CURSOR } } },
@@ -119,7 +127,7 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
       context: { ...original, query: { cursor }, token: otherToken },
     },
   ];
-  if (decodedListReply(sync) && typeof checkpoint === "string" && checkpoint.length > 0) {
+  if (checkpoint !== undefined && ownCheckpointWorks) {
     trials.push({
       change: "a changes_since token of another grant of the same owner",
       context: { ...original, query: { changes_since: checkpoint }, token: otherToken },

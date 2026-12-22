@@ -31,7 +31,9 @@ export interface RecoveryReceipt {
 }
 
 // Separate from the case's evidence budget. Expiry never grants permission to reuse the instance.
-export const recoveryBudgetMs = 120_000;
+// A recovery stops the product, starts it, and signs its owner in again. A product of several servers can take
+// 90 s for the start alone on a small CI machine, so two minutes ended good recoveries.
+export const recoveryBudgetMs = 300_000;
 
 export const lifecycleMutation = (action: string): boolean =>
   ["crash", "start-again", "stop", "clock", "fault", "restore-state", "second-instance", "second-instance-stop"].includes(action);

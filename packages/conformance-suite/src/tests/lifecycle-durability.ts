@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
-import { requireProductRepair } from "../harness/case-time-limit.ts";
+import { requireProductRepair, waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { restoreStage } from "../harness/restore-timeline.ts";
@@ -1384,7 +1384,7 @@ async function firstRecoveredAnswer(
         ),
       };
     }
-    await new Promise((resolve) => setTimeout(resolve, HISTORY_RECOVERY_BOUND.pollMs));
+    await waitForCaseWallClock(HISTORY_RECOVERY_BOUND.pollMs);
   }
 }
 
@@ -1776,7 +1776,7 @@ async function checkPartialDisconnect(
 
 /** Real pause between two recorded times (never more than 2 s): the later one is then measurably later. */
 const REAL_PAUSE_MS = 1100;
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const pause = waitForCaseWallClock;
 
 /**
  * P1a without the clock: the child's ending and the later package delete are separated by a short real pause, and
@@ -1928,7 +1928,7 @@ const observeWithdrawPackageChild = packageCase(
     let withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
     if (served(withdrawnRead)) {
       // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
-      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      await waitForCaseWallClock(REVOCATION_PROPAGATION.waitMs);
       withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
     }
     const byRecord: Record<string, CaseVerdict> = {};

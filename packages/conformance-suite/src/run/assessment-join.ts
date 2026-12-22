@@ -64,6 +64,29 @@ export function contributesJoinedRow(row: RecordResult, assertions: readonly Ass
   return row.caseIds.length > 0 && !besideOnly;
 }
 
+type JoinedCandidate = { readonly row: RecordResult; readonly closed: boolean; readonly contributes: boolean };
+
+/** Keep the decisive row intact and the separately witnessed absent paths beside it. */
+export function selectJoinedRecord(rows: readonly JoinedCandidate[], rank: (verdict: string) => number): RecordResult | undefined {
+  const contributing = rows.filter(({ contributes }) => contributes);
+  const available = contributing.length ? contributing : rows;
+  const winner = [...available]
+    .sort((a, b) => rank(word(a.row)) - rank(word(b.row)) || Number(b.closed) - Number(a.closed))[0]?.row;
+  if (!winner || winner.state !== "selected" || (winner.verdict !== "pass" && winner.verdict !== "fail")) return winner;
+  const separatelyMeasured = rows.flatMap(({ row, contributes }) =>
+    !contributes && row.state === "selected" && row.verdict === "not-run" &&
+    row.reasons.length > 0 && row.reasons.every(({ code }) => code === "fixture:deciding-observation")
+      ? row.absentPaths ?? []
+      : []
+  );
+  if (!separatelyMeasured.length) return winner;
+  return {
+    ...winner,
+    caseIds: distinct([...winner.caseIds, ...separatelyMeasured.map(({ caseId }) => caseId)]),
+    absentPaths: distinct([...(winner.absentPaths ?? []), ...separatelyMeasured]),
+  };
+}
+
 export async function joinAssessments(
   folders: readonly string[],
   parts: readonly Part[],
@@ -108,13 +131,8 @@ export async function joinAssessments(
     }
   }
   const selected = [...byRecord.values()].flatMap((rows) => {
-    const contributing = rows.filter(({ contributes }) => contributes);
-    const available = contributing.length ? contributing : rows;
-    // Keep the complete winning row: a verdict, its evidence mode and its reasons are not interchangeable.
-    return [...available]
-      .sort((a, b) => rank(word(a.row)) - rank(word(b.row)) || Number(b.closed) - Number(a.closed))
-      .slice(0, 1)
-      .map(({ row }) => row);
+    const chosen = selectJoinedRecord(rows, rank);
+    return chosen ? [chosen] : [];
   });
   const required = distinct(reports.flatMap((report) => report.required));
   const should = distinct(reports.flatMap((report) => report.should));

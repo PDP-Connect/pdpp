@@ -24,8 +24,10 @@ const CASE = "RS-33a/list-order-follows-the-frozen-sort-field";
 type Identity = readonly [handle: string, key: string];
 interface ObservedList {
   readonly identities: readonly Identity[];
-  readonly response: PdppResponse;
+  readonly rows: readonly Record<string, unknown>[];
+  readonly responses: readonly PdppResponse[];
 }
+type ListRead = { readonly list: ObservedList } | { readonly why: string };
 type SortMode = "key" | "date";
 
 const identityOrder = ([aHandle, aKey]: Identity, [bHandle, bKey]: Identity) =>
@@ -71,60 +73,77 @@ function grantedSort(grant: ResourceGrant, stream: string, mode: SortMode): bool
   );
 }
 
-function completeRead(response: PdppResponse, expected: readonly Identity[] | undefined): ObservedList | undefined {
-  if (!(expected && decodedListReply(response) && object(response.json).has_more === false)) {
-    return undefined;
+const MAX_ORDER_PAGES = 32;
+
+export async function completeRead(
+  request: (cursor?: string) => Promise<PdppResponse>,
+  expected: readonly Identity[] | undefined,
+  unbound = "The independently known fixture identities are unavailable."
+): Promise<ListRead> {
+  const rows: Record<string, unknown>[] = [];
+  const responses: PdppResponse[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_ORDER_PAGES; page++) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page supplies the next request cursor.
+    const response = await request(cursor);
+    const { has_more: hasMore, next_cursor: next } = object(response.json);
+    const pageRows = decodedListReply(response) ? dataOf(response) : [];
+    const counts = `HTTP ${response.status}; expected ${expected?.length ?? "unknown"}, seen ${rows.length + pageRows.length}; has_more=${typeof hasMore === "boolean" ? hasMore : "unknown"}.`;
+    if (!decodedListReply(response)) return { why: `No decodable list page. ${counts}` };
+    if (!expected) return { why: `${unbound} ${counts}` };
+    responses.push(response);
+    rows.push(...pageRows);
+    if (hasMore === false) {
+      const actual = rows.flatMap(({ id, instance_id: instance }) =>
+        typeof instance === "string" && typeof id === "string" ? [[instance, id] as const] : []
+      );
+      return actual.length === rows.length && isDeepStrictEqual(actual.toSorted(identityOrder), expected.toSorted(identityOrder))
+        ? { list: { identities: actual, rows, responses } }
+        : { why: `Complete list did not match the fixture identities. ${counts}` };
+    }
+    if (typeof next !== "string" || next === "" || cursors.has(next)) {
+      return { why: `Pagination had no new continuation cursor. ${counts}` };
+    }
+    cursor = next;
+    cursors.add(next);
   }
-  const actual = dataOf(response).flatMap(({ id, instance_id: instance }) =>
-    typeof instance === "string" && typeof id === "string" ? [[instance, id] as const] : []
-  );
-  return actual.length === dataOf(response).length &&
-    isDeepStrictEqual(actual.toSorted(identityOrder), expected.toSorted(identityOrder))
-    ? { response, identities: actual }
-    : undefined;
+  return { why: `Pagination did not finish within ${MAX_ORDER_PAGES} pages. Expected ${expected?.length ?? "unknown"}, seen ${rows.length}; has_more=true.` };
 }
 
 function keyJudgement(
   seen: Observation,
-  response: PdppResponse,
-  listed: ObservedList | undefined,
+  result: ListRead,
   expected: readonly Identity[] | undefined,
   label: string
 ) {
-  if (listed && expected) {
+  if ("list" in result && expected) {
     seen.expect(
-      isDeepStrictEqual(listed.identities, expected),
+      isDeepStrictEqual(result.list.identities, expected),
       `The ${label} list followed served instance and canonical key in the selected direction.`,
       `The ${label} list did not follow served instance and canonical key in the selected direction.`,
-      [response]
+      result.list.responses
     );
   } else {
-    seen.unresolved(`A complete ${label} list of the same independently known records under its own grant handles`);
+    seen.unresolved("why" in result ? result.why : `Independent fixture order is missing for the ${label} list.`);
   }
   return seen.sampledOutcome(CASE, `A ${label} client list with no frozen sort field.`);
 }
 
-function directionJudgement(
-  fetched: Observation,
-  defaultList: ObservedList | undefined,
-  ascending: ObservedList | undefined,
-  descending: ObservedList | undefined
-) {
+function directionJudgement(fetched: Observation, defaultRead: ListRead, ascRead: ListRead, descRead: ListRead) {
   const seen = new Observation("Client list order direction", true);
-  if (defaultList && ascending && descending) {
-    const reads = [defaultList.response, ascending.response, descending.response];
-    for (const read of reads) {
-      seen.adopt(fetched, read);
-    }
+  if ("list" in defaultRead && "list" in ascRead && "list" in descRead) {
+    const reads = [...defaultRead.list.responses, ...ascRead.list.responses, ...descRead.list.responses];
+    for (const read of reads) seen.adopt(fetched, read);
     seen.expect(
-      isDeepStrictEqual(defaultList.identities, descending.identities) &&
-        isDeepStrictEqual(ascending.identities, descending.identities.toReversed()),
+      isDeepStrictEqual(defaultRead.list.identities, descRead.list.identities) &&
+        isDeepStrictEqual(ascRead.list.identities, descRead.list.identities.toReversed()),
       "The default matched explicit descending and explicit ascending reversed it.",
       "The default and explicit directions disagreed.",
       reads
     );
   } else {
-    seen.unresolved("Complete default, explicit ascending and explicit descending reads of the same grant");
+    for (const result of [defaultRead, ascRead, descRead]) if ("why" in result) seen.unresolved(result.why);
   }
   return seen.sampledOutcome(CASE, "Default, ascending and descending requests under the same client grant.");
 }
@@ -132,7 +151,7 @@ function directionJudgement(
 function tailSamples(
   nulls: Observation,
   unsortable: Observation,
-  response: PdppResponse,
+  replies: readonly PdppResponse[],
   {
     rows,
     nullAt,
@@ -157,7 +176,7 @@ function tailSamples(
       nullAt > lastValid,
       "The null or absent fixture sorted after dated records.",
       "The null or absent fixture sorted before a dated record.",
-      [response]
+      replies
     );
   } else {
     nulls.unresolved("A null or absent fixture sort-field value and valid dates on the same list");
@@ -167,7 +186,7 @@ function tailSamples(
       nullAt > lastValid && invalidAt > lastValid,
       "The null and malformed fixtures sorted after every valid value.",
       "A null, absent or malformed fixture sorted before a valid value.",
-      [response]
+      replies
     );
   } else {
     unsortable.unresolved("Observed null and malformed fixture values beside valid dates on the same list");
@@ -208,29 +227,25 @@ function validDateOrder(
   return groups.flatMap((group) => group.toSorted((a, b) => identityOrder(b, a)));
 }
 
-function dateSamples(
+async function dateSamples(
   family: ResourcesFamily,
   grant: ResourceGrant,
   fetched: Observation,
-  response: PdppResponse,
+  request: (cursor?: string) => Promise<PdppResponse>,
   covered?: readonly string[]
 ) {
   const { cast } = family.fixture;
-  const expected = grantedSort(grant, cast.streams.primary, "date")
-    ? witness(cast, cast.orders.time, grant, covered)
-    : undefined;
-  const read = completeRead(response, expected);
+  const frozen = grantedSort(grant, cast.streams.primary, "date");
+  const expected = frozen ? witness(cast, cast.orders.time, grant, covered) : undefined;
+  const result = await completeRead(request, expected, frozen ? undefined : "The issued grant did not evidence the required frozen date sort field.");
+  const read = "list" in result ? result.list : undefined;
   const dates = new Observation("Client list with a frozen date sort field", true);
   const nulls = new Observation("Null or absent frozen sort-field placement", true);
   const unsortable = new Observation("Invalid, null or absent frozen sort-field placement", true);
-  for (const seen of [dates, nulls, unsortable]) {
-    seen.adopt(fetched, response);
-  }
+  for (const seen of [dates, nulls, unsortable]) for (const response of read?.responses ?? []) seen.adopt(fetched, response);
   if (!(read && expected)) {
     for (const seen of [dates, nulls, unsortable]) {
-      seen.unresolved(
-        "A complete list under a grant confirmed to freeze the fixture date sort field and its own instance handles"
-      );
+      seen.unresolved("why" in result ? result.why : "Independent fixture order is missing.");
     }
     return { dates: dates.outcome(), nulls: nulls.outcome(), unsortable: unsortable.outcome() };
   }
@@ -250,7 +265,7 @@ function dateSamples(
   const observedValid = read.identities.filter((row) => classify(row) === "valid");
   // Independently seeded time order is not rebuilt from the target's response. An observation that does not
   // actually carry the relevant fixture value cannot distinguish the sorting rule for that value.
-  const rows = dataOf(response);
+  const rows = read.rows;
   const lastValid = observed.lastIndexOf("valid");
   const nullAt = observed.indexOf("null");
   const invalidAt = observed.indexOf("invalid");
@@ -265,14 +280,14 @@ function dateSamples(
       isDeepStrictEqual(observedValid, order),
       "Records with valid dates followed the fixture's frozen date order using the issued handles.",
       "Records with valid dates did not follow the frozen date order.",
-      [response]
+      read.responses
     );
   } else {
     dates.unresolved(
       "At least two independently ranked fixture records whose frozen dates agree with the seeded date ranks"
     );
   }
-  tailSamples(nulls, unsortable, response, { rows, nullAt, invalidAt, validFixtures, lastValid });
+  tailSamples(nulls, unsortable, read.responses, { rows, nullAt, invalidAt, validFixtures, lastValid });
   return {
     dates: dates.sampledOutcome(
       CASE,
@@ -342,35 +357,34 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
         const desc = new Observation("Descending client key order", true);
         const dated = new Observation("Frozen client date order", true);
         const fetched = new Observation("Client list direction reads", true);
-        const request = async (seen: Observation, grant: ResourceGrant, order?: "asc" | "desc") => {
+        const request = async (seen: Observation, grant: ResourceGrant, order?: "asc" | "desc", cursor?: string) => {
           const reply = await seen.get(family, path, {
             token: grant.token,
-            query: { limit: "100", ...(order && { order }) },
+            query: { limit: "100", ...(order && { order }), ...(cursor !== undefined && { cursor }) },
           });
           fetched.adopt(seen, reply);
           return reply;
         };
-        const expected = grantedSort(byKey, streams.primary, "key")
+        const frozen = grantedSort(byKey, streams.primary, "key");
+        const expected = frozen
           ? witness(family.fixture.cast, orders.key, byKey, covered)?.toSorted((a, b) => identityOrder(b, a))
           : undefined;
+        const need = frozen ? undefined : "The issued grant did not evidence a frozen key-order stream.";
         // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
-        const defaultReply = await request(keyed, byKey);
-        const ascReply = await request(asc, byKey, "asc");
-        const descReply = await request(desc, byKey, "desc");
-        const defaultList = completeRead(defaultReply, expected);
-        const ascending = completeRead(ascReply, expected);
-        const descending = completeRead(descReply, expected);
-        const fallback = keyJudgement(keyed, defaultReply, defaultList, expected, "default");
-        const direction = directionJudgement(fetched, defaultList, ascending, descending);
+        const defaultRead = await completeRead((cursor) => request(keyed, byKey, undefined, cursor), expected, need);
+        const ascending = await completeRead((cursor) => request(asc, byKey, "asc", cursor), expected, need);
+        const descending = await completeRead((cursor) => request(desc, byKey, "desc", cursor), expected, need);
+        const fallback = keyJudgement(keyed, defaultRead, expected, "default");
+        const direction = directionJudgement(fetched, defaultRead, ascending, descending);
         const allDirections = joinOutcomes([
           fallback,
-          keyJudgement(asc, ascReply, ascending, expected?.toReversed(), "ascending"),
-          keyJudgement(desc, descReply, descending, expected, "descending"),
+          keyJudgement(asc, ascending, expected?.toReversed(), "ascending"),
+          keyJudgement(desc, descending, expected, "descending"),
         ]);
         const dateLegs = !byDateFor.fanInRefused || covered.includes(instances.first);
         const date =
           dateLegs && byDate
-            ? dateSamples(family, byDate, dated, await request(dated, byDate), dateFor?.selections[0]?.instanceIds)
+            ? await dateSamples(family, byDate, dated, (cursor) => request(dated, byDate, undefined, cursor), dateFor?.selections[0]?.instanceIds)
             : undefined;
         contrasts ||= distinguishesKeyOrderFromDateOrder(
           expected ?? [],

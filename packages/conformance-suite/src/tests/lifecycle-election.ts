@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
@@ -376,7 +377,7 @@ const ownerEndingAppliesElection = lifecycleCase(
     let readAfter = await readOnce();
     if (served(readAfter.status)) {
       // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
-      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      await waitForCaseWallClock(REVOCATION_PROPAGATION.waitMs);
       readAfter = await readOnce();
     }
     if (served(readAfter.status)) {
