@@ -111,6 +111,68 @@ describe("seeding under a credential minted for the connection", () => {
       await product.close();
     }
   });
+
+  for (const aliases of [false, true]) {
+    it(aliases
+      ? "routes record writes and removals with aliases but reads the served handles"
+      : "uses the served handle for both record route values without aliases", async (t) => {
+      const origin = "http://127.0.0.1:1";
+      const base = runFor(origin, true);
+      const handles = ["served-first", "served-second"] as const;
+      const endpoints = "/fixture/{stream}?connection={instance}&handle={instanceId}";
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          ...(aliases && { connectionAliases: { [DEFAULT_SOURCE]: { first: "write-first", second: "write-second" } } }),
+          routes: {
+            ...base.parameters.routes,
+            ingest: { method: "POST", url: `{rs}${endpoints}`, as: "owner" },
+            ingestDelete: { method: "DELETE", url: `{rs}${endpoints}`, as: "owner" },
+          },
+        },
+      };
+      const written = new Set<string>();
+      const writes: (string | null)[][] = [];
+      const reads: (string | null)[] = [];
+      t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        assert.equal(url.origin, origin);
+        if (request.method === "GET") {
+          assert.equal(url.pathname, "/v1/streams/notes/records/entry");
+          const instance = url.searchParams.get("instance_id");
+          reads.push(instance);
+          return instance !== null && written.has(instance)
+            ? Response.json({ id: "entry", instance_id: instance, data: { id: "entry", title: "Fixture" } })
+            : new Response(null, { status: 404 });
+        }
+        assert.equal(url.pathname, "/fixture/notes");
+        const handle = url.searchParams.get("handle");
+        assert.ok(handle !== null);
+        writes.push([request.method, url.searchParams.get("connection"), handle]);
+        if (request.method === "POST") written.add(handle);
+        else {
+          assert.equal(request.method, "DELETE");
+          written.delete(handle);
+        }
+        return new Response(null, { status: 204 });
+      });
+      const store = kitResourceControls({ queryBase: `${origin}/v1`, run, storedInstances: handles });
+      assert.ok(store?.controls.write);
+      for (const instanceId of handles) {
+        await store.controls.write({ kind: "upsert", instanceId, stream: "notes", id: "entry", data: { title: "Fixture" } });
+        await store.controls.write({ kind: "remove", instanceId, stream: "notes", id: "entry" });
+      }
+      const [first, second] = aliases ? ["write-first", "write-second"] : handles;
+      assert.deepEqual(writes, [
+        ["POST", first, handles[0]], ["DELETE", first, handles[0]],
+        ["POST", second, handles[1]], ["DELETE", second, handles[1]],
+      ]);
+      assert.deepEqual(reads, [handles[0], handles[0], handles[1], handles[1]]);
+    });
+  }
+
   it("checks writes by instance without sending the list's source selector on a detail read", async () => {
     const product = await standIn();
     product.flags.multi = true;

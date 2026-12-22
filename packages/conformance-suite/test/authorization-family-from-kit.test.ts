@@ -97,6 +97,65 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
 }
 
 describe("the authorization family built from a product's parameters", () => {
+
+  for (const declaresDecision of [false, true]) {
+    it(declaresDecision
+      ? "declines a refused review on the original session"
+      : "names reviewDecision when a refused review cannot be declined", async (t) => {
+      const origin = "http://127.0.0.1:1";
+      const location = `${origin}/review/session-fixture`;
+      const redirectUri = "http://127.0.0.1:9/callback";
+      const expected = { state: "fixture-state", redirectUri };
+      const { journey } = journeyAt(origin, {
+        openReview: { outcome: { kind: "awaiting-decision", ran: [], captures: [], url: location }, arrivedBefore: 0 },
+      });
+      const base = runFor(origin);
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          addresses: { ...base.parameters.addresses, reviewEntry: "{as}/review/{sessionId}" },
+          routes: {
+            ...base.parameters.routes,
+            reviewRead: { method: "GET", url: "{as}/review/{sessionId}", as: "owner" },
+            ...(declaresDecision && {
+              reviewDecision: { method: "POST", url: "{as}/decision/{sessionId}", as: "owner", body: { decision: "{decision}" } },
+            }),
+          },
+        },
+      };
+      const requests: { url: string; method: string; body: unknown }[] = [];
+      t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        requests.push({ url: request.url, method: request.method, body: request.method === "POST" ? await request.json() : null });
+        if (request.url === location) return Response.json({ error: "invalid_request" }, { status: 400 });
+        assert.equal(request.url, `${origin}/decision/session-fixture`);
+        return new Response(null, { status: 302, headers: { location: `${redirectUri}?error=access_denied&state=${expected.state}` } });
+      });
+      const family = authorizationFamilyFromKit({
+        journey: Object.assign(journey, { ownerSession: () => journey.signedInOwner() }),
+        metadataUrl: `${origin}/m`,
+        run,
+      });
+      const observe = family.observeReviewEntry;
+      assert.ok(observe);
+      if (!declaresDecision) {
+        await assert.rejects(() => observe(location, expected), (error: unknown) =>
+          error instanceof CaseStop && error.outcome.reason.text.includes("parameters.routes.reviewDecision"));
+        assert.deepEqual(requests, [{ url: location, method: "GET", body: null }]);
+        return;
+      }
+      await assert.rejects(() => family.review!(location, undefined, expected), ProductAnswer);
+      const returned = await observe(location, expected);
+      assert.ok(returned instanceof Response);
+      assert.equal(new URL(returned.headers.get("location") ?? "").searchParams.get("error"), "access_denied");
+      assert.deepEqual(requests, [
+        { url: location, method: "GET", body: null },
+        { url: `${origin}/decision/session-fixture`, method: "POST", body: { decision: "deny" } },
+      ]);
+    });
+  }
+
   it("keeps a recorded client callback without a declared decision route", async () => {
     const origin = "http://127.0.0.1:1";
     const redirectUri = "http://127.0.0.1:9/callback";
