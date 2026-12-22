@@ -796,6 +796,8 @@ export interface AuthorizationPrivacyFixture {
   readonly pushed?: {
     readonly eligible: AuthorizationPrivacyTranscript;
     readonly ineligible: AuthorizationPrivacyTranscript;
+    /** Two independent ordinary PAR replies in the same owner state. Not a review-stage control. */
+    readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
   };
   /**
    * Paired runs of the same interactive request with the same client state,
@@ -811,6 +813,9 @@ export interface AuthorizationPrivacyFixture {
      * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
      */
     readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    /** Matched same-state controls by observation position, separately for each side of interaction. */
+    readonly beforeControls?: readonly (readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript] | undefined)[];
+    readonly afterControls?: readonly (readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript] | undefined)[];
     /** Issuer-bound authorization endpoint origins of every instance the paired flows ran on (the ineligible flow may run on a second instance whose origin the first instance's metadata never names), gathered by the suite fixture from each instance's own metadata. */
     readonly authorizationOrigins?: readonly string[];
   };

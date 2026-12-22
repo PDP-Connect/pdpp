@@ -11,7 +11,9 @@ import { test } from "node:test";
 import { capturedExchangeEvidence, keepingRequestUrl } from "../src/harness/http.ts";
 import { wireTarget } from "../src/harness/wire-redaction.ts";
 import type { Evidence } from "../src/report/result.ts";
-import { explanationWithheld } from "../src/tests/authorization-review-privacy.ts";
+import type { AuthorizationPrivacyTranscript, AuthorizationReviewEvent } from "../src/harness/adapter.ts";
+import type { CaseContext } from "../src/harness/runner.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES, explanationWithheld } from "../src/tests/authorization-review-privacy.ts";
 
 const AS = "https://as.example";
 const CALLBACK = "http://127.0.0.1:43123/callback?error=access_denied&state=state-1";
@@ -56,4 +58,33 @@ test("AS-52 without a recorded deny exchange is not run (fixture:recorded-client
 test("AS-52 with the recorded deny naming the callback passes the gate", () => {
   const verdict = explanationWithheld(fixture as never, [receipt(), delivered(), receipt(), deny(), delivered()], new Set([AS]));
   assert.equal(verdict.outcome, "pass");
+});
+
+test("a pre-authentication control never clears uncertainty in a different post-interaction header", async () => {
+  const scenario = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial");
+  assert.ok(scenario);
+  const withId = (value: AuthorizationPrivacyTranscript, id: string) =>
+    ({ ...value, headers: { ...value.headers, "request-id": id } });
+  const beforeA = transcript({ method: "POST", url: `${AS}/api/pdpp/par` });
+  const before = [withId(beforeA, "abcdefgh"), withId(beforeA, "ijklmnop")] as const;
+  const afterA = transcript({ method: "GET", url: CALLBACK }, true);
+  const after = [withId(afterA, "abcdefgh"), withId(afterA, "ijklmnop")] as const;
+  const sequence = (explained: boolean, id: string): AuthorizationReviewEvent[] => {
+    const events: AuthorizationReviewEvent[] = flow(explained);
+    events[events.length - 1] = { kind: "client", transcript: withId(afterA, id) };
+    return events;
+  };
+  const run = (id: string, controlled: boolean) => scenario.run({
+    adapter: { authorizationPrivacyFixture: async () => ({
+      reviewBoundary: {
+        declined: sequence(false, "qrstuvwx"), ineligible: sequence(true, id),
+        beforeControls: [before], ...(controlled && { afterControls: [after] }),
+      },
+    }) },
+  } as unknown as CaseContext);
+  const pending = await run("zyxwvuts", false);
+  assert.equal(pending.outcome, "not-run");
+  assert.match(JSON.stringify(pending), /post-interaction/u);
+  assert.equal((await run("zyxwvuts", true)).outcome, "pass");
+  assert.equal((await run("zyxwvuts extra", true)).outcome, "fail");
 });

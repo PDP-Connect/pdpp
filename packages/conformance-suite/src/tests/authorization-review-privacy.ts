@@ -24,6 +24,7 @@ import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { comparePrivacyHeaders, type HeaderComparison } from "./privacy-header-comparison.ts";
 
 import {
   normalizeDenial,
@@ -232,42 +233,66 @@ function varyingMembers(pair: readonly [AuthorizationPrivacyTranscript, Authoriz
   return new Set([...a.keys(), ...b.keys()].filter((path) => a.get(path) !== b.get(path)));
 }
 
-/**
- * The transcript with every response header the product varies between two identical requests (a request or trace
- * identifier) replaced by one mark. The header must still be there on both sides, so its presence can still separate two
- * answers; only its per-response value cannot.
- */
-function settledHeaders(
-  transcript: AuthorizationPrivacyTranscript,
-  control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript] | undefined
-): AuthorizationPrivacyTranscript {
-  if (!control) return transcript;
-  const varying = varyingMembers(control);
-  const headers = Object.fromEntries(
-    Object.entries(transcript.headers).map(([name, value]) => [
-      name,
-      varying.has(`headers.${name.toLowerCase()}`) ? VARIES_IN_CONTROL : value,
-    ])
-  );
-  return { ...transcript, headers };
+type TranscriptControl = readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+type Comparable = ReturnType<typeof comparable>;
+
+const headerControl = (control: TranscriptControl | undefined) =>
+  control ? [privacyHeaders(control[0]), privacyHeaders(control[1])] as const : undefined;
+
+function withoutHeaders<T extends { readonly headers: unknown }>(snapshot: T): Omit<T, "headers"> {
+  const { headers: _headers, ...rest } = snapshot;
+  return rest;
 }
 
-/**
- * Whether two answers to the same request differ in a member the server does not vary between two identical requests
- * in one state. `control` is that same-state pair; no label from the adapter takes part.
- */
-export function differsBeyondControl(
-  control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript],
-  a: AuthorizationPrivacyTranscript,
-  b: AuthorizationPrivacyTranscript
-): boolean {
-  const varying = varyingMembers(control);
-  return !isDeepStrictEqual(comparableWithout(a, varying), comparableWithout(b, varying));
-}
-
+/** Earlier transaction comparisons still use their own observed variation for non-header paths. */
 function comparableWithout(transcript: AuthorizationPrivacyTranscript, varying: ReadonlySet<string>) {
-  return [...members(transcript)].map(([path, value]) => [path, varying.has(path) ? VARIES_IN_CONTROL : value]);
+  return [...members(transcript)].filter(([path]) => !path.startsWith("headers."))
+    .map(([path, value]) => [path, varying.has(path) ? VARIES_IN_CONTROL : value]);
 }
+
+function compareWithControl(a: AuthorizationPrivacyTranscript, b: AuthorizationPrivacyTranscript, control?: TranscriptControl): HeaderComparison {
+  const varying = control && varyingMembers(control);
+  const same = varying
+    ? isDeepStrictEqual(comparableWithout(a, varying), comparableWithout(b, varying))
+    : isDeepStrictEqual(withoutHeaders(comparable(a)), withoutHeaders(comparable(b)));
+  return same ? comparePrivacyHeaders(privacyHeaders(a), privacyHeaders(b), headerControl(control)) : "different";
+}
+
+export function compareBeyondControl(control: TranscriptControl, a: AuthorizationPrivacyTranscript, b: AuthorizationPrivacyTranscript): HeaderComparison {
+  return compareWithControl(a, b, control);
+}
+
+/** `prompt` and `login_hint` with their values, plain or percent-encoded inside another URL. */
+const PROBE_PARAMETERS = /(?:[?&]|%(?:25)*(?:26|3F))(?:prompt|login_hint)(?:=|%(?:25)*3D)(?:(?!%(?:25)*26)[^&\s;"'])*/giu;
+
+/** A redirect that repeats the request's own query repeats the probe's two parameters; that echo is not a decision. */
+function withoutProbeParameters(capture: AuthorizationPrivacyTranscript): AuthorizationPrivacyTranscript {
+  const headers = Object.fromEntries(Object.entries(capture.headers).map(([name, value]) => [name, value.replace(PROBE_PARAMETERS, "")]));
+  return { ...capture, headers };
+}
+
+export function mergeHeaderComparisons(outcomes: readonly HeaderComparison[]): HeaderComparison {
+  return outcomes.includes("different") ? "different" : outcomes.includes("undecided") ? "undecided" : "same";
+}
+
+export function needsHeaderControl(stage: string): CaseVerdict {
+  return notRun(reason.fixture("matched-privacy-header-variation",
+    `A same-state header control at the ${stage} stage with comparable value shapes and stable tokens.`));
+}
+
+function finalComparable(transcript: AuthorizationPrivacyTranscript): Comparable | null {
+  return clientOutcome(transcript).error === "access_denied"
+    ? normalizeDenial(transcript) as Comparable | null
+    : comparable(transcript);
+}
+
+function compareFinal(a: Comparable, b: Comparable, control?: TranscriptControl): HeaderComparison {
+  if (!isDeepStrictEqual(withoutHeaders(a), withoutHeaders(b))) return "different";
+  const first = control && finalComparable(control[0]);
+  const second = control && finalComparable(control[1]);
+  return comparePrivacyHeaders(a.headers, b.headers, first && second ? [first.headers, second.headers] : undefined);
+}
+
 
 function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
   const { error, credential } = clientOutcome(transcript);
@@ -319,7 +344,7 @@ function promptNotRead(
         `${probe.entryPoint} answered prompt=none with a missing-interaction error, so it handles noninteractive requests; the case needs an authenticated owner control there.`
       );
     }
-    if (probed.some((capture) => differsBeyondControl(probe.control, probe.control[0], capture))) {
+    if (probed.some((capture) => compareBeyondControl(probe.control, probe.control[0], withoutProbeParameters(capture)) !== "same")) {
       return inconclusive(
         `${probe.entryPoint} answered prompt=none differently from an ordinary request, but not with a missing-interaction error.`
       );
@@ -722,45 +747,34 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      const control = boundary.control;
-      const varying = control ? varyingMembers(control) : undefined;
-      const sameBefore = varying
-        ? isDeepStrictEqual(
-            declineBefore.map((item) => comparableWithout(item, varying)),
-            ineligibleBefore.map((item) => comparableWithout(item, varying))
-          )
-        : isDeepStrictEqual(
-            declineBefore.map((item) => comparable(item)),
-            ineligibleBefore.map((item) => comparable(item))
-          );
-      if (!sameBefore) {
-        return fail(
-          "Observable status, headers, redirects, body, or transaction state changed before owner authentication."
-        );
+      const before = declineBefore.length === ineligibleBefore.length
+        ? mergeHeaderComparisons(declineBefore.map((item, i) =>
+            compareWithControl(item, ineligibleBefore[i] as AuthorizationPrivacyTranscript,
+              boundary.beforeControls?.[i] ?? (declineBefore.length === 1 ? boundary.control : undefined))))
+        : "different";
+      if (before === "different") {
+        return fail("Observable status, headers, redirects, body, or transaction state changed before owner authentication.");
       }
+
       const denials = (events: readonly AuthorizationReviewEvent[]) =>
-        events
-          .slice(events.findIndex(({ kind }) => kind === "owner-interaction-completed") + 1)
-          .flatMap((event) =>
-            event.kind === "client"
-              ? [settledHeaders(event.transcript, control)].map((transcript) =>
-                  clientOutcome(transcript).error === "access_denied" ? normalizeDenial(transcript) : comparable(transcript)
-                )
-              : []
-          );
+        events.slice(events.findIndex(({ kind }) => kind === "owner-interaction-completed") + 1)
+          .flatMap((event) => event.kind === "client" ? [finalComparable(event.transcript)] : []);
       const declinedResults = denials(declined);
       const ineligibleResults = denials(ineligible);
-      if (declinedResults.includes(null) || ineligibleResults.includes(null)) {
-        return notRun(
-          reason.fixture(
-            "paired-post-review-decisions",
-            "A decoded post-review denial and its observed callback correlation."
-          )
-        );
+      if (declinedResults.some((item) => item === null) || ineligibleResults.some((item) => item === null)) {
+        return notRun(reason.fixture("paired-post-review-decisions", "A decoded post-review denial and its observed callback correlation."));
       }
-      if (!isDeepStrictEqual(declinedResults, ineligibleResults)) {
+      const after = declinedResults.length === ineligibleResults.length
+        ? mergeHeaderComparisons(declinedResults.map((item, i) =>
+            compareFinal(item as Comparable, ineligibleResults[i] as Comparable, boundary.afterControls?.[i])))
+        : "different";
+      if (after === "different") {
         return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
       }
+      if (before === "undecided" || after === "undecided") {
+        return needsHeaderControl(before === "undecided" ? "pre-authentication" : "post-interaction");
+      }
+
       return [...declined, ...ineligible].some(
         (event) => event.kind === "client" && usedAdapterCorrelation(event.transcript)
       )
@@ -794,23 +808,23 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           notRun(reason.input("capability:par", "Requires paired ordinary PAR captures from a disposable authorized fixture."))
         );
       }
-      const control = fixture?.reviewBoundary?.control;
-      const eligible = pushedReceipt(settledHeaders(pushed.eligible, control));
-      const ineligible = pushedReceipt(settledHeaders(pushed.ineligible, control));
-      if (!(eligible && ineligible && isDeepStrictEqual(eligible.otherObservables, ineligible.otherObservables))) {
-        if (!(eligible && ineligible)) {
-          return fail(
-            "The comparison includes an invalid ordinary PAR receipt; both must be accepted pre-owner binding receipts."
-          );
-        }
-        // Report only fixed channel names, never receipt values, URI forms, or keys supplied by the adapter.
-        const channels = (["status", "headers", "body", "callback", "transactionStates"] as const)
-          .filter((key) => !isDeepStrictEqual(eligible.otherObservables[key], ineligible.otherObservables[key]))
-          .map((key) => (key === "transactionStates" ? "transaction state" : key));
-        return fail(
-          `The ordinary PAR receipts differ in observed channels: ${channels.join(", ") || "receipt observations"}.`
-        );
+      const eligible = pushedReceipt(pushed.eligible);
+      const ineligible = pushedReceipt(pushed.ineligible);
+      if (!(eligible && ineligible)) {
+        return fail("The comparison includes an invalid ordinary PAR receipt; both must be accepted pre-owner binding receipts.");
       }
+      const headerDifference = comparePrivacyHeaders(
+        eligible.otherObservables.headers, ineligible.otherObservables.headers, headerControl(pushed.control)
+      );
+      // Report fixed channel names only. Do not include a header value or a name supplied by a transcript.
+      const channels = (["status", "body", "callback", "transactionStates"] as const)
+        .filter((key) => !isDeepStrictEqual(eligible.otherObservables[key], ineligible.otherObservables[key]))
+        .map((key) => key === "transactionStates" ? "transaction state" : key);
+      if (headerDifference === "different" || channels.length > 0) {
+        return fail(`The ordinary PAR receipts differ in observed channels: ${[...(headerDifference === "different" ? ["headers"] : []), ...channels].join(", ")}.`);
+      }
+      if (headerDifference === "undecided") return withSavedObservation(needsHeaderControl("pushed-request"));
+
       if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
         return suiteError(PRIVACY_CORRELATION_INPUT);
       }

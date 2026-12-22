@@ -36,7 +36,7 @@ import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
 import { caseReading, maskedText } from "./reading-statement.ts";
 import { sampleReviewBounds } from "./consent-review-bounds.ts";
-import { differsBeyondControl } from "./authorization-review-privacy.ts";
+import { compareBeyondControl, mergeHeaderComparisons, needsHeaderControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
@@ -1931,12 +1931,12 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      return first.every(
-        (transcript, index) =>
-          !differsBeyondControl([transcript, second[index] as typeof transcript], transcript, third[index] as typeof transcript)
-      )
-        ? pass()
-        : fail("A valid request's public answer before owner entry depended on private eligibility.");
+      const compared = mergeHeaderComparisons(first.map((transcript, index) =>
+        compareBeyondControl([transcript, second[index] as typeof transcript], transcript, third[index] as typeof transcript)));
+      if (compared === "different") {
+        return fail("A valid request's public answer before owner entry depended on private eligibility.");
+      }
+      return compared === "undecided" ? needsHeaderControl("pre-authentication") : pass();
     }
   ),
   selectionCase(

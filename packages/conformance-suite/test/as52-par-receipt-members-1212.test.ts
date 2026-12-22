@@ -82,12 +82,49 @@ test("a header the server changes on every answer does not separate two receipts
   const control = [traced("aaaaaaaa", "req_1"), traced("bbbbbbbb", "req_2")] as const;
   const compare = (ineligible: AuthorizationPrivacyTranscript, withControl = true) =>
     runFixture({
-      pushed: { eligible: traced("abcdefgh", "req_3"), ineligible },
-      reviewBoundary: { declined: [], ineligible: [], ...(withControl && { control }) },
+      pushed: { eligible: traced("abcdefgh", "req_3"), ineligible, ...(withControl && { control }) },
+      // A review-stage control is not evidence about these PAR headers.
+      reviewBoundary: { declined: [], ineligible: [], control },
     });
   assert.equal((await compare(traced("ijklmnop", "req_4"))).outcome, "pass");
   assert.equal((await compare(traced("ijklmnop", "req_4"), false)).outcome, "fail");
   assert.equal((await compare(receipt("ijklmnop"))).outcome, "fail");
   const stateful = { ...traced("ijklmnop", "req_4"), headers: { "content-type": "application/problem+json", "request-id": "req_4" } };
   assert.equal((await compare(stateful)).outcome, "fail");
+});
+
+test("PAR headers preserve stable pieces and leave bare shape differences undecided", async () => {
+  const sample = (uri: string, id: string, nonce: string, cookie: string, seconds: string): AuthorizationPrivacyTranscript => ({
+    ...receipt(uri),
+    headers: {
+      "content-type": "application/json",
+      "request-id": id,
+      date: `Mon, 14 Dec 2026 09:36:${seconds} GMT`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'`,
+      "set-cookie": `fixture=${cookie}; Path=/; HttpOnly; Secure`,
+    },
+  });
+  const control = [
+    sample("aaaaaaaa", "abcdefgh", "abcDEF11", "aaaAB111", "01"),
+    sample("bbbbbbbb", "ijklmnop", "ghiJKL22", "bbbCD222", "02"),
+  ] as const;
+  const first = sample("cccccccc", "qrstuvwx", "mnoPQR33", "cccEF333", "03");
+  const second = sample("dddddddd", "zyxwvuts", "stuVWX44", "dddGH444", "04");
+  const compare = (other: AuthorizationPrivacyTranscript, withControl = true) =>
+    runFixture({ pushed: { eligible: first, ineligible: other, ...(withControl && { control }) } });
+  assert.equal((await compare(second)).outcome, "pass");
+  const withHeader = (header: string, value: string) => ({ ...second, headers: { ...second.headers, [header]: value } });
+  for (const other of [
+    withHeader("request-id", "zyxwvuts extra"),
+    withHeader("content-security-policy", "default-src 'none'; script-src 'nonce-stuVWX44'; img-src 'none'"),
+    withHeader("set-cookie", "fixture=dddGH444; Path=/fixture; HttpOnly; Secure"),
+  ]) {
+    const result = await compare(other);
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    assert.doesNotMatch(JSON.stringify(result), /zyxwvuts|stuVWX44|dddGH444/u);
+  }
+  const longer = await compare(withHeader("request-id", "zyxwvutslonger"));
+  assert.equal(longer.outcome, "not-run");
+  assert.match(JSON.stringify(longer), /matched-privacy-header-variation/u);
+  assert.equal((await compare(second, false)).outcome, "not-run");
 });

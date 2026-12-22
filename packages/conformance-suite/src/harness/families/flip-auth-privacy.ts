@@ -504,7 +504,12 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       journey = await AuthorizationJourney.open(ineligibleRun);
       const eligible = await reviewFlow(run, owner, state, details);
       const ineligible = await reviewFlow(ineligibleRun, journey, state, ineligibleRequest(), true);
-      const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
+      const control = eligible && ineligible ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
+      // Repeat the fixture's ordinary eligible decline for a post-review same-state control.
+      const repeat = eligible?.callback && ineligible?.callback
+        ? await reviewFlow(run, owner, state, details).catch(() => undefined)
+        : undefined;
+      const after = eligible?.callback && repeat?.callback ? [eligible.callback, repeat.callback] as const : undefined;
       // Both instances, before the second stops: the ineligible flow's redirect comes from the second instance's origin.
       const authorizationOrigins = [...new Set([...await authorizationOriginsOf(run.bases), ...await authorizationOriginsOf(ineligibleRun.bases)])];
       const approvalState = randomBytes(12).toString("base64url");
@@ -513,10 +518,14 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const successful = await approvedFlow(run, owner, approvalState, details, seeded.instanceId).catch(() => undefined);
       return {
         ...(archive && { archive }),
-        ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
+        ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt, ...(control && { control }) } }),
         ...(eligible?.callback && { declined: eligible.callback }),
         ...(ineligible?.callback && { ineligible: ineligible.callback }),
-        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events, authorizationOrigins, ...(control && { control }) } }),
+        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: {
+          declined: eligible.events, ineligible: ineligible.events, authorizationOrigins,
+          ...(control && { beforeControls: [control] }),
+          ...(after && { afterControls: [after] }),
+        } }),
         ...(successful && { successful }),
         ...(promptProbes && { promptProbes }),
       };
