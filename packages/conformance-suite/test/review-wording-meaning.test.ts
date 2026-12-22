@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationReview } from "../src/harness/families/authorization.ts";
-import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
+import { disclosureStatementsOf } from "../src/harness/families/flip-auth-disclosure.ts";
+import type { DisclosureStatement, DisclosureTemplate } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
@@ -362,4 +363,85 @@ test("AS-31c does not pass wording that omits or reverses the envelope duty", as
   ] as const) {
     assert.equal(resultFor(await envelope(wording), "AS-31c").outcome, expected, wording);
   }
+});
+
+// A product that words these duties in its own way lists its exact sentences as tested wording (`disclosureTemplate`).
+const OWN_WORDING = {
+  "keep-use-for-purpose": ["This app may go on with the data for what you approved.", "That stops when you want it gone."],
+  "no-retention-limit": ["This app names no end for keeping your data."],
+  "owner-can-decline-unlimited": ["Say no if that is not what you want."],
+  "deletion-any-time": ["Whenever you like, have this app delete it."],
+  "learns-on-answer": ["This app hears from us when it calls and we pick up."],
+  "attempt-not-answer": ["Calling is not hearing back.", "It can take any amount of time."],
+  "not-running-does-not-check": ["This app is silent while it is off."],
+  "outage-keeps-indefinitely": ["If we are gone for good, this app may go on for ever."],
+  "erasure-scope": ["Deleting reaches copies of copies too."],
+  "offered-deletion-instruction": ["Deleting inside this app counts at once."],
+} as const;
+const OWN_LIMIT = "This app promises to drop its copy after thirty days.";
+
+function ownTemplate(expiry: "delete" | "anonymize" = "delete"): DisclosureTemplate {
+  return {
+    accepted: OWN_WORDING,
+    contradicting: { "erasure-scope": ["Deleting never reaches backups."] },
+    language: "en",
+    omissionSafe: { "retention-limit-bounds": ["A stated end holds."] },
+    preventionClaims: [],
+    retention: [{ terms: { max_duration: "P30D", on_expiry: expiry }, wording: [OWN_LIMIT] }],
+  };
+}
+
+const quote = (text: string) => `^${text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`;
+
+function ownReview(template: DisclosureTemplate, edit: (sentences: readonly string[]) => readonly string[] = (all) => all) {
+  const sentences = Object.entries(OWN_WORDING);
+  const facets = {
+    ...Object.fromEntries(sentences.map(([facet, texts]) => [facet, texts.map(quote)])),
+    "retention-limit-bounds": [quote(OWN_LIMIT), quote("A stated end holds.")],
+    "erasure-scope": [quote(OWN_WORDING["erasure-scope"][0]), "^Deleting never reaches"],
+  };
+  return observe(HELD, (review) => {
+    assert.ok(review.shown);
+    const limited = (review.shown.disclosureStatements ?? []).some(({ facet }) => facet === "retention-limit-bounds");
+    const unlimitedOnly = ["no-retention-limit", "owner-can-decline-unlimited", "outage-keeps-indefinitely"];
+    const items = edit([
+      ...sentences.filter(([facet]) => !(limited && unlimitedOnly.includes(facet))).flatMap(([, texts]) => texts),
+      ...(limited ? [OWN_LIMIT, "A stated end holds."] : []),
+    ]);
+    const statements = disclosureStatementsOf(
+      { facets, language: "en", regions: ["held"] },
+      { held: { found: true, items, text: items.join(" ") } },
+      template
+    );
+    assert.ok(statements);
+    return { ...review, shown: { ...review.shown, disclosureStatements: statements } };
+  });
+}
+
+test("a review that shows all of the product's own tested wording passes every held-data duty", async () => {
+  const results = await ownReview(ownTemplate());
+  for (const id of [...HELD_RECORDS, "6.R1299-1"]) {
+    assert.equal(resultFor(results, id).outcome, "pass", id);
+  }
+});
+
+test("the same review with no tested wording declared goes to a reader", async () => {
+  const results = await ownReview({ accepted: {}, contradicting: {}, language: "en", preventionClaims: [] });
+  assert.equal(resultFor(results, "6.R1293-1").outcome, "not-verified");
+});
+
+test("one of two tested sentences does not settle a duty that needs both", async () => {
+  const results = await ownReview(ownTemplate(), (all) => all.filter((text) => text !== "It can take any amount of time."));
+  assert.equal(resultFor(results, "6.R1293-1").outcome, "not-verified");
+  assert.equal(resultFor(results, "6.R1291-1").outcome, "pass");
+});
+
+test("a sentence outside the tested wording keeps its duty with a reader", async () => {
+  const results = await ownReview(ownTemplate(), (all) => [...all, "Deleting never reaches backups."]);
+  assert.notEqual(resultFor(results, "6.R1297-1").outcome, "pass");
+});
+
+test("tested wording for another action at the limit contradicts the request", async () => {
+  const results = await ownReview(ownTemplate("anonymize"));
+  assert.equal(resultFor(results, "6.R1290-1").outcome, "fail");
 });

@@ -306,6 +306,13 @@ export interface DisclosureStatement {
   readonly facet?: DisclosureFacet;
   readonly language: string | null;
   readonly text: string;
+  /**
+   * Set when the product's tested wording (`disclosureTemplate`) lists this exact sentence for the sentence's own facet:
+   * every sentence listed as stating that facet, or an empty list when this one is listed as conveying nothing about it.
+   */
+  readonly tested?: readonly string[];
+  /** The retention terms the tested wording lists this exact sentence for. */
+  readonly testedTerms?: DisclosureRetention;
 }
 
 export interface DisclosureRetention {

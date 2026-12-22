@@ -8,7 +8,7 @@
 // says what a facet means or whether a statement is right: that stays in the cases.
 
 import type { CapturedRegion } from "../browser/owner-pages.ts";
-import type { DisclosureFacet, DisclosureStatement } from "../selection-fixture.ts";
+import type { DisclosureFacet, DisclosureStatement, DisclosureTemplate } from "../selection-fixture.ts";
 
 /** What the kit declares (`parameters.disclosure`). */
 export interface DisclosureDeclaration {
@@ -22,6 +22,24 @@ export interface DisclosureDeclaration {
   readonly explanation?: string;
 }
 
+/** What the product's tested wording says of one exact sentence. A sentence it lists as contradicting the facet stays unmarked. */
+function testedReading(
+  text: string,
+  facet: DisclosureFacet | undefined,
+  language: string | null,
+  template: DisclosureTemplate | undefined
+): Pick<DisclosureStatement, "tested" | "testedTerms"> {
+  if (template === undefined || language !== template.language) return {};
+  const listed = (wording: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>> | undefined, name: DisclosureFacet) =>
+    wording?.[name]?.includes(text) === true;
+  if (facet !== undefined && listed(template.contradicting, facet)) return {};
+  const retention = template.retention?.find(({ wording }) => wording.includes(text));
+  if (facet === "retention-limit-bounds" && retention) return { tested: retention.wording, testedTerms: retention.terms };
+  const accepted: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>> = template.accepted;
+  if (facet !== undefined && listed(accepted, facet)) return { tested: accepted[facet] ?? [] };
+  return facet !== undefined && listed(template.omissionSafe, facet) ? { tested: [] } : {};
+}
+
 const SENTENCE = /(?<=[.!?])\s+(?=[A-Z])/u;
 
 /**
@@ -30,7 +48,8 @@ const SENTENCE = /(?<=[.!?])\s+(?=[A-Z])/u;
  */
 export function disclosureStatementsOf(
   declaration: DisclosureDeclaration,
-  captured: Readonly<Record<string, CapturedRegion>> | undefined
+  captured: Readonly<Record<string, CapturedRegion>> | undefined,
+  template?: DisclosureTemplate
 ): readonly DisclosureStatement[] | undefined {
   if (captured === undefined) return undefined;
   const patterns = Object.entries(declaration.facets).flatMap(([facet, sources]) =>
@@ -47,7 +66,7 @@ export function disclosureStatementsOf(
       .filter(Boolean)
       .map((text) => {
         const facet = patterns.find(([, pattern]) => pattern.test(text))?.[0];
-        return { ...(facet !== undefined && { facet }), language, text };
+        return { ...(facet !== undefined && { facet }), language, text, ...testedReading(text, facet, language, template) };
       });
   });
 }

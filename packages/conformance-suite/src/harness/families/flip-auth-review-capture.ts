@@ -276,7 +276,7 @@ export async function readOpenReview(
         ...(linkOf("requesterHomepageLink") && { uri: linkOf("requesterHomepageLink") }),
       }
     : undefined;
-  const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
+  const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions, run.parameters.disclosureTemplate);
   const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
     ...(requesterMonogram !== undefined && { requesterMonogram }),
     ...(declarationLabel && { declarationLabel }),

@@ -854,9 +854,24 @@ function region(rows: ReviewRows, facets: readonly DisclosureFacet[]) {
     relevant,
     sentences,
     absent: relevant.every((row) => !row.text.trim()) && !unlabelled,
+    /** The sentences the product's tested wording does not list: each of these has to state a fact by its own words. */
+    open: englishSentences(relevant.filter(({ tested }) => tested === undefined)),
     // A tagged row is location evidence, not a claim about what the words mean.
     unresolved: relevant.some((row) => row.text.trim() && !englishReview(row)),
   };
+}
+
+/**
+ * The review shows every sentence the product's tested wording lists for this facet, and no other sentence about it. One of
+ * several listed sentences is not enough here: a duty with two facts needs both.
+ */
+function showsTestedWording(rows: ReviewRows, facet: DisclosureFacet): boolean {
+  const own = rows.filter((row) => row.facet === facet);
+  const shown = new Set(own.map(({ text }) => text));
+  return (
+    own.every(({ tested }) => tested !== undefined) &&
+    own.some(({ tested }) => tested !== undefined && tested.length > 0 && tested.every((text) => shown.has(text)))
+  );
 }
 
 function combineWording(parts: readonly ReviewWording[]): ReviewWording {
@@ -880,12 +895,12 @@ function heldFacet(rows: ReviewRows, check: (typeof HELD_WORDING)[number]): Revi
     return "missing";
   }
   // Every fact of the duty must be stated, and every sentence must state one: wording that adds an unrecognised claim
-  // is not settled by the recognised ones beside it.
+  // is not settled by the recognised ones beside it. The product's own tested wording settles its exact sentences.
   if (
     !selected.unresolved &&
     statements.length > 0 &&
-    statements.every(states) &&
-    duty.facts.every((fact) => statements.some(fact))
+    selected.open.every(states) &&
+    (duty.facts.every((fact) => statements.some(fact)) || showsTestedWording(rows, check.facet))
   ) {
     return "affirmative";
   }
@@ -945,15 +960,19 @@ function affirmsExpiryDisposal(line: string): boolean {
 }
 
 function limitedRetentionWording(rows: ReviewRows) {
-  const { absent, sentences, unresolved } = region(rows, ["retention-limit-bounds"]);
-  const bounds = sentences.map((line) => mentionedRetentionBound(line)).filter((hours) => hours !== undefined);
+  const { absent, open, relevant, sentences, unresolved } = region(rows, ["retention-limit-bounds"]);
+  const testedTerms = relevant.flatMap((row) => row.testedTerms ?? []);
+  const bounds = [
+    ...open.map((line) => mentionedRetentionBound(line)),
+    ...testedTerms.map((terms) => displayedRetentionHours(terms.max_duration)),
+  ].filter((hours) => hours !== undefined);
   // An explicit disposal action at expiry is independently meaningful on another row or in its own section.
   const endRows = englishSentences(rows).filter(
     (line) => RETENTION_EXPIRY.test(line) || (MAXIMUM_BOUND.test(line) && /\bthen\b/iu.test(line))
   );
   const complete =
     !unresolved &&
-    sentences.every((line) => mentionedRetentionBound(line) !== undefined || affirmsExpiryDisposal(line));
+    open.every((line) => mentionedRetentionBound(line) !== undefined || affirmsExpiryDisposal(line));
   const duration = classifyReviewWording({
     contradiction:
       sentences.some((line) => RETENTION_BOUND_NEGATED.test(line)) ||
@@ -962,29 +981,32 @@ function limitedRetentionWording(rows: ReviewRows) {
     missing: absent,
   });
   const disposal = classifyReviewWording({
-    contradiction: endRows.some((line) => RETENTION_OTHER_ACTION.test(line) || BOUND_THEN_OTHER.test(line)),
-    affirmative: complete && endRows.some(affirmsExpiryDisposal),
+    contradiction:
+      endRows.some((line) => RETENTION_OTHER_ACTION.test(line) || BOUND_THEN_OTHER.test(line)) ||
+      testedTerms.some((terms) => terms.on_expiry !== RETENTION.on_expiry),
+    affirmative: complete && (endRows.some(affirmsExpiryDisposal) || testedTerms.length > 0),
     missing: absent,
   });
   return { duration, disposal };
 }
 
 function unlimitedRetentionWording(rows: ReviewRows) {
-  const { absent, sentences, unresolved } = region(rows, ["no-retention-limit", "owner-can-decline-unlimited"]);
+  const { absent, open, sentences, unresolved } = region(rows, ["no-retention-limit", "owner-can-decline-unlimited"]);
   const announced = sentences.some((line) => NO_LIMIT.test(line));
   const until = sentences.some((line) => UNTIL_DELETION.test(line));
   const complete =
-    !unresolved && sentences.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line) || DECLINE.test(line));
+    !unresolved && open.every((line) => NO_LIMIT.test(line) || UNTIL_DELETION.test(line) || DECLINE.test(line));
   const stated = classifyReviewWording({
     contradiction: sentences.some(
       (line) => mentionedRetentionBound(line, false) !== undefined || KEEPING_CONTRADICTION.test(line)
     ),
-    affirmative: complete && announced && until,
+    affirmative: complete && ((announced && until) || showsTestedWording(rows, "no-retention-limit")),
     missing: absent,
   });
   const decline = classifyReviewWording({
     contradiction: sentences.some((line) => DECLINE_DENIED.test(line)),
-    affirmative: complete && sentences.some((line) => DECLINE.test(line)),
+    affirmative:
+      complete && (sentences.some((line) => DECLINE.test(line)) || showsTestedWording(rows, "owner-can-decline-unlimited")),
     // Decline wording may sit in a row this slice does not hold, so not matching DECLINE is never "missing".
     missing: absent,
   });
@@ -1613,7 +1635,7 @@ const DELETION_CONTRADICTION =
  * unrecognised wording goes to a reader rather than passing or failing on a substring.
  */
 export function deletionInstructionWording(rows: ReviewRows): ReviewWording {
-  const { absent, sentences, unresolved } = region(rows, ["offered-deletion-instruction"]);
+  const { absent, open, sentences, unresolved } = region(rows, ["offered-deletion-instruction"]);
   if (
     sentences.some(
       (sentence) =>
@@ -1632,11 +1654,12 @@ export function deletionInstructionWording(rows: ReviewRows): ReviewWording {
   const instruction = sentences.some(
     (sentence) => DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
   );
-  const complete = sentences.every(
+  const complete = open.every(
     (sentence) =>
       DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
   );
-  return !unresolved && binds && instruction && complete ? "affirmative" : "review";
+  const stated = (binds && instruction) || showsTestedWording(rows, "offered-deletion-instruction");
+  return !unresolved && stated && complete ? "affirmative" : "review";
 }
 
 /**

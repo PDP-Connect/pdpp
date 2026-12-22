@@ -155,6 +155,7 @@ export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
 export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
   const { journey } = parts;
   const disclosureDeclaration = parts.run?.parameters.disclosure;
+  const disclosureTemplate = parts.run?.parameters.disclosureTemplate;
   const pageTasks: ReadonlySet<string> = new Set((parts.run?.parameters.pages ?? []).map(({ task }) => task));
   const target = journey.client();
   const initialDeclarationSnapshot = {};
@@ -304,7 +305,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const statements =
       disclosure === undefined
         ? undefined
-        : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
+        : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured, disclosureTemplate);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
     const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource, choice?.streams !== undefined && Object.keys(choice.streams).length > 0 ? ownerReviewQuery(choice.streams) : undefined) : undefined;

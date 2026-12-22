@@ -621,6 +621,9 @@ tested wording. A product declares `disclosureTemplate`: its `language`, for eac
 technical prevention (`preventionClaims`, empty when it has none), and for each retention limit and expiry action the exact
 sentence (`retention`). The suite compares what the review shows with these sentences word for word; a sentence that matches
 none is left for human review and is never judged. The template says what the product's team tested; it decides no verdict.
+The rules about what the review says of held data (Core 1286-1299) read a sentence by its meaning first. Where the suite does
+not recognize the product's own words, a duty is stated when the review shows every sentence the template lists for that facet
+and no sentence that contradicts it.
 
 Producer decisions. The record rules about append-only duplicates and conflicts, invalid keys and mutable overwrites write to a
 disposable instance the suite opens itself: it registers a fresh connection of its operator source
