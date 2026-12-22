@@ -545,6 +545,21 @@ test("SourceDeclaration semantic validation covers display languages, time field
   assert.deepEqual(failuresOf(withStream({ consent_time_field: "id" })), [
     { code: "source.declaration.ineligible_consent_time_field", path: "/streams/0/consent_time_field" },
   ]);
+  // A time field can take its type and format from a local reference or from another part of the schema.
+  const withTime = (time: Record<string, unknown>, root: Record<string, unknown> = {}) => {
+    const properties = { ...(issuesStream.schema.properties as Record<string, unknown>), updated_at: time };
+    return failuresOf(withStream({ query: {}, schema: { ...issuesStream.schema, ...root, properties } }));
+  };
+  const $defs = { time: { format: "date-time", type: "string" } };
+  assert.deepEqual(withTime({ $ref: "#/$defs/time" }, { $defs }), []);
+  assert.deepEqual(withTime({ type: "string" }, { patternProperties: { "^updated_": { format: "date" } } }), []);
+  for (const time of [
+    { type: "string" },
+    { $ref: "#/$defs/time", type: "integer" },
+    { $ref: "#/$defs/time", format: "time" },
+  ]) {
+    assert.equal(withTime(time, { $defs })[0]?.code, "source.declaration.ineligible_consent_time_field");
+  }
   assert.deepEqual(failuresOf(withStream({ schema: { ...issuesStream.schema, required: ["absent"] } })), [
     { code: "source.declaration.unknown_schema_field", path: "/streams/0/schema/required" },
   ]);

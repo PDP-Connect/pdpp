@@ -513,6 +513,19 @@ function nonNullSchemaTypes(schema: unknown): unknown[] {
   return types.filter((type) => type !== "null");
 }
 
+/** JSON Schema keywords through which one schema takes constraints from another. */
+const INDIRECT_SCHEMA_KEYWORDS = [
+  "$ref",
+  "$dynamicRef",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "dependentSchemas",
+  "patternProperties",
+] as const;
+
 function hasOneNonNullType(schema: unknown, allowed: ReadonlySet<string>): boolean {
   const types = nonNullSchemaTypes(schema);
   return types.length === 1 && allowed.has(types[0] as string);
@@ -537,6 +550,30 @@ function isScalarGroupSchema(schema: unknown): boolean {
 function isTimeBucketSchema(schema: unknown): boolean {
   const value = schema as Record<string, unknown> | null | undefined;
   return hasOneNonNullType(schema, new Set(["string"])) && (value?.format === "date" || value?.format === "date-time");
+}
+
+/**
+ * Whether the field certainly cannot hold a time bound. A type and a format can also come from a reference, or from
+ * another part of the stream schema: when one is absent here and such a part exists, this check cannot decide.
+ */
+function cannotHoldTime(stream: SourceDeclarationStream, schema: unknown): boolean {
+  const value = schema as Record<string, unknown> | null | undefined;
+  const types = nonNullSchemaTypes(schema);
+  if (types.length > 0 && !types.includes("string")) {
+    return true;
+  }
+  if (value?.format !== undefined && value.format !== "date" && value.format !== "date-time") {
+    return true;
+  }
+  return !(isTimeBucketSchema(schema) || hasIndirectConstraints(schema) || hasIndirectConstraints(stream.schema));
+}
+
+function hasIndirectConstraints(schema: unknown): boolean {
+  return (
+    typeof schema === "object" &&
+    schema !== null &&
+    INDIRECT_SCHEMA_KEYWORDS.some((name) => Object.hasOwn(schema, name))
+  );
 }
 
 function pushInvalidQueryFieldType(
@@ -574,7 +611,7 @@ function pushTimeAndDisplayFieldFailures(
 ): void {
   // Core Section 5: only a `date` or `date-time` string can hold a time bound. An undeclared field is reported above.
   const timeField = stream.consent_time_field;
-  if (timeField && fields.has(timeField) && !isTimeBucketSchema(schemaProperty(stream, timeField))) {
+  if (timeField && fields.has(timeField) && cannotHoldTime(stream, schemaProperty(stream, timeField))) {
     failures.push({
       code: "source.declaration.ineligible_consent_time_field",
       path: `${basePath}/consent_time_field`,

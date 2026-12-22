@@ -539,6 +539,10 @@ function declarationIssues(value: Declaration, positions: LocalizedPositions): I
   if (!semantics.ok) {
     for (const { code, path, reference } of semantics.failures) {
       if (
+        // The checks below read the time field and the display languages in more depth, and name the clause.
+        code.endsWith(".ineligible_consent_time_field") ||
+        code.endsWith(".duplicate_display_language") ||
+        code.endsWith(".missing_default_language") ||
         code.endsWith(".nonlocal_schema_reference") ||
         code.endsWith(".invalid_query_field_type") ||
         path.includes("/query/search") ||

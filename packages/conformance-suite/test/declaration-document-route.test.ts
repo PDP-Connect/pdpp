@@ -50,8 +50,8 @@ test("the product receives the exact document, unknown members included, and its
 });
 
 test("broken twin: a route whose body rebuilds the document is refused before anything is sent", () => {
-  const run = kitWith("http://127.0.0.1:9", { method: "POST", url: "{as}/declarations", as: "owner", body: { declaration: "{document}" } });
-  assert.throws(() => validateKit(run), /must send exactly \{document\} as its body/u);
+  const run = kitWith("http://127.0.0.1:9", { method: "POST", url: "{as}/declarations", as: "owner", body: { streams: "{document.streams}" } });
+  assert.throws(() => validateKit(run), /must contain exactly one \{document\}/u);
 });
 
 test("no input: a kit with no such route has no member, so the cases keep their missing-member reason", () => {
