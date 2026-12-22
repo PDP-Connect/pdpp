@@ -116,6 +116,8 @@ export interface AuthorizationReview {
   readonly eligibilityExplanation?: string;
   readonly finish: (decision: "approve" | "decline", revision: string) => Promise<Response>;
   readonly renderedHtml?: string;
+  /** The visible words of each consent category, from the `category.*` regions a kit names on its own final review. */
+  readonly categoryTexts?: Readonly<Record<string, string>>;
   readonly representative?: {
     readonly events: readonly {
       readonly phase: "authenticated" | "verified" | "subject-review" | "approval";

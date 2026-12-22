@@ -59,6 +59,8 @@ export const PAGE_READING_SECTIONS = {
   "identity-policy-claims": ["requester", "policy", "client-claims"],
 } as const;
 export type PageReadingKind = keyof typeof PAGE_READING_SECTIONS;
+/** The visible words of each consent category, read from the regions a kit names (`category.data`, `category.policy`, ...). */
+export type CategoryTexts = Readonly<Record<string, string>>;
 
 /**
  * The words a signer reads for one page question: the order of the page's consent categories, then the text of each
@@ -73,10 +75,18 @@ export type PageReadingKind = keyof typeof PAGE_READING_SECTIONS;
 export function pageReadingText(
   kind: PageReadingKind,
   html: string | undefined,
-  requesterLabel?: string | null
+  requesterLabel?: string | null,
+  named?: CategoryTexts
 ): string | undefined {
   if (!html?.trim()) {
     return undefined;
+  }
+  // A kit that names the page's category regions decides where each category is; the page needs no markup of the suite's.
+  if (named !== undefined) {
+    const names: readonly string[] = PAGE_READING_SECTIONS[kind];
+    return names.every((name) => named[name]?.trim())
+      ? names.map((name) => `${name}: ${maskedText(named[name] ?? "", requesterLabel)}`).join("\n").replaceAll("selection:{handle}", "{connection}")
+      : undefined;
   }
   const sections = [
     ...html.matchAll(/<section\b[^>]*\bdata-category="(?<name>[^"]+)"[^>]*>(?<body>[\s\S]*?)<\/section>/gu),

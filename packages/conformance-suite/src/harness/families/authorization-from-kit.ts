@@ -343,6 +343,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // Declaration wording the owner's steps before this review showed, from their own captures.
       ...(read !== undefined && read.earlierSteps.length > 0 && { earlierSteps: read.earlierSteps }),
       ...(shown !== undefined && { renderedHtml: shown }),
+      ...(read?.categoryTexts && { categoryTexts: read.categoryTexts }),
       // The terms the owner's retained consent record keeps for this approval, found through the owner's own routes.
       retained: async () => {
         // The exact approved artifact can bind a persisted read even if the page did not expose the same rendered terms.

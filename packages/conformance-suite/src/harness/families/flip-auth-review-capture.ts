@@ -239,6 +239,12 @@ export async function readOpenReview(
           purposeTreatment: treatmentOf("purposeBlock"),
         }
       : undefined;
+  // Where the page keeps each consent category, when the kit names those regions: the words a person reads to say whether
+  // the categories are apart. A category the page did not draw is left out, and its reading then has nothing to read.
+  const categories = Object.entries(regions ?? {}).filter(([key]) => key.startsWith("category."));
+  const categoryTexts = categories.length === 0
+    ? undefined
+    : Object.fromEntries(categories.flatMap(([key, region]) => (region.found && region.text ? [[key.slice("category.".length), region.text]] : [])));
   const logo = shownRegion("requesterLogo");
   const assetTrace = onePage && owner.pageAssets ? requesterAssetTrace(run, artifact?.clientId, outcome.url, logo?.src ?? (absent("requesterLogo") ? null : undefined), await owner.pageAssets()) : undefined;
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
@@ -312,6 +318,7 @@ export async function readOpenReview(
     ...(displayedAccessMode && { displayedAccessMode }),
     ...(requesterLinks && { requesterLinks }),
     ...(assetTrace && { assetTrace }),
+    ...(categoryTexts && { categoryTexts }),
     // The digest the owner approves with is the one of the review as narrowed (a product digests the narrowed selection).
     revision: approvalDigest(returned, narrowedRead?.reply.status === 200 ? narrowedRead.returned : undefined),
     // The display values the review route says it chose, with their languages: what the approval binds (AS-34).

@@ -344,6 +344,20 @@ test("6.R1051-2: distinct labels without an independent reading are not a pass",
   assert.equal(claimRegisterVerdict("<main>Fixture Reader says: a promise</main>", true, "separate").outcome, "pass");
 });
 
+test("6.R1051-2, 6.R1069-2: a kit that names the category regions needs no markup of the suite's on the page", () => {
+  const page = "<main><p>Reader wants your data</p><ul><li>Accounts</li></ul><p>Reader says: a promise</p></main>";
+  const named = { data: "Accounts", "client-claims": "Reader says: a promise" };
+  const claims = claimRegisterVerdict(page, true, undefined, "Reader", named);
+  assert.ok("observedPass" in claims && claims.observedPass === true && "readings" in claims);
+  assert.equal(claims.readings?.[0]?.text, "client-claims: {requester} says: a promise");
+  const data = dataContainerVerdict(page, undefined, "Reader", named);
+  assert.ok("observedPass" in data && data.observedPass === true);
+  // A category the page did not draw has nothing to read, whatever markup the page has.
+  const missing = dataContainerVerdict(`${page}<section data-category="data">Accounts</section>`, undefined, "Reader", { data: "" });
+  assert.equal(missing.outcome, "not-run");
+  assert.ok(!("observedPass" in missing));
+});
+
 test("6.R1299-1: a negated or deferred binding sentence is not the deletion statement", () => {
   const oldPhrase = (text: string) =>
     /\binstruction\b[^.]*\bnot\b[^.]*\bphysical deletion\b/iu.test(text) && /\bbinds?\b[^.]*\bat once\b/iu.test(text);
