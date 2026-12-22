@@ -20,7 +20,6 @@ import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-appro
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { narrowingByKind, ownerChoiceValues, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
-import { containsFinalReviewMarker } from "../browser/final-review-marker.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
@@ -37,7 +36,7 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigatio
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageOfferedNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
@@ -135,13 +134,6 @@ async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
   return declaredFieldsOfDeclaration(selection && "seeded" in selection ? (selection.seeded.declaration as { streams?: unknown }) : undefined);
 }
-
-/**
- * True when the kit names the owner's review route and address, so the review the owner's page opened can be read on the
- * product's route as well, by the session the page opened (page tasks play the decision; the route only reads).
- */
-const readsOpenReview = (run: KitRun | undefined): run is KitRun =>
-  run !== undefined && run.parameters.routes?.reviewRead !== undefined && run.parameters.addresses?.reviewEntry !== undefined;
 
 /** True when the owner's review of this run is read from the product's routes rather than played on its pages. */
 export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
@@ -281,17 +273,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const open = () => journey.openReview(location, picks, expected);
     const initial = kit === undefined ? await open() : await openRecovering(kit, open);
     let opened = initial;
-    let finalChoice: { readonly values: Readonly<Record<string, unknown>>; readonly originalSession?: string } | undefined;
-    if (kit && choice && initial.outcome.kind === "awaiting-decision" && plan && !isUnplayable(plan) &&
-        kit.parameters.pages?.some(({ task, commands }) => task === plan.decision && containsFinalReviewMarker(commands))) {
-      if (!readsOpenReview(kit)) {
-        throw stop.control(`owner-review.${plan.decision}`, "The final-review command requires reviewRead and the pending reviewEntry address.");
-      }
-      const originalSession = await sessionOfPage(kit, journey, initial.outcome.url);
-      opened = await journey.stageFinalReview(initial, plan.decision, plan.choice);
-      if (opened !== initial) {
-        finalChoice = { values: ownerChoiceValues(kit, choice, true), ...(originalSession !== undefined && { originalSession }) };
-      }
+    let finalChoice: FinalChoice | undefined;
+    if (kit && choice && plan && !isUnplayable(plan)) {
+      const staged = await stageOwnerChoice(kit, journey, initial, plan, choice);
+      if (staged) ({ opened, finalChoice } = staged);
     }
     if (opened.outcome.kind === "returned") {
       const arrival = opened.arrival;

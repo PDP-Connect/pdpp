@@ -44,7 +44,7 @@ import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -318,6 +318,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
         let plan: PageChoicePlan | undefined;
+        let staged: Awaited<ReturnType<typeof stageOwnerChoice>>;
         // A decision route that declares it carries the owner's narrowing takes the whole choice: no page task need play it.
         // Otherwise the page plays it, and what the page has no control for goes to the decision route with the same choice.
         let routed: ReturnType<typeof choiceOf> | undefined;
@@ -343,10 +344,14 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             if (planned === undefined || isUnplayable(planned)) return null;
             plan = planned;
             routeChoice = ownerChoiceValues(run, wanted);
+            staged = await stageOwnerChoice(run, owner, opened, planned, wanted);
           }
         }
         const named = plainObject(details[0]).source;
-        const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id), narrowingQuery);
+        // A choice staged on the page is read on the final review it led to. A page that could not make the choice, or that
+        // already sent the owner back, left no final review: the case reads the review the request opened.
+        const final = staged?.opened.outcome.kind === "awaiting-decision" ? { outcome: staged.opened.outcome, choice: staged.finalChoice } : undefined;
+        const review = await readOpenReview(run, owner, final?.outcome ?? outcome, text(plainObject(named).id), narrowingQuery, final?.choice);
         return {
           review: {
             shown: review.terms,
@@ -385,7 +390,11 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 narrowed ??
                 (conditioned?.arrival !== undefined
                   ? { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: "The decision route answered the owner's proposed condition" }, arrival: conditioned.arrival }
-                  : await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
+                  : staged === undefined
+                    ? await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice)
+                    : final === undefined
+                      ? staged.opened
+                      : await owner.decideOpenReview("approve", staged.opened));
               let routeOnly = narrowed !== undefined || conditioned !== undefined;
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";

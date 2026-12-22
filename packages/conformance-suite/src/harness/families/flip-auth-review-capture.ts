@@ -1,12 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { containsFinalReviewMarker } from "../browser/final-review-marker.ts";
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { AuthorizationReview } from "./authorization.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
-import { reviewTermsOf } from "../journey/api-approval-review.ts";
+import { ownerChoiceValues, reviewTermsOf } from "../journey/api-approval-review.ts";
+import type { AuthorizationOwnerChoice } from "./authorization.ts";
+import type { OpenedReview } from "../journey/authorization-journey.ts";
+import type { PageChoicePlan } from "./owner-page-choice.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
 import { type AccessModeWords, baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -123,6 +127,38 @@ export function requesterAssetTrace(
   };
 }
 
+/** What the review route needs to read the review that already holds the owner's choice. */
+export interface FinalChoice {
+  readonly values: Readonly<Record<string, unknown>>;
+  readonly originalSession?: string;
+}
+
+/** The owner's review is read back on the session of the page that is open: the kit names the route and the page's address. */
+export const readsOpenReview = (run: KitRun | undefined): run is KitRun =>
+  run?.parameters.routes?.reviewRead !== undefined && run.parameters.addresses?.reviewEntry !== undefined;
+
+/**
+ * Make the owner's choice on the page and stop at the product's final review, when the kit marks one in the task that makes
+ * the choice. `undefined`: the task has no marker, so the choice is played with the approval.
+ */
+export async function stageOwnerChoice(
+  run: KitRun,
+  owner: Pick<PushedOwner, "pageAddresses" | "stageFinalReview">,
+  opened: OpenedReview,
+  plan: PageChoicePlan,
+  choice: AuthorizationOwnerChoice
+): Promise<{ readonly opened: OpenedReview; readonly finalChoice: FinalChoice } | undefined> {
+  const marked = run.parameters.pages?.some(({ task, commands }) => task === plan.decision && containsFinalReviewMarker(commands));
+  if (!marked || opened.outcome.kind !== "awaiting-decision") return undefined;
+  if (!readsOpenReview(run)) {
+    throw stop.control(`owner-review.${plan.decision}`, "The final-review command requires reviewRead and the pending reviewEntry address.");
+  }
+  const originalSession = await sessionOfPage(run, owner, opened.outcome.url);
+  const staged = await owner.stageFinalReview(opened, plan.decision, plan.choice);
+  if (staged === opened) return undefined;
+  return { opened: staged, finalChoice: { values: ownerChoiceValues(run, choice, true), ...(originalSession !== undefined && { originalSession }) } };
+}
+
 /**
  * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it.
@@ -135,7 +171,7 @@ export async function readOpenReview(
   sourceAlias?: string,
   /** The owner's narrowing as the review route reads it (`{ownerReviewQuery}`), when the owner narrows before approving. */
   ownerReviewQuery?: string,
-  finalChoice?: { readonly values: Readonly<Record<string, unknown>>; readonly originalSession?: string },
+  finalChoice?: FinalChoice,
 ) {
   // The display may redirect while loading. Its named regions belong to the page the task began on, not
   // to another page that happened to be open when the owner runner stopped. The full captured address
@@ -409,8 +445,12 @@ export const arrivalFromRoute = (arrival: URLSearchParams | undefined, state: st
 };
 
 /** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
-export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
-  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || /^The page keeps .* does not let the owner change it\./su.test(outcome.reason));
+export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean => {
+  if (outcome.kind !== "stuck") return false;
+  // A choice staged at the final review wraps the same page observation in its own sentence.
+  const reason = outcome.reason.replace(/^The "[^"]*" task did not complete its final-review command: /u, "");
+  return reason.startsWith("The page offers nothing matching") || reason.startsWith(PAGE_DID_NOT_MOVE) || /^The page keeps .* does not let the owner change it\./su.test(reason);
+};
 
 /**
  * Where a decision route sends the owner back to the app. A route that took the decision names it on a 2xx answer, or answers
