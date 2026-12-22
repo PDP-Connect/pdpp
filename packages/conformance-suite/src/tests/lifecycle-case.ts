@@ -53,7 +53,7 @@ export function tokenDecision(status: number, body: unknown): TokenDecision {
   return decision.decision === "refused" ? "refused" : "undecided";
 }
 
-export const iso = (millis: number): string => new Date(millis).toISOString();
+export const iso = (millis: number): string => (Number.isFinite(millis) ? new Date(millis).toISOString() : "no end");
 export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
 /**

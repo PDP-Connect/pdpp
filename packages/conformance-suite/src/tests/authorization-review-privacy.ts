@@ -233,6 +233,26 @@ function varyingMembers(pair: readonly [AuthorizationPrivacyTranscript, Authoriz
 }
 
 /**
+ * The transcript with every response header the product varies between two identical requests (a request or trace
+ * identifier) replaced by one mark. The header must still be there on both sides, so its presence can still separate two
+ * answers; only its per-response value cannot.
+ */
+function settledHeaders(
+  transcript: AuthorizationPrivacyTranscript,
+  control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript] | undefined
+): AuthorizationPrivacyTranscript {
+  if (!control) return transcript;
+  const varying = varyingMembers(control);
+  const headers = Object.fromEntries(
+    Object.entries(transcript.headers).map(([name, value]) => [
+      name,
+      varying.has(`headers.${name.toLowerCase()}`) ? VARIES_IN_CONTROL : value,
+    ])
+  );
+  return { ...transcript, headers };
+}
+
+/**
  * Whether two answers to the same request differ in a member the server does not vary between two identical requests
  * in one state. `control` is that same-state pair; no label from the adapter takes part.
  */
@@ -723,11 +743,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           .slice(events.findIndex(({ kind }) => kind === "owner-interaction-completed") + 1)
           .flatMap((event) =>
             event.kind === "client"
-              ? [
-                  clientOutcome(event.transcript).error === "access_denied"
-                    ? normalizeDenial(event.transcript)
-                    : comparable(event.transcript),
-                ]
+              ? [settledHeaders(event.transcript, control)].map((transcript) =>
+                  clientOutcome(transcript).error === "access_denied" ? normalizeDenial(transcript) : comparable(transcript)
+                )
               : []
           );
       const declinedResults = denials(declined);
@@ -776,8 +794,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           notRun(reason.input("capability:par", "Requires paired ordinary PAR captures from a disposable authorized fixture."))
         );
       }
-      const eligible = pushedReceipt(pushed.eligible);
-      const ineligible = pushedReceipt(pushed.ineligible);
+      const control = fixture?.reviewBoundary?.control;
+      const eligible = pushedReceipt(settledHeaders(pushed.eligible, control));
+      const ineligible = pushedReceipt(settledHeaders(pushed.ineligible, control));
       if (!(eligible && ineligible && isDeepStrictEqual(eligible.otherObservables, ineligible.otherObservables))) {
         if (!(eligible && ineligible)) {
           return fail(

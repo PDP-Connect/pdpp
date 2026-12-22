@@ -162,7 +162,8 @@ function decodeFact(
   if (read) {
     value = otherwise === undefined ? MISSING : resolvePath(source, otherwise);
   }
-  if (value === MISSING) {
+  // JSON null in an optional member says the same as an absent member: the product has no value to show.
+  if (value === MISSING || (value === null && optional === true)) {
     if (!optional) {
       missing.push(`${where}${name} (path "${path}")`);
     }

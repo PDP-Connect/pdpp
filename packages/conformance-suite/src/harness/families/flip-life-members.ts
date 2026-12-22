@@ -242,11 +242,6 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       throw stop.fixture("lifecycle-grant-client", "The client the product's approved grant names (the grant's client, or parameters.clients[client].clientId)");
     }
     const lifetime = typeof token.expires_in === "number" && Number.isFinite(token.expires_in) ? token.expires_in : undefined;
-    if (lifetime === undefined) {
-      throw stop.fixture("lifecycle-token-expiry", "The token reply's expires_in, from which the suite reads when the access token ends");
-    }
-    // The access token ends `expires_in` seconds after the product sent it, which was between the request and the answer.
-    const tokenExpiresAt = answeredAt + lifetime * 1000;
     const expires = grant.expires_at;
     const hasEnd = expires !== undefined && expires !== null;
     const grantEnds = hasEnd ? instantOf(expires) : undefined;
@@ -258,6 +253,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       throw stop.control("lifecycleDeployment.issue.lifetimes", "A grant that has an end, to compare with the end the case asked for: the approved grant names none");
     }
     const expiresAt = grantEnds ?? Number.POSITIVE_INFINITY;
+    // The access token ends `expires_in` seconds after the product sent it, which was between the request and the answer.
+    // Core 2736: a token reply without `expires_in` gives the token no end of its own, so it ends with its grant.
+    const tokenExpiresAt = lifetime === undefined ? expiresAt : answeredAt + lifetime * 1000;
     // The client the kit registers with a short grant lifetime: its own lifetime is fixed at start, so the ending the case
     // asked for is a lower bound and the ending the product answered is the deadline (the case reads it from the grant).
     const onExpiryClient = run.parameters.clients?.find(({ name }) => name === asking)?.clientId === EXPIRY_CLIENT_ID;
@@ -272,7 +270,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     ) {
       throw stop.control(
         "lifecycleDeployment.issue.lifetimes",
-        `Independent grant and token lifetime controls: the access token ends ${new Date(tokenExpiresAt).toISOString()} (expires_in ${lifetime} s), the request asked for ${new Date(options.tokenExpiresAt).toISOString()}. Lifetimes are set by the configuration the suite starts the product with, not per grant.`
+        `Independent grant and token lifetime controls: the access token ends ${Number.isFinite(tokenExpiresAt) ? new Date(tokenExpiresAt).toISOString() : "never"} (expires_in ${lifetime === undefined ? "absent" : `${lifetime} s`}), the request asked for ${new Date(options.tokenExpiresAt).toISOString()}. Lifetimes are set by the configuration the suite starts the product with, not per grant.`
       );
     }
     if (options.expiresAt !== undefined && !onExpiryClient && !observesServerLifetimes && Number.isFinite(expiresAt) && Math.abs(options.expiresAt - expiresAt) > LIFETIME_TOLERANCE_MS) {

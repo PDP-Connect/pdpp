@@ -15,6 +15,17 @@ test("paired review names only the actually received callback for the registered
   assert.equal(recordedReviewCallback(heard.replace(":12121", ":12122"), redirect, "this-review"), undefined);
 });
 
+test("each paired instance's own issuer compares equal, and any other issuer stays as sent", () => {
+  const redirect = "http://127.0.0.1:12121/callback";
+  const callback = (iss: string) => {
+    const heard = `${redirect}?state=s&error=access_denied&iss=${encodeURIComponent(iss)}`;
+    return recordedReviewCallback(heard, redirect, "s", ["http://127.0.0.1:1001"])?.callback;
+  };
+  const own = callback("http://127.0.0.1:1001");
+  assert.notEqual(own?.iss, "http://127.0.0.1:1001");
+  assert.equal(callback("http://127.0.0.1:1002")?.iss, "http://127.0.0.1:1002");
+});
+
 test("positive kit-supplied local lifetime evidence requests a statement rather than a pass or suite error", (t) => {
   const old = process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
   process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = "suite";

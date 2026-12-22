@@ -885,7 +885,8 @@ reads the answer. `detectedRestorePaths` (top level) lists the restore paths the
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
-member paths of its facts (`top`, or a `grants` or `reports` collection). A decoder is data the suite applies to an
+member paths of its facts (`top`, or a `grants` or `reports` collection). An `optional` fact that is absent or null is
+one the answer does not show. A decoder is data the suite applies to an
 answer it captured itself; it never supplies a fact. A fact with a `map` may also set `mappedOnly` and `otherwise`: a
 value the map does not name is then read from the `otherwise` path instead (for a stage the product marks in one member
 when pending and in another once reported). A `grants` collection may also set `pendingIn` (`path`, `members`, `id`): grants the answer lists as pending requests beside the grants, not on them, read as stage `pending`.

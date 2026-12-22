@@ -283,3 +283,10 @@ test("a grant the answer lists among its pending requests reads as pending, any 
   assert.deepEqual(missing, []);
   assert.deepEqual((json.grants as { stage?: string }[]).map((row) => row.stage), ["pending", "sent", undefined]);
 });
+
+test("an optional fact the product answers with null is one it does not show; a required one stays as sent", () => {
+  const view = { url: "https://as.example/grants", grants: { path: "data", facts: { grantId: "id", receipt: optional("receipt"), stage: "stage" } } };
+  const { json, missing } = decodeOwnerView(view, { data: [{ id: "g", receipt: null, stage: null }] });
+  assert.deepEqual(json, { grants: [{ grantId: "g", stage: null }] });
+  assert.deepEqual(missing, []);
+});

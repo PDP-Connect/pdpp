@@ -76,3 +76,18 @@ test("6.12-24 is decided by the case's own verdict, not held as a distinct suite
   assert.ok(item?.legacy);
   assert.equal(item.legacy.partial, undefined);
 });
+
+test("a header the server changes on every answer does not separate two receipts, but its absence does", async () => {
+  const traced = (uri: string, id: string) => ({ ...receipt(uri), headers: { "content-type": "application/json", "request-id": id } });
+  const control = [traced("aaaaaaaa", "req_1"), traced("bbbbbbbb", "req_2")] as const;
+  const compare = (ineligible: AuthorizationPrivacyTranscript, withControl = true) =>
+    runFixture({
+      pushed: { eligible: traced("abcdefgh", "req_3"), ineligible },
+      reviewBoundary: { declined: [], ineligible: [], ...(withControl && { control }) },
+    });
+  assert.equal((await compare(traced("ijklmnop", "req_4"))).outcome, "pass");
+  assert.equal((await compare(traced("ijklmnop", "req_4"), false)).outcome, "fail");
+  assert.equal((await compare(receipt("ijklmnop"))).outcome, "fail");
+  const stateful = { ...traced("ijklmnop", "req_4"), headers: { "content-type": "application/problem+json", "request-id": "req_4" } };
+  assert.equal((await compare(stateful)).outcome, "fail");
+});

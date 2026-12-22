@@ -4,19 +4,25 @@ import { FIXTURE_AS_PATHS, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 
 const ENDPOINTS = ["authorization_endpoint", "pushed_authorization_request_endpoint"] as const;
 
-/** The endpoints a client starts at, from one instance's own resource metadata and each server's metadata bound to that issuer. */
-async function entryEndpointsOf(bases: Readonly<Record<string, string>>): Promise<{ readonly name: (typeof ENDPOINTS)[number]; readonly url: URL }[]> {
-  const json = async (url: string) => {
-    const reply = await fetch(url).catch(() => undefined);
-    return reply?.status === 200 ? ((await reply.json().catch(() => undefined)) as Record<string, unknown> | undefined) : undefined;
-  };
+const json = async (url: string) => {
+  const reply = await fetch(url).catch(() => undefined);
+  return reply?.status === 200 ? ((await reply.json().catch(() => undefined)) as Record<string, unknown> | undefined) : undefined;
+};
+
+/** The issuers one instance's own resource metadata names. */
+export async function issuersOf(bases: Readonly<Record<string, string>>): Promise<string[]> {
   const named: unknown[] = [];
   for (const base of new Set([bases.rs, bases.as].filter((b): b is string => b !== undefined))) {
     const servers = (await json(new URL(RESOURCE_METADATA_PATH, base).href))?.authorization_servers;
     if (Array.isArray(servers)) named.push(...servers);
   }
+  return [...new Set(named.filter((e): e is string => typeof e === "string"))];
+}
+
+/** The endpoints a client starts at, from one instance's own resource metadata and each server's metadata bound to that issuer. */
+async function entryEndpointsOf(bases: Readonly<Record<string, string>>): Promise<{ readonly name: (typeof ENDPOINTS)[number]; readonly url: URL }[]> {
   const found: { readonly name: (typeof ENDPOINTS)[number]; readonly url: URL }[] = [];
-  for (const issuer of named.filter((e): e is string => typeof e === "string")) {
+  for (const issuer of await issuersOf(bases)) {
     const at = URL.parse(issuer);
     if (!at) continue;
     const doc = await json(`${at.origin}${FIXTURE_AS_PATHS.metadata}${at.pathname.replace(/\/$/u, "")}`);

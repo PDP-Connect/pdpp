@@ -46,7 +46,7 @@ import { endPairedReview, type PageEnding } from "./paired-review-ending.ts";
 import { promptProbesOf } from "./prompt-probes.ts";
 import { clientHandleOf, successfulOf } from "./privacy-successful.ts";
 import { kitIntrospect } from "../seed/token-introspect.ts";
-import { authorizationOriginsOf } from "../authorization-origins.ts";
+import { authorizationOriginsOf, issuersOf } from "../authorization-origins.ts";
 
 /** The region of the kit's `show` task that holds the page's explanation of an ineligible request. */
 export const ELIGIBILITY_REGION = "eligibility";
@@ -105,18 +105,24 @@ export async function deliverCallback(callback: string, http: typeof fetch = fet
   }
 }
 
+const OWN_ISSUER = "<the issuer of the instance that answered>";
+
 /** A callback from this review's actual listener, not from a replay or a parsed redirect. */
 export function recordedReviewCallback(
-  arrivalUrl: string | undefined, redirectUri: string, requestState: string
+  arrivalUrl: string | undefined, redirectUri: string, requestState: string, issuers: readonly string[] = []
 ): AuthorizationPrivacyTranscript | undefined {
   const arrived = arrivalUrl === undefined ? null : URL.parse(arrivalUrl);
   const observed = arrived && matchingOwnerCallback([arrived], 0, { state: requestState, redirectUri });
   if (!observed) return undefined;
+  // The paired flows run on two instances the suite started at two addresses, so each answer names its own issuer
+  // (RFC 9207). One mark stands for "this instance's own issuer"; any other `iss` is compared as sent.
+  const callback = Object.fromEntries(observed.searchParams);
+  if (callback.iss !== undefined && issuers.includes(callback.iss)) callback.iss = OWN_ISSUER;
   return {
     status: 200,
     body: null,
     headers: {},
-    callback: Object.fromEntries(observed.searchParams),
+    callback,
     requestState,
     transactionStates: [],
     recorded: { method: "GET", url: observed.href },
@@ -347,7 +353,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     );
     const callback = endedEarly === undefined || explainedEarly === undefined
       ? undefined
-      : recordedReviewCallback(arrivalUrl, client.redirectUri, state);
+      : recordedReviewCallback(arrivalUrl, client.redirectUri, state, await issuersOf(run.bases));
     if (callback !== undefined) {
       events.push({ kind: "owner-interaction-completed" });
       events.push({ kind: "client", transcript: callback });
@@ -365,7 +371,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     () => chooseDeny(allowExplainedProductReturn && explained !== undefined),
     serverDenyOf(run, owner, opened.outcome.url)
   );
-  const callback = ended === undefined ? undefined : recordedReviewCallback(arrivalUrl, client.redirectUri, state);
+  const callback = ended === undefined ? undefined : recordedReviewCallback(arrivalUrl, client.redirectUri, state, await issuersOf(run.bases));
   if (callback === undefined) return { events, receipt };
   events.push({ kind: "owner-interaction-completed" });
   events.push({ kind: "client", transcript: callback });
