@@ -39,10 +39,11 @@ export async function sourceCredential(
   routes: { readonly instanceRegister: RouteTemplate; readonly ownerTokenMint: RouteTemplate },
   values: TemplateValues,
   context: RouteContext,
-  setup: ConnectionSetup = "register-first"
+  setup: ConnectionSetup = "register-first",
+  registrationValues: TemplateValues = values
 ): Promise<SourceCredential> {
   const register = async (writer: RouteContext) => {
-    const registered = await callRoute(routes.instanceRegister, values, writer);
+    const registered = await callRoute(routes.instanceRegister, registrationValues, writer);
     return accepted(registered.reply.status) || registered.reply.status === 409
       ? undefined
       : {

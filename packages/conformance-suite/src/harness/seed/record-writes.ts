@@ -12,7 +12,7 @@ import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceControls, ResourceWrite } from "../families/resources.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import { type PdppResponse, request } from "../http.ts";
-import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit, writeConnectionHandle } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer, registeredCode } from "../product-answer.ts";
 import { mintedOwner } from "./minted-owner.ts";
@@ -111,12 +111,7 @@ export function kitResourceControls(options: {
     source: DEFAULT_SOURCE,
     sourceAlias: sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE,
   };
-  // A product may name a connection one way when records are written and another way in the rows it serves. Cases know the
-  // served handle; a write route's `{instance}` is the handle the seed wrote that connection under.
-  const connection = (instanceId: string): string => {
-    const at = storedInstances?.indexOf(instanceId) ?? -1;
-    return (at < 0 ? undefined : connectionOf(run, DEFAULT_SOURCE, instanceId, at === 0 ? "first" : "second")) ?? instanceId;
-  };
+  const connection = (instanceId: string): string => writeConnectionHandle(run, DEFAULT_SOURCE, instanceId, storedInstances);
   const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
   // A product whose own owner credential reads and writes no records: each connection's records are written, and the
   // source's records read, under credentials it mints (minted-owner.ts), as the seed wrote them.

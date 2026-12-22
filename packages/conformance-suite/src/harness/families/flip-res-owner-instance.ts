@@ -8,7 +8,7 @@
 // route, then the instance's seeded records through `ingest`, so the next case starts from the cast as seeded.
 
 import type { PdppResponse } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, type KitRun, routeContext, writeConnectionHandle } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { stop } from "../case-stop.ts";
@@ -35,6 +35,8 @@ export function ownerInstanceControl(options: {
   readonly session?: RouteContext["session"];
   readonly sourceAlias: string;
   readonly sourceId: string;
+  /** Served handles of the seeded first and second connections, in that order. */
+  readonly storedInstances?: readonly string[];
   /** The run's whole-store backup, read when needed (it opens after the seed). A product that retires a removed handle is put back with it. */
   readonly wholeStore?: () => WholeStoreBackup | undefined;
 }): OwnerInstanceControl | undefined {
@@ -47,8 +49,10 @@ export function ownerInstanceControl(options: {
   if (retires && !options.wholeStore) return undefined;
   const context = routeContext(run, session);
   const values = { ...baseValues(run), source: sourceId, sourceAlias };
-  const valuesFor = (instanceId: string) => ({ ...values, instance: instanceId, instanceId });
-  const minted = mintedOwner(run, context, values);
+  const valuesFor = (instanceId: string) => ({
+    ...values, instance: writeConnectionHandle(run, sourceId, instanceId, options.storedInstances), instanceId,
+  });
+  const minted = mintedOwner(run, context, values, undefined, valuesFor);
   const ended = new Set<string>();
 
   let copy: string | undefined;

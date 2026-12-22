@@ -697,6 +697,17 @@ export function connectionOf(run: KitRun, source: string, suiteHandle: string, w
   return missing || handle.includes("${") ? undefined : handle;
 }
 
+/** Write routes name the seeded connection, which can differ from the handle the product serves in its rows. */
+export function writeConnectionHandle(
+  run: KitRun,
+  source: string,
+  instanceId: string,
+  storedInstances?: readonly string[]
+): string {
+  const at = storedInstances?.indexOf(instanceId) ?? -1;
+  return (at < 0 ? undefined : connectionOf(run, source, instanceId, at === 0 ? "first" : "second")) ?? instanceId;
+}
+
 /** The owner's internal subject the kit names by a launcher value, or undefined when it names none or the run holds no value. */
 export function internalSubjectOf(run: KitRun): string | undefined {
   const named = run.parameters.internalSubject;

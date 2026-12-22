@@ -51,7 +51,13 @@ function refusal(step: "mint" | "register", status: number, body: unknown, metho
  * Undefined when the kit declares no mint and registration routes. `values` are the source's case values (`source`,
  * `sourceAlias` and the base values); a connection's handle is added per writer.
  */
-export function mintedOwner(run: KitRun, context: RouteContext, values: TemplateValues, now: () => number = Date.now): MintedOwner | undefined {
+export function mintedOwner(
+  run: KitRun,
+  context: RouteContext,
+  values: TemplateValues,
+  now: () => number = Date.now,
+  registrationValues?: (instanceId: string) => TemplateValues
+): MintedOwner | undefined {
   const { instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
   if (!(instanceRegister && ownerTokenMint)) return undefined;
   // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
@@ -84,7 +90,13 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
     return credential.token;
   };
   const register = (instance: string) =>
-    tokenOf(() => sourceCredential({ instanceRegister, ownerTokenMint }, instanceValues(instance), context, run.parameters.connectionSetup));
+    tokenOf(() => sourceCredential(
+      { instanceRegister, ownerTokenMint },
+      instanceValues(instance),
+      context,
+      run.parameters.connectionSetup,
+      registrationValues?.(instance)
+    ));
   const instanceToken = (instance: string) => fresh(instance, () => register(instance));
   const writerWith = (owner: string): RouteContext => ({ ...unrenewed, credentials: { ...context.credentials, owner } });
   return {
