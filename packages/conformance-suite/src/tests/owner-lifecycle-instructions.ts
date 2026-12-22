@@ -9,6 +9,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
   beforeEnding,
+  CLOCK_SLACK_MS,
   isShortGrant,
   issueShortGrant,
   recordedWithinRequest,
@@ -37,7 +38,6 @@ import {
   storedInstruction,
   successfulRead,
 } from "./owner-lifecycle-kit.ts";
-import { REAL_HOUR } from "./lifecycle-case.ts";
 
 const ADVANCEMENT_IDS = ["AS-42c", "7-1746-2", "7-1746-4"] as const;
 const STOP_USE_AFTER_MS = 48 * 60 * MINUTE;
@@ -92,8 +92,9 @@ const advancement = ownerCase(
     const beforeOther = await decidingRun(() => query(clientEnds));
     const viewBefore = await decidingRun(() => fixture.ownerHistory.view("erasure"));
     const newBefore = await decidingRun(() => storedInstruction(fixture, startsNew.grantId));
-    // A real gap, so the ending is visibly later than the election and one time cannot stand for both.
-    await sleepUntil(Date.now() + REAL_HOUR);
+    // A real gap, longer than the clock difference allowed below, so one time cannot stand for the election and the ending.
+    const allowed = fixture.ownerHistory.captures?.clockUncertaintyMs ?? CLOCK_SLACK_MS;
+    await sleepUntil(Date.now() + allowed + 1000);
     if (!beforeEnding(expiry)) {
       return allNotRun(
         "short-lived-grant-window",
@@ -108,7 +109,7 @@ const advancement = ownerCase(
     const newStorage = await decidingRun(() => storedInstruction(fixture, startsNew.grantId));
     const viewAfter = await decidingRun(() => fixture.ownerHistory.view("erasure"));
     const inside = ({ sentAt, receivedAt }: { sentAt: number; receivedAt: number }, value: unknown) =>
-      recordedWithinRequest(when(value), sentAt, receivedAt);
+      recordedWithinRequest(when(value), sentAt, receivedAt, allowed);
 
     await waitPastEnding(expiry);
     const expired = await decidingRun(() => query(expires));
