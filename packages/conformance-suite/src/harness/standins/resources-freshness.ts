@@ -129,9 +129,6 @@ export function freshnessFront(now = Date.now(), history?: ReturnType<typeof col
     if (active === "8.L2195a") {
       return instant(at);
     }
-    if (active === "8.10-6") {
-      return instant(floorTo(Math.floor(Date.now() / 1000), G));
-    }
     if (active === "8.L2195d") {
       return floorTo(at, G);
     }
@@ -149,6 +146,12 @@ export function freshnessFront(now = Date.now(), history?: ReturnType<typeof col
     let success = staticSuccess(active, surface);
     if (last !== undefined) {
       success = last === null ? null : instant(last);
+    }
+    if (active === "8.10-6") {
+      // Follow the stand-in's request clock rather than the last closed collection.
+      // A seeded fault must remain observable even if the two happen to share a boundary.
+      const requestBoundary = floorTo(Math.floor((history?.timeline.now() ?? now) / 1000), G);
+      success = instant(success === instant(requestBoundary) ? requestBoundary + G : requestBoundary);
     }
     return {
       instance_id: instanceId,
