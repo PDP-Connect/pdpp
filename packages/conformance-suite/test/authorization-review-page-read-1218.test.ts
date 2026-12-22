@@ -119,7 +119,7 @@ function kitRun(origin: string, narrowsOnRoute = false): KitRun {
 }
 
 /** The owner's browser, as the journey presents it: the page held open on `session`, regions read by selector. */
-function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean } = {}) {
+function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean; offersNothing?: "refusal" | "other page" } = {}) {
   const read: string[] = [];
   const played: string[] = [];
   const url = `${origin}/review/s-1`;
@@ -157,8 +157,10 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
         },
         arrivedBefore: 0,
       }),
+    shownRefusal: () => Promise.resolve(behaviour.offersNothing === "refusal" ? { status: 200 } : undefined),
     decideOpenReview: (decision: string, opened: OpenedReview) => {
       played.push(decision);
+      if (behaviour.offersNothing) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "The page offers nothing matching the declared control." } });
       if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
       const expected = opened.callback;
       assert.ok(expected, "the fixture must know which request the listener is returning");
@@ -316,6 +318,23 @@ describe("the owner's review read for a product that plays the decision on its p
       const review = await family.review?.(`${live.origin}/review/s-1`);
       assert.equal(review?.shown, null);
       assert.equal(review?.artifact?.streams[0]?.name, "notes");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("asks the product's decision route when its page shows a refusal in place of the decision", async () => {
+    const live = await product();
+    try {
+      const finish = async (offersNothing: "refusal" | "other page") => {
+        const { journey } = journeyOn(live.origin, PAGE, {}, { offersNothing });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.finish("approve", "d-1");
+      };
+      await finish("refusal");
+      assert.deepEqual(live.decided.map(({ decision, session, digest }) => ({ decision, session, digest })), [{ decision: "approve", session: "s-1", digest: "d-1" }]);
+      await assert.rejects(finish("other page"), /did not take the owner's decision/u);
+      assert.equal(live.decided.length, 1, "a page that states no refusal is not decided elsewhere");
     } finally {
       await live.close();
     }

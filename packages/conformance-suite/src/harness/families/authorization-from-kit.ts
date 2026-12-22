@@ -437,8 +437,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         // The owner's choice goes with an approval only: a decline needs no narrowing.
         const taking = !finalChoice && decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
-        if (!finalChoice && played.arrival === undefined && taking === undefined && kit && pageOfferedNoDecision(played.outcome)) {
-          // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
+        if (!finalChoice && played.arrival === undefined && taking === undefined && kit &&
+            (pageOfferedNoDecision(played.outcome) || (played.outcome.kind === "stuck" && (await journey.shownRefusal()) !== undefined))) {
+          // The page offered no way to take this decision, or shows a refusal in its place: the owner's call goes to the
+          // product's decision route, which answers it. An approval that route still takes is the product's own.
           // The session is the one the review read named, or the one the page's own addresses name now.
           const sessionId = read?.sessionId ?? (opened.outcome.kind === "awaiting-decision" ? await sessionOfPage(kit, journey, opened.outcome.url).catch(() => undefined) : undefined);
           const routed = sessionId === undefined ? undefined : await decideOnRoute(kit, journey, { sessionId, revision: digest, sourceAlias: read?.sourceAlias }, decision === "approve" ? "approve" : "deny");
