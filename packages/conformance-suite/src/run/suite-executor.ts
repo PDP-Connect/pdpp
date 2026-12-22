@@ -95,7 +95,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       const target = own?.target ?? (options.target as string);
       // The case-run budget starts when the child is ready to be spawned, not when creating its channel.
       const args = [
-        "--import", "tsx", join(suiteDir, "src/cli.ts"),
+        "--import", "tsx", "--import", join(suiteDir, "scratch/fetchlog.mjs"), join(suiteDir, "src/cli.ts"),
         ...options.extraArgs,
         ...screenArgs,
         "--target", target,

@@ -218,6 +218,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   context: FamilyRunContext & Pick<TargetAdapter, "families">
 ) {
   const run = async () => {
+    (globalThis as { __mark?: (id: string) => void }).__mark?.(testCase.caseId);
     const disposable =
       !testCase.receiptOnly && context.disposableTarget?.matches(testCase.caseId) ? context.disposableTarget : undefined;
     const shared = !(testCase.receiptOnly || disposable);
