@@ -25,6 +25,7 @@ import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../k
 import { ownerChoiceValues } from "../journey/api-approval-review.ts";
 import { publishedBody, textClass } from "../published-failure.ts";
 import { ownerPageNotice, ownerPageNoticeText, type OwnerPageNotice } from "../owner-page-notice.ts";
+import { choiceFallsShort } from "./owner-choice-minimum.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
@@ -97,6 +98,10 @@ export function pushedOwnerCallback(
     redirect: { location: registered.href, registeredUri: redirectUri },
   };
 }
+
+/** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
+const refusesChoice = ({ reply }: RouteReply): boolean =>
+  reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
 
 /** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
 export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
@@ -388,7 +393,14 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
-                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
+                const open = { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias };
+                let viaRoute = await decideOnRoute(run, owner, open, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
+                // The product refused a choice that gives the app less than it requires, and the request is still open: the owner's
+                // one decision left is to decline, and the client then receives what the product sends for it.
+                if (selection !== undefined && viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && choiceFallsShort(selection, details)) {
+                  const declined = await decideOnRoute(run, owner, open, "deny");
+                  if (declined?.arrival !== undefined) viaRoute = declined;
+                }
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
                 }

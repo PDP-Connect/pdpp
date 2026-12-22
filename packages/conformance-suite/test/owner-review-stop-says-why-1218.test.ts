@@ -24,6 +24,7 @@ describe("a choice the owner's page has no control for", () => {
   it("is one the decision route carries, whether the control is not drawn or is kept fixed", () => {
     assert.ok(pageCannotCarryChoice(stuck('The page offers nothing matching [data-testid="pdpp-stream-keep-items"]. The page shows: x')));
     assert.ok(pageCannotCarryChoice(stuck('The page keeps [data-testid="f"] ticked and does not let the owner change it.')));
+    assert.ok(pageCannotCarryChoice(stuck("The page keeps the declared control ticked and does not let the owner change it. The page showed page text (12 characters).")));
   });
   it("includes a page whose Approve does nothing once every optional stream is declined, and is not a returned decision", () => {
     assert.ok(pageCannotCarryChoice(stuck("Every task for this page ran and the page did not move on.")));

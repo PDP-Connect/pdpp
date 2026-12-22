@@ -391,7 +391,7 @@ export const arrivalFromRoute = (arrival: URLSearchParams | undefined, state: st
 
 /** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
 export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
-  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
+  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || /^The page keeps .* does not let the owner change it\./su.test(outcome.reason));
 
 /**
  * Where a decision route sends the owner back to the app. A route that took the decision names it on a 2xx answer, or answers
