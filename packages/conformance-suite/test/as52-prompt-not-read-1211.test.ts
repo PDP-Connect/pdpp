@@ -97,6 +97,15 @@ test("a redirect that repeats the probe's own query is no decision; one that nam
   assert.equal(other.outcome, "inconclusive");
   const longer = await run([probe("broker /pdpp/authorize", { hint: echo("owner%40conformance.invalid.known") })]);
   assert.equal(longer.outcome, "inconclusive");
+  const recased = await run([probe("broker /pdpp/authorize", { hint: echo("Owner%40conformance.invalid") })]);
+  assert.equal(recased.outcome, "inconclusive");
+  const nested = await run([probe("broker /pdpp/authorize", { hint: login("d%26prompt%3Dnone%26login_hint%3Downer%2540conformance.invalid") })]);
+  assert.equal(nested.outcome, "not-applicable");
+});
+
+test("a hint in the answer to the probe that sent none is not that probe's own echo", async () => {
+  const verdict = await run([probe("broker /pdpp/authorize", { none: login("c&prompt=none&login_hint=owner%40conformance.invalid") })]);
+  assert.equal(verdict.outcome, "inconclusive");
 });
 
 test("prompt=none probes the recorder did not keep leave the absence unobserved: not run, never not applicable", async () => {

@@ -28,14 +28,16 @@ export function replyClock(headers: Readonly<Record<string, string>>): number | 
   return Number.isNaN(at) ? undefined : at;
 }
 
-/** Whole seconds in one header and milliseconds in another round apart by at most this. */
-const ROUNDING_MS = 2_000;
-/** A server that rounds its moments to the minute moves one by up to a minute between two equal replies. */
-const COARSE_MS = 60_000 + ROUNDING_MS;
+/**
+ * Rounding to the second or to the minute can move a moment by up to this between two equal replies. A distance this small
+ * can also be a real difference, so it is never counted as equal.
+ */
+const ROUNDING_MS = 62_000;
 
 /**
- * Two moments are the same when they are the same instant (a fixed deadline), or lie equally far from their own reply (a
- * lifetime that starts with the reply). Any other distance is a deadline that differs, such as a shorter cookie life.
+ * Two moments are the same only when they are the same instant (a fixed deadline), or lie exactly as far from their own
+ * reply (a lifetime that starts with the reply). A larger distance than rounding makes is a deadline that differs, such as
+ * a shorter cookie life; a smaller one is not decided.
  */
 function compareMoments(a: string, b: string, clocks: ReplyClocks | undefined): HeaderComparison {
   const [left, right] = [momentsOf(a), momentsOf(b)];
@@ -44,11 +46,11 @@ function compareMoments(a: string, b: string, clocks: ReplyClocks | undefined): 
   let result: HeaderComparison = "same";
   for (const [i, at] of left.entries()) {
     const apart = at - (right[i] as number);
-    if (Math.abs(apart) <= ROUNDING_MS) continue;
+    if (apart === 0) continue;
     // Without both clocks the distance to the reply is not known, so a lifetime cannot be told from a deadline.
     const off = sentA === undefined || sentB === undefined ? undefined : Math.abs(apart - (sentA - sentB));
-    if (off !== undefined && off <= ROUNDING_MS) continue;
-    if (off !== undefined && off > COARSE_MS) return "different";
+    if (off === 0) continue;
+    if (off !== undefined && off > ROUNDING_MS) return "different";
     result = "undecided";
   }
   return result;

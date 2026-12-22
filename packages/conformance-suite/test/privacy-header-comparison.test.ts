@@ -43,6 +43,13 @@ test("an expiry that equal requests do not agree on, or that is rounded to the m
   assert.equal(compareExpiry(["19:31:59", "20:31:00"], ["19:32:05", "20:32:00"], ["19:31:00", "20:31:00"], ["19:31:01", "20:31:00"]), "undecided");
 });
 
+test("an expiry a second or two apart is not counted as equal, with or without the replies' clocks", () => {
+  const steady = [["19:31:00", "20:31:00"], ["19:31:01", "20:31:01"]] as const;
+  assert.equal(compareExpiry(["19:31:59", "20:31:59"], ["19:31:59", "20:31:58"], ...steady), "undecided");
+  assert.equal(compareExpiry(["19:31:59", "20:31:59"], ["19:38:10", "20:38:08"], ...steady), "undecided");
+  assert.equal(compare("set-cookie", expiring("aaaa1111", "20:31:59"), expiring("bbbb2222", "20:31:58"), expiring("cccc3333", "20:31:59"), expiring("dddd4444", "20:31:59")), "undecided");
+});
+
 test("without the replies' own clocks a small distance is not decided", () => {
   assert.equal(compare("set-cookie", expiring("aaaa1111", "20:31:59"), expiring("bbbb2222", "20:32:04"), expiring("cccc3333", "20:31:58"), expiring("dddd4444", "20:31:58")), "undecided");
 });

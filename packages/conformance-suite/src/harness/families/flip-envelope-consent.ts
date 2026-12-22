@@ -17,8 +17,8 @@ import type { ResourceStreamSelection } from "./resources.ts";
 
 type Declared = NonNullable<KitRun["parameters"]["envelopeConsent"]>;
 
-/** What a signer reads for a page part the review did not have. */
-const NOT_FOUND = "(the page has no such part where the kit looks)";
+/** What a signer reads for a page part that gave no words: it was not found, or it was empty. */
+const NO_WORDS = "(no words were captured where the kit looks)";
 
 const textOf = (region: CapturedRegion | undefined): string => (region?.found === true ? (region.text ?? "") : "").replace(/\s+/gu, " ");
 
@@ -66,7 +66,7 @@ export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<
           identifiesRecord: matchesAll(declared.identifierPatterns, listed),
           explainsIdentifierRemainsWhenFieldWithheld: matchesAll(declared.statementPatterns, statement),
           words: [listed, statement].some((text) => text.trim() !== "")
-            ? `Identifiers: ${listed.trim() || NOT_FOUND}\nExplanation: ${statement.trim() || NOT_FOUND}`
+            ? `Identifiers: ${listed.trim() || NO_WORDS}\nExplanation: ${statement.trim() || NO_WORDS}`
             : "",
         },
         decide: async (envelopeAccepted) => {

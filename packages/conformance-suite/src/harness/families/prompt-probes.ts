@@ -13,10 +13,11 @@ import { pushedEndpointOf } from "../authorization-origins.ts";
 type Probes = NonNullable<AuthorizationPrivacyFixture["promptProbes"]>;
 type Extra = Readonly<Record<string, string>>;
 
-const PROMPT_NONE = { prompt: "none" };
-/** An address no account has: a hint names an owner, it never proves one. */
-export const PROBE_LOGIN_HINT = "owner@conformance.invalid";
-const WITH_HINT = { ...PROMPT_NONE, login_hint: PROBE_LOGIN_HINT };
+/** What each probe adds to the ordinary request. The hint is an address no account has: it names an owner, it never proves one. */
+export const PROBE_ADDS = {
+  promptNone: { prompt: "none" },
+  promptNoneWithHint: { prompt: "none", login_hint: "owner@conformance.invalid" },
+} as const;
 /** Between the two ordinary requests, so a header that counts seconds shows that it varies. */
 const SECOND_APART_MS = 1_100;
 
@@ -39,8 +40,8 @@ async function probe(
   const first = await ask({});
   await wait(SECOND_APART_MS);
   const second = await ask({});
-  const promptNone = await ask(PROMPT_NONE);
-  const promptNoneWithHint = await ask(WITH_HINT);
+  const promptNone = await ask(PROBE_ADDS.promptNone);
+  const promptNoneWithHint = await ask(PROBE_ADDS.promptNoneWithHint);
   return first && second && promptNone && promptNoneWithHint ? { control: [first, second], entryPoint, promptNone, promptNoneWithHint } : undefined;
 }
 

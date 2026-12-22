@@ -24,7 +24,7 @@ import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
-import { PROBE_LOGIN_HINT } from "../harness/families/prompt-probes.ts";
+import { PROBE_ADDS } from "../harness/families/prompt-probes.ts";
 import { comparePrivacyHeaders, type ComparisonClocks, type HeaderComparison, replyClock } from "./privacy-header-comparison.ts";
 
 import {
@@ -268,13 +268,23 @@ export function compareBeyondControl(control: TranscriptControl, a: Authorizatio
   return compareWithControl(a, b, control);
 }
 
-/** The probe's own `prompt=none` and the exact `login_hint` it sent, plain or percent-encoded inside another URL. */
-const [HINT_NAME, HINT_HOST] = PROBE_LOGIN_HINT.replaceAll(".", "\\.").split("@") as [string, string];
-const PROBE_PARAMETERS = new RegExp(`(?:&|%(?:25)*26)(?:prompt(?:=|%(?:25)*3D)none|login_hint(?:=|%(?:25)*3D)${HINT_NAME}(?:@|%(?:25)*40)${HINT_HOST})(?=&|%(?:25)*26|#|$)`, "giu");
+/** One character of a parameter as sent: plain, or percent-encoded once or more inside another URL. */
+const sentCharacter = (character: string): string => {
+  const plain = character.replace(/[.*+?^${}()|[\]\\]/u, "\\$&");
+  if (/[A-Za-z0-9._~-]/u.test(character)) return plain;
+  const hex = character.charCodeAt(0).toString(16).padStart(2, "0").replace(/[a-f]/gu, (digit) => `[${digit}${digit.toUpperCase()}]`);
+  return `(?:${plain}|%(?:25)*${hex})`;
+};
+const sentText = (text: string): string => [...text].map(sentCharacter).join("");
 
-/** A redirect that repeats the request's own query repeats the probe's two parameters; that echo is not a decision. No other header is changed. */
-function withoutProbeParameters(capture: AuthorizationPrivacyTranscript): AuthorizationPrivacyTranscript {
-  const headers = Object.fromEntries(Object.entries(capture.headers).map(([name, value]) => [name, name.toLowerCase() === "location" ? value.replace(PROBE_PARAMETERS, "") : value]));
+/**
+ * A redirect that repeats the request's own query repeats what this probe added to it; that echo is not a decision. Only a
+ * parameter this probe sent, with the exact value it sent, is an echo. No other header is changed.
+ */
+function withoutEcho(capture: AuthorizationPrivacyTranscript, added: Readonly<Record<string, string>>): AuthorizationPrivacyTranscript {
+  const parameters = Object.entries(added).map(([name, value]) => sentText(`${name}=${value}`)).join("|");
+  const echo = new RegExp(`${sentCharacter("&")}(?:${parameters})(?=${sentCharacter("&")}|#|$)`, "gu");
+  const headers = Object.fromEntries(Object.entries(capture.headers).map(([name, value]) => [name, name.toLowerCase() === "location" ? value.replace(echo, "") : value]));
   return { ...capture, headers };
 }
 
@@ -353,7 +363,7 @@ function promptNotRead(
         `${probe.entryPoint} answered prompt=none with a missing-interaction error, so it handles noninteractive requests; the case needs an authenticated owner control there.`
       );
     }
-    if (probed.some((capture) => compareBeyondControl(probe.control, probe.control[0], withoutProbeParameters(capture)) !== "same")) {
+    if ((Object.keys(PROBE_ADDS) as (keyof typeof PROBE_ADDS)[]).some((name) => compareBeyondControl(probe.control, probe.control[0], withoutEcho(probe[name], PROBE_ADDS[name])) !== "same")) {
       return inconclusive(
         `${probe.entryPoint} answered prompt=none differently from an ordinary request, but not with a missing-interaction error.`
       );
