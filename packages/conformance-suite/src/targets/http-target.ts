@@ -61,7 +61,7 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
-import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, secretOf } from "../harness/kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, secretOf, writeConnectionHandle } from "../harness/kit/kit-config.ts";
 import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId, sourceAliasOf } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
@@ -460,7 +460,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const capture = async (
       grant: ResourceGrant,
-      approved: { readonly clientId: string; readonly logicalSource: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly requiredFields?: readonly string[] }
+      approved: { readonly clientId: string; readonly logicalSource: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly storedAlias?: string; readonly requiredFields?: readonly string[] }
     ): Promise<IntrospectedIssuance | undefined> => {
       const issued = grant.issuanceCapture;
       const handle = grant.handles?.[approved.stored];
@@ -480,7 +480,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           ...(fixture.internalSubjectId ? { internalSubject: fixture.internalSubjectId } : {}),
           revision,
           sourceId: approved.sourceId,
-          streams: [{ name: approved.stream, requiredFields, instances: [{ handle, stored: approved.stored }] }],
+          streams: [{ name: approved.stream, requiredFields, instances: [{ handle, stored: approved.stored, ...(approved.storedAlias !== undefined && { alias: approved.storedAlias }) }] }],
         },
         introspection: { status: answer.status, body: answer.body },
         tokenResult: { status: issued.status, body: issued.json },
@@ -496,7 +496,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const selection = [{ name: streams.primary, fields: [...new Set([...requiredFields, "id", "title"])], instanceIds: [instances.first] }];
       requireHeld(fixture.storedInstances, selection);
       const instancePicks = unnamedInstancePicks(selection, fixture);
-      const primary = { logicalSource: fixture.sourceId, sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, requiredFields };
+      const primary = { logicalSource: fixture.sourceId, sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, ...(fixture.firstInstanceAlias !== undefined && { storedAlias: fixture.firstInstanceAlias }), requiredFields };
       const grantPrimary = (client?: { readonly id: string; readonly redirectUri: string }) =>
         journey.grant(selection, { sourceId: fixture.sourceId, ...(instancePicks && { instancePicks }), ...(client && { client }) });
       const client = await capture(await grantPrimary(), { ...primary, clientId: journey.client().id });
@@ -1355,8 +1355,11 @@ export class HttpTargetAdapter implements TargetAdapter {
       });
       // The owner's internal subject, as the kit states it: independent of any answer a case judges (Core 7.4-6, 8.3-2b).
       const internalSubjectId = secretOf(kit.parameters.identities?.owner?.subject, kit.secrets);
+      const firstServed = cast.fixture.cast.instances.first;
+      const firstNamed = writeConnectionHandle(kit, cast.fixture.sourceId, firstServed, cast.fixture.storedInstances);
       const fixture = {
         ...cast.fixture,
+        ...(firstNamed !== firstServed && { firstInstanceAlias: firstNamed }),
         ...(internalSubjectId !== undefined && { internalSubjectId }),
         ...(productSourceId(kit, cast.fixture.sourceId) !== cast.fixture.sourceId && { productSourceId: productSourceId(kit, cast.fixture.sourceId) }),
         get ownerQuery() {

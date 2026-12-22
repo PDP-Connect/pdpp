@@ -117,7 +117,7 @@ export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undef
   if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (restorable && instanceDisconnect && instanceRegister && parts.instanceId !== undefined)))) {
     return undefined;
   }
-  const values = { ...baseValues(parts.run), ...(parts.instanceId !== undefined && { instanceId: parts.instanceId }) };
+  const values = { ...baseValues(parts.run), ...(parts.instanceId !== undefined && { instance: parts.instanceId, instanceId: parts.instanceId }) };
   const owner = async (name: "instanceDisconnect" | "instanceRegister", route: typeof instanceDisconnect) => {
     if (!route) {
       return;

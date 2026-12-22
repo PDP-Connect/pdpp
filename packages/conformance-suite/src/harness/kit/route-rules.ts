@@ -47,7 +47,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   recoveryReview: { actors: ["owner"], requires: [["sessionId"]] },
   recoveryApprove: { actors: ["owner"], requires: [["sessionId"]] },
   tokenExchange: { actors: CLIENT_SIDE, requires: [["code"], ["codeVerifier"]] },
-  instanceRegister: { actors: ["owner"], requires: [["instanceId"]] },
+  instanceRegister: { actors: ["owner"], requires: [["instanceId", "instance"]] },
   // A product may scope an owner credential by instance or by source (round-5 section 1.8: ownerNarrow, ownerForeign). The
   // template carries the scope it uses; the probe of rule K-e, not the template, decides what the credential reaches.
   ownerTokenMint: { actors: ["owner"], requires: [["instanceId", "source", "sourceAlias"]] },
@@ -57,7 +57,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // Section 4.4: the exact declaration document a case wrote, unknown members included; nothing in the kit rebuilds it.
   declarationDocumentSubmit: { actors: ["owner", "operator"], requires: [["document"]], wholeBody: "document" },
   declarationRead: { actors: ["none", "owner"], requires: [["source", "sourceAlias"]] },
-  instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
+  instanceDisconnect: { actors: ["owner"], requires: [["instanceId", "instance"]] },
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },

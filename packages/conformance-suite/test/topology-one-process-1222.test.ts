@@ -10,6 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import { observeBoundTopology } from "../src/harness/kit/topology-evidence.ts";
 import { parseApplicabilityDeclarations, topologyDecision } from "../src/requirements/applicability.ts";
 import { processListeningOnAll } from "../src/run/fence.ts";
+import { LoopbackGrants } from "./fixtures/loopback-grant.ts";
 
 const SERVER = `
 const http = require("node:http");
@@ -28,7 +29,9 @@ Promise.all(servers.map((s, i) => new Promise((ok) => s.listen(0, "127.0.0.1", (
 `;
 
 const children: ChildProcess[] = [];
+const grants = new LoopbackGrants();
 afterEach(() => {
+  grants.revoke();
   for (const child of children.splice(0)) child.kill("SIGKILL");
 });
 
@@ -37,7 +40,11 @@ async function serve(roles: string, peer = "", extra = ""): Promise<Record<strin
   children.push(child);
   return await new Promise((resolve, reject) => {
     child.once("exit", () => reject(new Error("the fixture server ended")));
-    child.stdout?.once("data", (data) => resolve(JSON.parse(String(data))));
+    child.stdout?.once("data", (data) => {
+      const ports = JSON.parse(String(data)) as Record<string, number>;
+      Object.values(ports).forEach(grants.allow);
+      resolve(ports);
+    });
   });
 }
 

@@ -23,7 +23,8 @@ export interface IntrospectedIssuance {
     readonly revision: string;
     readonly sourceId: string;
     readonly streams: readonly {
-      readonly instances: readonly { readonly handle: string; readonly stored: string }[];
+      /** `alias`: the name the kit writes the stored instance under, when its rows carry another. */
+      readonly instances: readonly { readonly alias?: string; readonly handle: string; readonly stored: string }[];
       readonly name: string;
       readonly requiredFields: readonly string[];
     }[];

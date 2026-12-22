@@ -58,6 +58,7 @@ async function product(telling: boolean) {
       sourceAliases: { "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection" },
       connectionAliases: { "https://pdpp-conformance.invalid/source/selection": "selection:owner" },
       passive: { instanceIdPrefix: "conn_" },
+      instanceRemoval: "retires-handle",
       routes: {
         pushedRequest: { method: "POST", url: "{app}/par", as: "none", body: { authorization_details: "{authorizationDetails}" } },
         instanceRegister: { method: "PUT", url: "{rs}/connections/{instanceId}", as: "owner", body: { source_id: "{sourceAlias}" } },

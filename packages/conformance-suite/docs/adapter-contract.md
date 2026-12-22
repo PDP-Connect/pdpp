@@ -201,8 +201,8 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   fixed string: the request routes `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`,
   `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
-  `instanceId`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
-  `instanceId`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
+  `instanceId` or `instance`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
+  `instanceId` or `instance`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
   one unchanged `{document}` as its whole body or in a JSON object wrapper; the `consentEntry` address `requestUri`. A value counts as carried only in what the
   route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
   fix one.

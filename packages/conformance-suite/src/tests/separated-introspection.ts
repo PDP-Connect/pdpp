@@ -337,7 +337,7 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
     [
       "an instance handle was the stored instance",
       !approved.streams.some(({ instances }) =>
-        instances.some(({ handle, stored }) => exposesIdentity(handle, stored))
+        instances.some(({ alias, handle, stored }) => exposesIdentity(handle, stored) || exposesIdentity(handle, alias))
       ),
     ],
     [
@@ -381,12 +381,15 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
   if (!scopeMatches) {
     return "the grant's streams, required fields or instance handles differed from the approval";
   }
+  // Core 2002: `rs_instance` is the server's own name for the stored instance. The kit can know it by two names: the one in
+  // the rows, and the one it writes to (`connectionAliases`). Either one identifies the approved instance.
+  const answered = new Set(Array.isArray(context?.pdpp_instance_bindings) ? context.pdpp_instance_bindings.map((row) => object(row)?.rs_instance) : []);
   const expectedBindings = approved.streams.flatMap((stream) =>
-    stream.instances.map(({ handle, stored }) => ({
+    stream.instances.map(({ alias, handle, stored }) => ({
       source_id: approved.sourceId,
       stream: stream.name,
       instance_id: handle,
-      rs_instance: stored,
+      rs_instance: alias !== undefined && answered.has(alias) ? alias : stored,
     }))
   );
   const storesByHandle = new Map<string, unknown>();
@@ -996,7 +999,7 @@ async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> 
       ...(family.fixture.internalSubjectId ? { internalSubject: family.fixture.internalSubjectId } : {}),
       revision,
       sourceId: family.fixture.productSourceId ?? family.fixture.sourceId,
-      streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first }] }],
+      streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first, ...(family.fixture.firstInstanceAlias !== undefined && { alias: family.fixture.firstInstanceAlias }) }] }],
     },
     introspection,
     tokenResult,

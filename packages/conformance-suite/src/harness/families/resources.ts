@@ -737,6 +737,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly sourceId: string;
     /** The product's own name for `sourceId` when the kit maps it (`sourceAliases`); the id the product's own answers carry. */
     readonly productSourceId?: string;
+    /** The name the kit gives the first cast instance (`connectionAliases`), when the rows carry another handle for it. */
+    readonly firstInstanceAlias?: string;
     readonly ownerQuery?: OwnerQueryFixture;
     /** Independently seeded record keys that the owner bearer may export from each stream. */
     readonly ownerExportRecords?: Readonly<Record<string, readonly string[]>>;

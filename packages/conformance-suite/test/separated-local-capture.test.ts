@@ -47,6 +47,8 @@ interface Options {
   readonly subject?: string;
   /** The stored instance the product's answer names, when it is not the approved one. */
   readonly answeredInstance?: string;
+  /** The kit's own name for the first instance, carried as `firstInstanceAlias`. */
+  readonly instanceAlias?: string;
   readonly list?: unknown;
   readonly withoutIntrospect?: true;
   /** The product's own name for the suite's source: the grant names it, the fixture carries it as `productSourceId`. */
@@ -76,6 +78,7 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
       streams: [{ name: "items", requiredFields: ["id"], fields: ["id", "title"], instanceIds: [STORED] }],
       sourceId: SOURCE,
       internalSubjectId: OWNER,
+      ...(options.instanceAlias && { firstInstanceAlias: options.instanceAlias }),
       ...(options.productSource?.fixture && { productSourceId: PRODUCT_SOURCE }),
     },
     grant: async () => grant,
@@ -158,6 +161,13 @@ test("AS-9: the product's own context for a client token agrees with its issued 
   assert.equal(other.name, "fail", other.detail);
   assert.match(other.detail, /\(different rs_instance\)/u);
   assert.doesNotMatch(other.detail, /stored-instance/u);
+});
+
+test("AS-9: a product that binds the account by the name it is written under passes when the kit gives that name", async () => {
+  assert.equal((await verdict(AS9, await family({ answeredInstance: "written-instance-1", instanceAlias: "written-instance-1" }))).name, "pass");
+  assert.equal((await verdict(AS9, await family({ instanceAlias: "written-instance-1" }))).name, "pass");
+  const other = await verdict(AS9, await family({ answeredInstance: "written-instance-2", instanceAlias: "written-instance-1" }));
+  assert.match(other.detail, /\(different rs_instance\)/u);
 });
 
 test("AS-9: a product that names the source by its own id passes when the kit's alias is carried, and fails without it", async () => {

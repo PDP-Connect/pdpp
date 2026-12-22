@@ -16,6 +16,10 @@ describe("rule K-b: where a required value is carried", () => {
     assert.doesNotThrow(() => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances/{instanceId}", as: "owner" })));
   });
 
+  it("accepts the name the kit writes the connection under", () => {
+    assert.doesNotThrow(() => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances/{instance}", as: "owner" })));
+  });
+
   it("accepts the value in a header", () => {
     assert.doesNotThrow(() => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances", as: "owner", headers: { "x-instance": "{instanceId}" } })));
   });
@@ -23,11 +27,11 @@ describe("rule K-b: where a required value is carried", () => {
   it("refuses a value written only in `returns`, which the product never receives (broken twin)", () => {
     assert.throws(
       () => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances", as: "owner", returns: { "{instanceId}": "$.id" } })),
-      /does not carry \{instanceId\}/u
+      /does not carry \{instanceId\} or \{instance\}/u
     );
   });
 
   it("refuses a route that carries the value nowhere (no input)", () => {
-    assert.throws(() => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances", as: "owner" })), /does not carry \{instanceId\}/u);
+    assert.throws(() => checkRouteRules(withRoute({ method: "POST", url: "{as}/instances", as: "owner" })), /does not carry \{instanceId\} or \{instance\}/u);
   });
 });
