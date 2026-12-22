@@ -218,7 +218,9 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   context: FamilyRunContext & Pick<TargetAdapter, "families">
 ) {
   const run = async () => {
-    const shared = !(testCase.receiptOnly || context.disposableTarget?.matches(testCase.caseId));
+    const disposable =
+      !testCase.receiptOnly && context.disposableTarget?.matches(testCase.caseId) ? context.disposableTarget : undefined;
+    const shared = !(testCase.receiptOnly || disposable);
     if (shared) await requireSeededStore(testCase.caseId, context);
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
     const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
@@ -235,9 +237,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
           } : undefined);
         }
         // A case the target runs on its own disposable server reads that server's family, never the measured one.
-        opened = context.disposableTarget?.matches(testCase.caseId)
-          ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
-          : undefined;
+        opened = disposable && (await outsideCaseLog(() => disposable.open(testCase.caseId)));
         await opened?.arrange?.();
         used = opened ? familyFrom(opened.adapter, testCase.family) : family;
         if (!used) {
