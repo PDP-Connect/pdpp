@@ -773,7 +773,7 @@ async function assembleRun({
   const assessedReport = withAssessedRecords(report, assessment);
   // Once per run, while the server still runs: the build it reports against the run's declared build.
   const answering = adapter.answeringBuild
-    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared)).comparison
+    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared, undefined, adapter.answeringBuild.healthBuildHeader)).comparison
     : undefined;
   const family = observed?.family ?? [];
   const selected = rerun?.caseIds ?? options.group;

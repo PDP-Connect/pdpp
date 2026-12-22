@@ -265,9 +265,15 @@ function listeningInodes(ports: ReadonlySet<number>): Set<string> {
  * a port has no listener, when any port is held by more than one process, when two processes share the work, or when
  * the process table cannot be read. Each port is read on its own, so a process that holds one of them proves nothing.
  */
-export function processListeningOnAll(ports: readonly number[]): { readonly pid: number; readonly start: number } | undefined {
+export function processListeningOnAll(ports: readonly number[], listEntries: () => readonly string[] = () => readdirSync("/proc")): { readonly pid: number; readonly start: number } | undefined {
   if (!HAS_PROC || ports.length === 0) return undefined;
-  const pids = readdirSync("/proc").map(Number).filter(Number.isInteger);
+  let entries: readonly string[];
+  try {
+    entries = listEntries();
+  } catch {
+    return undefined;
+  }
+  const pids = entries.map(Number).filter(Number.isInteger);
   const held = new Map<number, ReadonlySet<string>>();
   for (const pid of pids) {
     const sockets = new Set<string>();

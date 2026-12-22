@@ -602,6 +602,12 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             if (arrival !== undefined && !arrival.has("code") && arrival.getAll("error").join() === "invalid_authorization_details") {
               return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
             }
+            if (arrival !== undefined && !arrival.has("code") && arrival.getAll("error").includes("access_denied")) {
+              const callback = new URL(expected?.redirectUri ?? target.redirectUri);
+              callback.search = arrival.toString();
+              // Preserve the listener's parameters for the suite's exact state and cardinality checks.
+              return new Response(null, { status: 302, headers: { location: callback.href } });
+            }
             if (refusedReviews.has(location) && kit0.parameters.routes?.reviewDecision === undefined) {
               throw stop.control(
                 "owner-review",

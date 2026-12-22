@@ -413,6 +413,10 @@ function checkCapturedTerms(
     : undefined;
 }
 
+/** The fixture's one connection, by either of its two names: the one the owner's rows serve or the one the kit writes under. */
+const isFixtureConnection = (ids: unknown, { instanceId, writtenAs }: SelectionFixture): boolean =>
+  exactStrings(ids, [instanceId]) || (writtenAs !== undefined && exactStrings(ids, [writtenAs]));
+
 /**
  * The default compares a row's instance_ids with the stored fixture id: a case that asserts instance exactness stays
  * strict. A case whose duty is not the instance (the grant's handle is only a control) passes `oneInstanceHandle`.
@@ -420,7 +424,7 @@ function checkCapturedTerms(
 function exactRow(
   value: unknown,
   fixture: SelectionFixture,
-  matchesInstanceIds: (ids: unknown) => boolean = (ids) => exactStrings(ids, [fixture.instanceId]),
+  matchesInstanceIds: (ids: unknown) => boolean = (ids) => isFixtureConnection(ids, fixture),
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields: readonly string[] = [FIXTURE.floor, FIXTURE.minimum]
 ): boolean {

@@ -387,7 +387,7 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     const endedScope = await inRequestEndedSweep(fixture, query, request, choseAt, sweepCost);
     const retention = both(both(retained, sweep.retention), endedScope);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
-    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
     const bound = boundToBuild(ordering, build);
     let dispositionOrder = bound;
     const id = object(entryAfter.erasure).instruction_id;
@@ -529,7 +529,7 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
 
 /** S10-revocation-17: a sample can show which side of the commit it reached without showing the order of the two writes. */
 const SWEEP_ORDER_STATEMENT =
-  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the sweep can locate samples before or after the commit, but did not distinguish the order of the two writes.";
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the sweep can locate samples before or after the commit, but the kills do not show the order of the two writes.";
 
 /** S10-revocation-16 and P4-7, where no kill landed between the first effect and the answer. */
 const RETENTION_STATEMENT =
@@ -1324,7 +1324,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           samples.push({ afterMs, answered: status !== null, ...timing, state, detail });
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
-        const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+        const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
         const verdict = grants.length < wanted && samples.length < IN_REQUEST_KILL_MS.length
           ? shortSweep(samples, deciding, sent, judgeInRequestEndedScope,
               notRun(reason.fixture("kill-points-within-case-time", `The budget left ${samples.length} sampled kill points; the remaining coarse points were not run.`)))

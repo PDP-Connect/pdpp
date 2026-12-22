@@ -103,15 +103,16 @@ describe("the version 3 schemas with the round-5 additions", () => {
     ownerTokenMint: { method: "POST", url: "{as}/api/owner/token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.token" } },
     viewChange: { method: "POST", url: "{rs}/api/views/{instanceId}", as: "owner", body: { view: "{view}" } },
     instanceDisconnect: { method: "DELETE", url: "{as}/api/instances/{instanceId}", as: "owner" },
+    instanceDelete: { method: "DELETE", url: "{as}/api/instances/{instanceId}/records", as: "owner" },
   };
 
-  it("accept the nine flow and control routes, sent by the actors rule K-a names", () => {
+  it("accept the flow and control routes, sent by the actors rule K-a names", () => {
     const parameters = server();
     Object.assign(parameters.routes, FLOW_ROUTES);
     accepted(parameters);
   });
 
-  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "appUser"], ["instanceDisconnect", "appUser"]] as const) {
+  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "appUser"], ["instanceDisconnect", "appUser"], ["instanceDelete", "operator"]] as const) {
     it(`refuse ${name} sent as ${actor}`, () => {
       const parameters = server();
       parameters.routes[name] = { ...FLOW_ROUTES[name], as: actor };

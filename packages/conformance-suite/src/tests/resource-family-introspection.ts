@@ -849,6 +849,10 @@ function localUnstoredBinding(family: ResourcesFamily): Promise<AssertionOutcome
       seen.unresolved("a decided protected reply after the owner ended the granted connection");
       return;
     }
+    if (after.status === 200 && family.ownerRemovalDeletes === false) {
+      seen.unresolved("a removal that leaves no stored connection: the client still reads after `instanceDisconnect`, which may keep the records, and the kit names no `instanceDelete` route");
+      return;
+    }
     expectRefused(seen, after, "a binding that names no stored instance", GRANT_INVALID);
   });
 }

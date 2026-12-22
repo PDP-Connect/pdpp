@@ -1995,7 +1995,7 @@ export interface TargetAdapter {
    * health route (GET, no credential), where it reports the build it runs. Read once per run; the report records the
    * comparison (`ConformanceReport.answeringBuild`).
    */
-  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string };
+  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string; readonly healthBuildHeader?: string };
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report

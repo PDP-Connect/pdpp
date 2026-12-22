@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The owner ending one of their connections, from the product's own owner routes (package res, plan row 36). The suite
-// sends the kit's `instanceDisconnect` route and hands the product's reply to the case; the case reads Core before and
+// sends the kit's `instanceDelete` route, or `instanceDisconnect` when the kit names no other, and hands the product's reply to the case; the case reads Core before and
 // after (the owner's list, the stream metadata) and decides from those reads, never from this reply. The throwaway
 // instance is the suite's to change, so the suite puts the connection back afterwards: the kit's `instanceRegister`
 // route, then the instance's seeded records through `ingest`, so the next case starts from the cast as seeded.
@@ -21,13 +21,15 @@ const EMITTED = "2026-03-01T00:00:00Z";
 
 export interface OwnerInstanceControl {
   readonly disconnectOwnerInstance: NonNullable<ResourcesFamily["disconnectOwnerInstance"]>;
+  /** True when the kit states that the ended connection is no longer stored. */
+  readonly removalDeletes: boolean;
   /** Put every connection a case ended back, with the records the seed gave it. A no-op when none was ended. */
   readonly restore: () => Promise<void>;
   /** `restore`, while a connection a case ended is not back yet; undefined otherwise. */
   readonly owed: () => (() => Promise<void>) | undefined;
 }
 
-/** Undefined unless the kit declares both routes: an ending the suite cannot undo is not offered (the member's own rule). */
+/** Undefined unless the kit declares the routes: an ending the suite cannot undo is not offered (the member's own rule). */
 export function ownerInstanceControl(options: {
   /** The data the seed stored for each record, by `instance\0stream\0id`. */
   readonly originals: ReadonlyMap<string, Record<string, unknown>>;
@@ -41,11 +43,12 @@ export function ownerInstanceControl(options: {
   readonly wholeStore?: () => WholeStoreBackup | undefined;
 }): OwnerInstanceControl | undefined {
   const { originals, run, session, sourceAlias, sourceId } = options;
-  const { ingest, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
-  if (!(instanceDisconnect && instanceRegister && ingest && run.multiInstance)) return undefined;
-  // A product that retires a removed handle for good cannot take it again: the connection is put back by restoring the
+  const { ingest, instanceDelete, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
+  const removal = instanceDelete ?? instanceDisconnect;
+  if (!(removal && instanceRegister && ingest && run.multiInstance)) return undefined;
+  // A product that deletes a connection, or retires a removed handle for good, cannot take it again: the connection is put back by restoring the
   // whole store as it was before the owner ended it, and a run with no whole-store backup does not offer the ending.
-  const retires = run.parameters.instanceRemoval === "retires-handle";
+  const retires = instanceDelete !== undefined || run.parameters.instanceRemoval === "retires-handle";
   if (retires && !options.wholeStore) return undefined;
   const context = routeContext(run, session);
   const values = { ...baseValues(run), source: sourceId, sourceAlias };
@@ -66,7 +69,7 @@ export function ownerInstanceControl(options: {
     // Marked before it is sent: the product may end the connection and its answer be lost. A restore of a connection that
     // is still there answers 409, which is allowed.
     ended.add(instanceId);
-    return (await callRoute(instanceDisconnect, valuesFor(instanceId), owner)).reply;
+    return (await callRoute(removal, valuesFor(instanceId), owner)).reply;
   };
 
   const restore = async (): Promise<void> => {
@@ -102,5 +105,5 @@ export function ownerInstanceControl(options: {
     }
   };
 
-  return { disconnectOwnerInstance, restore, owed: () => (copy !== undefined || ended.size > 0 ? restore : undefined) };
+  return { disconnectOwnerInstance, removalDeletes: retires, restore, owed: () => (copy !== undefined || ended.size > 0 ? restore : undefined) };
 }

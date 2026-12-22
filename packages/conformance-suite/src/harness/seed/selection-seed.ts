@@ -7,6 +7,7 @@
 // the records and reads them back through the owner read before a case trusts them. A refusal of a well-formed
 // declaration or record is the product's answer, handed to the case unchanged. The kit only says where to send them.
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { stop } from "../case-stop.ts";
 import { type OwnerRecordCountObservation, ownerRecordCount } from "../core-route-reads.ts";
 import {
@@ -25,6 +26,20 @@ import { declarationDocumentMember, fixtureFieldSchema } from "./declaration-sub
 import { mintedOwner } from "./minted-owner.ts";
 import { sourceCredential } from "./source-connection.ts";
 import { bindRetainedSelectionRead } from "./retained-selection-read.ts";
+
+const seededOwnerQueryBase = new WeakMap<KitRun, string>();
+
+/** Reuse a short, bounded readback wait only for the suite's own seeded records. */
+export async function waitForSelectionReadback(
+  read: () => Promise<boolean>,
+  pause: (ms: number) => Promise<unknown> = sleep,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (await read()) return true;
+    if (attempt < 4) await pause(100);
+  }
+  return false;
+}
 
 const accepted = (status: number) => status >= 200 && status < 300;
 /** The suite's handle for the fixture source's one connection, for kits whose routes name it and give no alias. */
@@ -318,6 +333,7 @@ export async function seedSelectionSource(options: {
   const readRetainedDeclaration = await bindRetainedSelectionRead({
     run, sourceId, sourceAlias: alias, session: options.sessionForRead ?? (() => Promise.resolve(session)),
   });
+  seededOwnerQueryBase.set(run, queryBase);
   return { instanceId, writtenAs: handle, declaration: document, sourceId, countRecords, streamMetadata,
     ...(readRetainedDeclaration && { readRetainedDeclaration }),
   };
@@ -326,7 +342,7 @@ export async function seedSelectionSource(options: {
 /**
  * Register one more connection of the fixture source under `handle`, and write the cast's records into it, through the
  * kit's own routes (`instanceRegister`, `ownerTokenMint` when the kit has it, `ingest`). The declaration is not sent
- * again. The records read back through the owner read, as the first seed does, are the owner's check; this writes only.
+ * again. Read back through the same owner route already used by the first seed, when available for this run.
  */
 export async function connectSelectionInstance(options: {
   readonly handle: string;
@@ -373,12 +389,26 @@ export async function connectSelectionInstance(options: {
   if (options.registerOnly) return;
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
+  const queryBase = seededOwnerQueryBase.get(run);
+  const scope = Object.fromEntries(Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) =>
+    [name, String(expandTemplate(value, values, run.secrets))]));
   for (const stream of streams) {
     if (empty.has(stream.name)) continue;
     const row = { ...recordFor(stream), emittedAt: DATE_TIME };
     const sent = await callRoute(ingest, { ...values, stream: stream.name, records: [row] }, writer);
     if (!accepted(sent.reply.status)) {
       throw new ProductAnswer("authorization.seed", { status: sent.reply.status, body: sent.reply.json, request: { method: ingest.method, url: `${run.bases.rs ?? ""}` } });
+    }
+    if (queryBase !== undefined && !(await waitForSelectionReadback(async () => {
+      const read = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream.name)}/records`, {
+        token: owner,
+        query: { ...scope, limit: "10" },
+      });
+      const rows = object(read.json).data;
+      // By the record's id only: a product may serve another name for the connection than the one written under.
+      return read.status === 200 && Array.isArray(rows) && rows.map(object).some((stored) => stored.id === row.id);
+    }))) {
+      throw stop.fixture("seed-not-present", "The restored authorization fixture records did not become visible through the owner read");
     }
   }
 }

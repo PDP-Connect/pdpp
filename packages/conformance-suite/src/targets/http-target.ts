@@ -975,6 +975,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(seeded.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: seeded.ownerRemovalDeletes }),
               ...(await this.localIntrospection(kit, seeded.fixture, queryBase,
                 seeded.fixture ? this.pairwiseCaptures(kit, seeded.fixture) : undefined
               )),
@@ -1376,7 +1377,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, putBack: ownerInstance?.owed };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, ownerRemovalDeletes: ownerInstance?.removalDeletes, putBack: ownerInstance?.owed };
     } catch (error) {
       return {
         controls: undefined,
@@ -1384,6 +1385,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         restore: undefined,
         submitRecord: undefined,
         disconnectOwnerInstance: undefined,
+        ownerRemovalDeletes: undefined,
         putBack: undefined,
         ownerReadScope: undefined,
         fixture: undefined,
@@ -1792,8 +1794,9 @@ const CONTENT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
  * A content digest is not a Git commit. For that pin type, only the generic build observation from the launched checkout
  * can supply the declared commit; the product still has to report its independently measured build.
  */
-export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
+export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly healthBuildHeader?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
   const template = (kit.parameters as { readonly addresses?: { readonly health?: unknown } }).addresses?.health;
+  const header = kit.parameters.addresses?.healthBuildHeader;
   const pinned = (kit.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown } } }).subject?.pins?.product;
   if (pinned !== undefined && (typeof pinned !== "string" || !(BUILD_COMMIT.test(pinned) || CONTENT_DIGEST.test(pinned)))) {
     throw new Error("subject.pins.product must be a full commit (40 or 64 lowercase hexadecimal characters) or a sha256: content digest");
@@ -1804,6 +1807,7 @@ export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; read
       ? launchCommit : undefined;
   return {
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
+    ...(typeof header === "string" && { healthBuildHeader: header }),
     ...(commit && { declaredBuild: { commit, dirty: false } }),
   };
 }

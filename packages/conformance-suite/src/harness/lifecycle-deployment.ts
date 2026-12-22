@@ -609,7 +609,8 @@ export interface LifecycleFixture {
    * The health route of the server this fixture runs (GET, no credential). The suite reads the build that server reports
    * there and compares it to the deployment's `declaredBuild`.
    */
-  readonly healthUrl?: string;
+  readonly healthUrl?: string; // Product health endpoint.
+  readonly healthBuildHeader?: string;
   /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
   readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */

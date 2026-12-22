@@ -25,7 +25,7 @@ export const REAL_WAIT_CAP_MS = 120_000;
 /** What only the product can do. Anything left out ends the case `not-run` naming it. */
 export type ProductLifecycleMembers = Partial<Omit<LifecycleFixture, RunMember | "metadataUrl" | "metadataIssuer" | "lifetimes">>;
 
-type RunMember = "advanceTo" | "restartAfterCrash" | "restartFromDurableHistory" | "wholeStore" | "healthUrl";
+type RunMember = "advanceTo" | "restartAfterCrash" | "restartFromDurableHistory" | "wholeStore" | "healthUrl" | "healthBuildHeader";
 
 export interface RunLifecycleFixture extends LifecycleFixture {
   /** A disposable second instance of the product (contract section 4.1, `PDPP_INSTANCE`); stopped by `close` if still up. */
@@ -40,6 +40,7 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  readonly healthBuildHeader?: string;
   /** The build the run declares it measured (the kit's pinned product commit). */
   readonly declaredBuild?: LifecycleDeployment["declaredBuild"];
   /** The RFC 7009 endpoint the kit states independently of the discovery document. */
@@ -230,7 +231,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...product,
         metadataUrl: options.metadataUrl,
         ...(options.metadataIssuer !== undefined && { metadataIssuer: options.metadataIssuer }),
-        ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
+        ...(options.healthBuildHeader !== undefined && { healthBuildHeader: options.healthBuildHeader }),
+        ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }), // optional build evidence route
         ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,

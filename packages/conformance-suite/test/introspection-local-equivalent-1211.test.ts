@@ -198,6 +198,24 @@ test("a current grant with one StreamGrant missing required_fields is refused 40
   assert.equal((await outcomes(INVALID, "8.3-15"))["8.3-15"], "fail");
 });
 
+test("an app that still reads after a removal that may keep the records decides nothing; after a delete it is a failure", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.caseId === INVALID);
+  assert.ok(probe);
+  const after = async (ownerRemovalDeletes?: boolean) => {
+    const resources = await startResourceStandIn(undefined, undefined, { persistedReader: true });
+    try {
+      const local = { ...(await colocated(resources)), disconnectOwnerInstance: () => Promise.resolve({ status: 204 }), ...(ownerRemovalDeletes !== undefined && { ownerRemovalDeletes }) };
+      const rows = await runFamilyAssertions(probe, { families: { resources: local as unknown as ResourcesFamily }, applicability: APPLICABILITY });
+      return rows.find((row) => row.caseId.endsWith("8.L2014b"))?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await after(false), "inconclusive");
+  assert.equal(await after(true), "fail");
+  assert.equal(await after(), "fail");
+});
+
 test("without the stored floor changes the malformed-floor records stay not run", async () => {
   const narrow = new Set(STORED);
   for (const change of ["floor-not-array", "floor-absent", "floor-non-string", "floor-duplicate"] as const) narrow.delete(change);

@@ -823,6 +823,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * on a disposable deployment, with an `afterCase` that puts the connection back.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
+  /** True when that route leaves no stored connection. Otherwise it may only stop the connection and keep its records. */
+  readonly ownerRemovalDeletes?: boolean;
   /**
    * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client
    * must authenticate to read. Read through the deployment's ordinary routes; nothing here is a control. The case asks

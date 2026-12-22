@@ -58,6 +58,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   declarationDocumentSubmit: { actors: ["owner", "operator"], requires: [["document"]], wholeBody: "document" },
   declarationRead: { actors: ["none", "owner"], requires: [["source", "sourceAlias"]] },
   instanceDisconnect: { actors: ["owner"], requires: [["instanceId", "instance"]] },
+  instanceDelete: { actors: ["owner"], requires: [["instanceId", "instance"]] },
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },

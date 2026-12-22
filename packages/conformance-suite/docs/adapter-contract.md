@@ -202,7 +202,7 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
   `instanceId` or `instance`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
-  `instanceId` or `instance`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
+  and `instanceDelete` `instanceId` or `instance`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
   one unchanged `{document}` as its whole body or in a JSON object wrapper; the `consentEntry` address `requestUri`. A value counts as carried only in what the
   route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
   fix one.
@@ -819,6 +819,10 @@ and carries `{sessionId}` exactly once (section 6.8). In the pushed authorizatio
 with `{version}` where the version goes; the suite reads every contract the product serves there and compares the set
 with the signed release inventory (section 8.2).
 
+Optional `addresses.healthBuildHeader` is an HTTP field name, not an address. Its health reply must report one
+full lowercase commit (40 or 64 hexadecimal characters), optionally at the end of a version followed by `+`,
+with optional `-dirty`, `+dirty` or `.dirty`. Missing, malformed, multiple or body-conflicting values cannot establish build equality.
+
 ### 6.2 Routes
 
 Route names are a closed list. A route has `method`, `url` (starting with `{as}`, `{rs}` or `{app}`, with no `//` and
@@ -869,6 +873,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerTokenMint` | `owner` | POST |
 | `viewChange` | `owner`, `operator` | POST, PUT, PATCH |
 | `instanceDisconnect` | `owner` | POST, DELETE |
+| `instanceDelete` | `owner` | POST, DELETE |
 | `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
 | other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
 
@@ -1004,8 +1009,12 @@ contains `${` after filling, or is empty, is refused. Without an entry the suite
 source of a multi-instance product the suite writes two connections; the value may then be `{ "first": ..., "second": ... }`,
 and a plain value names the first connection only (the second keeps the suite's own handle).
 A product may serve a different handle in its rows than it accepts for writing. For a seeded connection, `{instance}` in
-`ingest`, `instanceRegister`, and `instanceDisconnect` uses the applicable `connectionAliases` handle (or the served
+`ingest`, `instanceRegister`, `instanceDisconnect`, and `instanceDelete` uses the applicable `connectionAliases` handle (or the served
 handle when no alias is set), while `{instanceId}` in these controls continues to identify the served row.
+`instanceDelete` is the owner's route that deletes a connection with its records, for a product whose `instanceDisconnect`
+only stops the connection and keeps what it stored. The cases about a handle that names no stored instance use it, and the
+suite puts the connection back from its whole-store backup. Without it those cases use `instanceDisconnect`; when a client
+can still read the records after that route, the suite cannot tell a kept connection from a served deleted one, and says so.
 `connectionSetup` declares the order in which such a source's connection is set up, as a fixed variant the kit
 chooses, never by trial: `register-first` (the default) registers the connection under the owner's credential
 (`instanceRegister`), then mints an owner credential for it (`ownerTokenMint`); `mint-first` first mints an owner

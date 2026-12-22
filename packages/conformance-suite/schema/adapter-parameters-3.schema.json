@@ -226,6 +226,11 @@
           "type": "string",
           "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$"
         },
+        "healthBuildHeader": {
+          "description": "Optional HTTP field name whose health reply value reports the build.",
+          "type": "string",
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+        },
         "ownerDecision": {
           "type": "string",
           "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$",
@@ -2579,6 +2584,28 @@
           ]
         },
         "instanceDisconnect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "instanceDelete": {
           "allOf": [
             {
               "$ref": "#/$defs/flowRoute"

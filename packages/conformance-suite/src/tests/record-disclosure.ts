@@ -118,7 +118,7 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       }
       const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld, words } = transaction.disclosure;
       if (words === "") {
-        return notRun(reason.control("owner-review", "Words from the kit's page parts envelopeIdentifiers and envelopeStatement: the review was read and no words were captured from either, so what the page says about the envelope is not known."));
+        return notRun(reason.control("owner-review", "Words from the kit's page parts envelopeIdentifiers and envelopeStatement: no words were captured from either, so what the page says about the envelope is not known."));
       }
       if (words === undefined && !(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
         return fail(

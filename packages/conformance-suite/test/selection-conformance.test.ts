@@ -1157,6 +1157,23 @@ it("an unbound issuance cannot train the shared declaration revision", async () 
   assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
 });
 
+it("AS-51 knows the fixture's connection by the name the kit writes under, and by no third name", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence"));
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const outcomeOf = async (names: (reviewed: string) => { instanceId: string; writtenAs?: string }) => {
+    adapter.selectionFixture = async () => {
+      const base = fixture();
+      return { ...base, ...names(base.instanceId) };
+    };
+    return legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome);
+  };
+  assert.equal(await outcomeOf((reviewed) => ({ instanceId: "served-name", writtenAs: reviewed })), "pass");
+  assert.equal(await outcomeOf(() => ({ instanceId: "served-name", writtenAs: "another-connection" })), "fail");
+  assert.equal(await outcomeOf(() => ({ instanceId: "served-name" })), "fail");
+});
+
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
     caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence")

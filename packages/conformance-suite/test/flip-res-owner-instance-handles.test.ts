@@ -104,6 +104,35 @@ async function checkRoutes(aliases: boolean, minted = false) {
   }
 }
 
+it("deletes through the route the kit names for it, and puts the connection back from the whole store", async () => {
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.url ?? "");
+    res.writeHead(204).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const rs = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const route = (path: string) => ({ method: "POST" as const, as: "none" as const, url: `{rs}/${path}/{instance}` });
+    const run: KitRun = {
+      bases: { as: rs, rs }, secrets: {}, multiInstance: true,
+      parameters: { routes: { instanceDisconnect: route("disconnect"), instanceDelete: route("delete"), instanceRegister: route("register"), ingest: route("ingest") } },
+    };
+    const store = { capture: async () => (calls.push("capture"), "copy-1"), restore: async (copy: string) => void calls.push(`restore ${copy}`) };
+    const options = { run, originals: new Map(), sourceId: SOURCE, sourceAlias: SOURCE, storedInstances: STORED };
+    assert.equal(ownerInstanceControl(options), undefined, "a deletion the suite cannot undo is not offered");
+    const control = ownerInstanceControl({ ...options, wholeStore: () => store as never });
+    assert.ok(control);
+    assert.equal(control.removalDeletes, true);
+    await control.disconnectOwnerInstance(STORED[1]);
+    await control.restore();
+    assert.deepEqual(calls, ["capture", `/delete/${STORED[1]}`, "restore copy-1"]);
+    assert.equal(control.owed(), undefined);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 it("sends the first and second write aliases to disconnect, register and ingest but keeps their served IDs", async () => {
   await checkRoutes(true);
 });

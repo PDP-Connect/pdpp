@@ -24,7 +24,7 @@ import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate 
 
 /** Adapter contract /3 section 1.6, with round 5's consent and contract document addresses: the only address names. */
 /** `streamRecords`: one stream's records served to a bearer, with {stream}. `reviewEntry`: the owner's review of one pending request in the api-approval flow, with {sessionId} (journey/api-approval-entry.ts). */
-export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "signIn", "consentEntry", "contractDocument", "reviewEntry", "streamRecords", "ownerDecision"] as const;
+export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "healthBuildHeader", "signIn", "consentEntry", "contractDocument", "reviewEntry", "streamRecords", "ownerDecision"] as const;
 export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
 /** The base addresses. On a throwaway instance each is a suite-allocated listener; on a hosted one a fixed https origin. */
 const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);
@@ -97,6 +97,7 @@ export const KIT_ROUTE_NAMES = [
   "ownerTokenMint",
   "viewChange",
   "instanceDisconnect",
+  "instanceDelete",
 ] as const;
 export type KitRouteName = (typeof KIT_ROUTE_NAMES)[number];
 
@@ -657,6 +658,12 @@ export function validateKit(run: KitRun): void {
     }
   }
   for (const [name, address] of Object.entries(addresses)) {
+    if (name === "healthBuildHeader") {
+      if (typeof address !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(address)) {
+        throw kitFault("origin", "addresses.healthBuildHeader must be an HTTP field name.");
+      }
+      continue;
+    }
     if (BASE_ADDRESS_NAMES.has(name) ? !BASE_FORM.test(address) : !DECLARED_START.test(address)) {
       throw kitFault(
         "origin",

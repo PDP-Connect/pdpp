@@ -410,7 +410,7 @@ const faultBeforeAck = lifecycleCase(
     if (!fixture.readTerminalOrder) {
       return pass();
     }
-    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
     const eventId = retry.instruction?.id;
     if (!eventId || build.comparison.kind !== "equal" || build.comparison.answered.dirty) {
       return notRun(reason.control("readTerminalOrder", "An exact terminal event identity and independently verified build."));

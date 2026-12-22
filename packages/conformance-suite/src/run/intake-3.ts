@@ -122,7 +122,7 @@ const ROUND5_VALUES = new Set([
 ]);
 const FLOW_ROUTES = new Set([
   "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "ownerTokenMint",
-  "viewChange", "instanceDisconnect",
+  "viewChange", "instanceDisconnect", "instanceDelete",
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",

@@ -645,6 +645,8 @@ export interface SelectionFixture {
   readonly declarationSnapshot?: () => object;
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
+  /** The same connection under the name the kit writes it with, for a product whose owner pages use that name. */
+  readonly writtenAs?: string;
   /** This client's handle for a live instance of another source the owner holds: it exists, is well formed, and is no
    * instance of the fixture source's streams. Null or omitted when the owner holds none. */
   readonly otherSourceInstanceId?: () => Promise<string | null>;
