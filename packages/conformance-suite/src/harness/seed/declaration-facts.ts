@@ -27,7 +27,7 @@ const propertyOf = (metadata: Json | undefined, field: string) => object(object(
 export type StreamMetadataRead = (stream: string) => Promise<Json | undefined>;
 
 export type DeclarationControls = Required<
-  Pick<AuthorizationControls, "declareEmptyRequiredFloor" | "declareFieldsOnlySelection" | "declareNullableConsentTime">
+  Pick<AuthorizationControls, "declareEmptyRequiredFloor" | "declareFieldsOnlySelection" | "declareNullableConsentTime" | "readRequiredFloors">
 >;
 
 export type DeclarationFacts = Pick<
@@ -35,9 +35,22 @@ export type DeclarationFacts = Pick<
   "budgetDateMeaning" | "compoundResource" | "instantTimeMeaning" | "readTwoStreamFloorDeclaration" | "statementDeclaration" | "temporalSortDeclarations" | "untaggedLabel"
 >;
 
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
+
+/** Each named stream's primary key and `schema.required`, for the streams whose metadata the server serves. */
+async function requiredFloors(read: StreamMetadataRead, names: readonly string[]) {
+  const floors: { readonly name: string; readonly primaryKey: readonly string[]; readonly required: readonly string[] }[] = [];
+  for (const name of names) {
+    const metadata = await read(name);
+    if (metadata !== undefined) floors.push({ name, primaryKey: strings(metadata.primary_key), required: strings(object(metadata.schema)?.required) });
+  }
+  return floors;
+}
+
 /** The controls for the declared streams that need no new declaration: each reads the stream back and refuses what is not as declared. */
 export function declarationControls(read: StreamMetadataRead): DeclarationControls {
   return {
+    readRequiredFloors: () => requiredFloors(read, [FIXTURE.stream, SEEDS.fieldFloor.stream]),
     declareEmptyRequiredFloor: async () => {
       const { stream, field } = KIT_SELECTION_FIXTURE.emptyFloor;
       const metadata = await read(stream);
@@ -120,12 +133,7 @@ export async function declarationFacts(read: StreamMetadataRead, declared: Reado
 
   // The two streams the field-floor case binds, as the product's owner metadata keeps them (primary key and schema.required),
   // The metadata serves no revision. The document label we sent is not the product-assigned snapshot revision.
-  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
-  const floorStreams = [];
-  for (const name of [FIXTURE.stream, SEEDS.fieldFloor.stream]) {
-    const metadata = await read(name);
-    if (metadata !== undefined) floorStreams.push({ name, primaryKey: strings(metadata.primary_key), required: strings(object(metadata.schema)?.required) });
-  }
+  const floorStreams = await requiredFloors(read, [FIXTURE.stream, SEEDS.fieldFloor.stream]);
   const twoStreamFloors = floorStreams.length === 2 ? { source: FIXTURE.source, streams: floorStreams } : undefined;
 
   return {

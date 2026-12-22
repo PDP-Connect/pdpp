@@ -35,7 +35,7 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigatio
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
@@ -390,8 +390,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
               )
             : undefined;
         if (decided !== undefined) {
-          const redirect = text(decided.returned.redirectUri);
-          return redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300
+          const redirect = clientReturnOf(decided);
+          return redirect !== undefined
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
@@ -404,11 +404,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             { ...baseValues(kit), sessionId: read.sessionId, decision: "approve", reviewDigest: digest, ownerNarrowing: narrowingByKind(choice.streams), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
             routeContext(kit, await journey.signedInOwner())
           );
-          const redirect = text(routed.returned.redirectUri);
+          const redirect = clientReturnOf(routed);
           // An approval the route took binds its code to this review's digest, like one taken on the page.
           const routedCode = redirect === undefined ? null : URL.parse(redirect)?.searchParams.get("code") ?? null;
           if (routedCode && !URL.parse(redirect as string)?.searchParams.has("error") && routed.reply.status >= 200 && routed.reply.status < 300) approvedCode = routedCode;
-          return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
+          return redirect !== undefined
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
         }

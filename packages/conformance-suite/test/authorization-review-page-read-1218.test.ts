@@ -11,12 +11,14 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import { type CapturedRegion, isStreamRegion, REGION_READER, runCommands } from "../src/harness/browser/owner-pages.ts";
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney, OpenedReview, OwnerCallbackExpectation } from "../src/harness/journey/authorization-journey.ts";
+import { clientReturnOf } from "../src/harness/families/flip-auth-review-capture.ts";
+import type { RouteReply } from "../src/harness/kit/route-template.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { PageCommand } from "../src/harness/browser/owner-pages.ts";
 
@@ -584,4 +586,16 @@ describe("the reads that bind a review's connection to the client's handle", () 
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+});
+
+test("a refused decision that names the app's callback with an error is the refusal the app receives", () => {
+  const answered = (status: number, redirectUri?: string) => clientReturnOf({ reply: { status }, returned: { redirectUri } } as unknown as RouteReply);
+  const refused = "https://client.example/callback?error=access_denied";
+  assert.equal(answered(403, refused), refused);
+  assert.equal(answered(200, "https://client.example/callback?code=one"), "https://client.example/callback?code=one");
+  // Not a refusal the app was sent: no error on the callback, a code on it, a server failure, or no callback at all.
+  assert.equal(answered(403, "https://client.example/callback"), undefined);
+  assert.equal(answered(403, `${refused}&code=one`), undefined);
+  assert.equal(answered(503, refused), undefined);
+  assert.equal(answered(403), undefined);
 });

@@ -347,10 +347,20 @@ export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
   outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
 
 /**
- * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
- * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
- * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
+ * Where a decision route sends the owner back to the app. A route that took the decision names it on a 2xx answer. A route that
+ * refused the decision itself may answer 4xx and still name the app's callback with the OAuth `error` on it (RFC 6749 section
+ * 4.1.2.1): the owner's browser goes there, so that callback is what the app receives. A 4xx callback without an error, or with
+ * a code, is not a refusal the app was sent, and the plain answer stands.
  */
+export function clientReturnOf(routed: RouteReply): string | undefined {
+  const redirect = text(routed.returned.redirectUri);
+  if (redirect === undefined) return undefined;
+  const { status } = routed.reply;
+  if (status >= 200 && status < 300) return redirect;
+  const sent = URL.parse(redirect)?.searchParams;
+  return status >= 400 && status < 500 && sent?.has("error") === true && !sent.has("code") ? redirect : undefined;
+}
+
 /**
  * The digest of the review as the owner's choice shapes it. A product that digests the narrowed review answers 409
  * `stale_review` to a decision carrying a choice against the digest of the unnarrowed one, so the review is read again with
@@ -368,6 +378,11 @@ export async function revisionWithChoice(
   return again.reply.status === 200 ? (text(again.returned.reviewDigest) ?? read.revision) : read.revision;
 }
 
+/**
+ * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
+ * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
+ * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
+ */
 export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
@@ -384,8 +399,8 @@ export async function decideOnRoute(
     { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(revision && { reviewDigest: revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
-  const redirect = text(reply.returned.redirectUri);
-  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
+  const redirect = clientReturnOf(reply);
+  return { reply, ...(redirect !== undefined && { arrival: new URL(redirect).searchParams }) };
 }
 
 /**

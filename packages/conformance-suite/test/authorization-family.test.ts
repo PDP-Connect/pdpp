@@ -1164,6 +1164,23 @@ test("AS-51c is Not verified without a control that declares a stream with no re
   assert.match(JSON.stringify(result), REQUIRES_NO_FIELD);
 });
 
+test("AS-51c does not apply where the server's metadata keeps every primary key required, and says so from that metadata", async () => {
+  const stand = createAuthorizationStandIn();
+  const run = async (floors: readonly { name: string; primaryKey: string[]; required: string[] }[]) => {
+    const controls = {
+      ...stand.controls,
+      declareEmptyRequiredFloor: () => Promise.reject(stop.control("controls.declareEmptyRequiredFloor", "A stream that requires no field")),
+      readRequiredFloors: () => Promise.resolve(floors),
+    };
+    return (await runLegacyFamilyAssertions(EMPTY_FLOOR, { families: { authorization: { ...stand, controls } } })).map(({ outcome }) => legacyOutcomeName(outcome));
+  };
+  assert.deepEqual(await run([{ name: "notes", primaryKey: ["id"], required: ["id", "title"] }]), ["not-applicable", "not-applicable"]);
+  // A key the server does not keep required, a stream without a key, or no metadata: the empty floor is not ruled out.
+  assert.deepEqual(await run([{ name: "notes", primaryKey: ["id"], required: ["title"] }]), ["not-verified", "not-verified"]);
+  assert.deepEqual(await run([{ name: "notes", primaryKey: [], required: [] }]), ["not-verified", "not-verified"]);
+  assert.deepEqual(await run([]), ["not-verified", "not-verified"]);
+});
+
 test("AS-51c fails when introspection leaves out the empty required_fields array", async () => {
   const stand = createAuthorizationStandIn();
   const authorization = {

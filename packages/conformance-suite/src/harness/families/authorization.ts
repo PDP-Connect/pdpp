@@ -174,6 +174,11 @@ export interface AuthorizationControls extends FamilyControls {
    */
   readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
   /**
+   * The primary key and the required fields of the fixture source's streams, as the server's own owner metadata serves them. It
+   * shows whether an empty floor can exist there at all, for a target whose declarations always keep the key required (Core 788).
+   */
+  readonly readRequiredFloors?: () => Promise<readonly { readonly name: string; readonly primaryKey: readonly string[]; readonly required: readonly string[] }[]>;
+  /**
    * Make the source's declaration carry one stream whose `selection` member supports only `fields` (resources: false),
    * and name it with one field a client can select. A target without this control leaves the unsupported-selection-parameter
    * half of 5.3-7 Not verified.

@@ -2680,6 +2680,33 @@ export function emptyRequiredFloorVerdicts(
   return { "AS-51c": all, "7-1400-6": grant };
 }
 
+/**
+ * Whether a stream with an empty floor can exist on this server. Core 788 makes every `primary_key` field a required field, so
+ * a valid declaration always has a floor of at least its key. When the server's own metadata for the suite's streams shows each
+ * key in `schema.required`, the empty floor the two records speak of has not arisen, and no valid declaration can make it arise.
+ */
+export async function emptyFloorCannotArise(family: Pick<AuthorizationFamily, "controls">) {
+  const streams = (await family.controls?.readRequiredFloors?.().catch(() => undefined)) ?? [];
+  if (streams.length === 0) return undefined;
+  if (!streams.every(({ primaryKey, required }) => primaryKey.length > 0 && primaryKey.every((key) => required.includes(key)))) return undefined;
+  const evidence = [
+    {
+      source: "Owner read of the stream metadata (Core 788: each primary_key field is a required field)",
+      observation: streams
+        .map(({ name, primaryKey, required }) => `${name}: primary_key [${primaryKey.join(", ")}], schema.required [${required.join(", ")}]`)
+        .join("; "),
+    },
+  ] as const;
+  const absent = (id: "7-1400-6" | "AS-51c"): AssertionOutcome | undefined => {
+    const { trigger } = requirementRecord(id);
+    return trigger.kind === "core-condition"
+      ? { outcome: "not-applicable", condition: { coreLine: trigger.coreLine, condition: trigger.condition }, evidence }
+      : undefined;
+  };
+  const [all, grant] = [absent("AS-51c"), absent("7-1400-6")];
+  return all && grant ? { "AS-51c": all, "7-1400-6": grant } : undefined;
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   // Core 7.2-16: client_claims and the declaration display text the review bound stay outside the resolved grant. The
   // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
@@ -5517,7 +5544,15 @@ export const AUTHORIZATION_GRANT_CASES = [
           "Source declaration control for a stream whose schema requires no field"
         )
       );
-      const { stream: name, field } = await declare();
+      let declared: Awaited<ReturnType<typeof declare>>;
+      try {
+        declared = await declare();
+      } catch (error) {
+        const absent = await emptyFloorCannotArise(family);
+        if (stopOutcomeOf(error)?.outcome === "not-run" && absent) return { byRecord: absent };
+        throw error;
+      }
+      const { stream: name, field } = declared;
       const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
       const credential = text(issued.body.access_token);
       // Corroboration for the multi-surface duty cannot veto a finding on the independently issued grant.
