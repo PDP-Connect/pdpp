@@ -4,6 +4,7 @@
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { AuthorizationReview } from "./authorization.ts";
+import { routeCarries } from "../journey/api-approval-members.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
@@ -411,18 +412,29 @@ export function clientReturnOf(routed: RouteReply): string | undefined {
 /**
  * The digest of the review as the owner's choice shapes it. A product that digests the narrowed review answers 409
  * `stale_review` to a decision carrying a choice against the digest of the unnarrowed one, so the review is read again with
- * the choice (the kit's `reviewRead` names `{ownerReviewQuery}`). A kit whose review route does not carry it keeps the digest read.
+ * the choice (the kit's `reviewRead` names `{ownerReviewQuery}` in its address or `{ownerNarrowing?}` in its body). A kit whose
+ * review route carries neither keeps the digest read. A review route that takes the narrowing in its body and refuses it has
+ * answered the owner's choice: that answer comes back as `refused`, so the unnarrowed review is never approved in its place.
  */
 export async function revisionWithChoice(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
   read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
-  ownerReviewQuery: string | undefined
-): Promise<string | undefined> {
+  ownerReviewQuery: string | undefined,
+  /** The choice by kind (`narrowingByKind`), for a review route that takes it in its body. */
+  ownerNarrowing?: unknown
+): Promise<{ readonly revision: string | undefined; readonly refused?: RouteReply }> {
   const route = run.parameters.routes?.reviewRead;
-  if (route === undefined || read.sessionId === undefined || ownerReviewQuery === undefined || ownerReviewQuery === "" || !JSON.stringify(route).includes("{ownerReviewQuery}")) return read.revision;
-  const again = await callRoute(route, { ...baseValues(run), sessionId: read.sessionId, ownerReviewQuery, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) }, routeContext(run, await owner.ownerSession()));
-  return again.reply.status === 200 ? (text(again.returned.reviewDigest) ?? read.revision) : read.revision;
+  const inAddress = ownerReviewQuery !== undefined && ownerReviewQuery !== "" && JSON.stringify(route ?? null).includes("{ownerReviewQuery}");
+  const inBody = ownerNarrowing !== undefined && routeCarries(route, "ownerNarrowing");
+  if (route === undefined || read.sessionId === undefined || !(inAddress || inBody)) return { revision: read.revision };
+  const again = await callRoute(
+    route,
+    { ...baseValues(run), sessionId: read.sessionId, ...(ownerReviewQuery !== undefined && { ownerReviewQuery }), ...(inBody && { ownerNarrowing }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    routeContext(run, await owner.ownerSession())
+  );
+  if (again.reply.status === 200) return { revision: text(again.returned.reviewDigest) ?? read.revision };
+  return { revision: read.revision, ...(inBody && { refused: again }) };
 }
 
 /**
@@ -440,7 +452,11 @@ export async function decideOnRoute(
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
-  const revision = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined);
+  const { revision, refused } = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined, choice.ownerNarrowing);
+  if (refused !== undefined) {
+    const sentBack = clientReturnOf(refused);
+    return { reply: refused, ...(sentBack !== undefined && { arrival: new URL(sentBack).searchParams }) };
+  }
   const reply = await callRoute(
     route,
     { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(revision && { reviewDigest: revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },

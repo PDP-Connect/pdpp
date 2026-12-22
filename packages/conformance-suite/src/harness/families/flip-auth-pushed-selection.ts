@@ -219,7 +219,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] }> => {
     const route = run.parameters.routes?.reviewDecision;
     if (route === undefined) throw stop.control("owner-review.narrow", "A decision route that carries the owner's narrowing");
-    const revision = await revisionWithChoice(run, await parts.owner(), review, ownerReviewQuery(streams, retention));
+    const { revision } = await revisionWithChoice(run, await parts.owner(), review, ownerReviewQuery(streams, retention));
     const reply = await callRoute(
       route,
       { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(retention !== undefined && routeCarries(route, "ownerConditions") && { ownerConditions: { retention } }), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },

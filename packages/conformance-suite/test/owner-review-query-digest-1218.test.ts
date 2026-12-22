@@ -124,3 +124,77 @@ describe("a decision that carries the owner's choice", () => {
     }
   });
 });
+
+// Protected risk: the page cannot carry the owner's choice, the suite sends the decision by route without it, the product
+// approves everything the app asked for, and the suite fails the product for a grant that is wider than the owner chose.
+describe("a review route that takes the owner's choice in its body", () => {
+  const readInBody: RouteTemplate = {
+    method: "POST",
+    url: "{app}/review/{sessionId}",
+    as: "owner",
+    body: { narrowing: "{ownerNarrowing?}" },
+    returns: { reviewDigest: "$.digest" },
+  };
+  const decide: RouteTemplate = { ...DECIDE, body: { review_digest: "{reviewDigest?}" } };
+  const stand = async () => {
+    const decided: string[] = [];
+    const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+      let body = "";
+      request.on("data", (chunk) => {
+        body += String(chunk);
+      });
+      request.on("end", () => {
+        const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+        const sent = JSON.parse(body) as { narrowing?: { declined_streams?: string[]; fields?: unknown }; review_digest?: string };
+        if ((request.url ?? "").endsWith("/approve")) {
+          decided.push(sent.review_digest ?? "");
+          return send(200, { redirect_uri: "https://client.invalid/cb?code=c" });
+        }
+        if (sent.narrowing?.declined_streams?.includes("items")) return send(400, { error: "access_denied" });
+        return send(200, { digest: sent.narrowing?.fields === undefined ? "plain" : "narrowed" });
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const base = runFor(origin, readInBody);
+    return {
+      decided,
+      run: { ...base, parameters: { ...base.parameters, routes: { reviewRead: readInBody, reviewDecision: decide } } } as KitRun,
+      close: () => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    };
+  };
+
+  it("is read again with the choice, and the decision names that review", async () => {
+    const product = await stand();
+    try {
+      const answered = await decideOnRoute(product.run, owner, read, "approve", ownerChoiceValues(product.run, { streams: { items: { fields: ["id"] } } }));
+      assert.equal(answered?.arrival?.get("code"), "c");
+      assert.deepEqual(product.decided, ["narrowed"]);
+    } finally {
+      await product.close();
+    }
+  });
+  it("answers a choice it refuses, and nothing is approved in its place", async () => {
+    const product = await stand();
+    try {
+      const answered = await decideOnRoute(product.run, owner, read, "approve", ownerChoiceValues(product.run, { streams: { items: null } }));
+      assert.equal(answered?.reply.reply.status, 400);
+      assert.equal(answered?.arrival, undefined);
+      assert.deepEqual(product.decided, []);
+    } finally {
+      await product.close();
+    }
+  });
+  it("keeps the review the owner saw when the owner chose nothing", async () => {
+    const product = await stand();
+    try {
+      await decideOnRoute(product.run, owner, read, "approve");
+      assert.deepEqual(product.decided, ["plain"]);
+    } finally {
+      await product.close();
+    }
+  });
+});
