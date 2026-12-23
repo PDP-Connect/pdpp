@@ -1340,7 +1340,7 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 | `multi-resource` | 2038 | RS | discovery: the resource metadata `resource` of each listed resource |
 | `signed-blob-redirect` | 2597 | RS | probe: a blob read after `blobUpload` |
 | `owner-narrowing` | 1250 | AS | binding: page task `narrow`; probe: the consent page offers an optional stream |
-| `declaration-retrieval` | 934, 942 | AS | probe: submit a declaration pointer; the `declaration-host` peer logs a fetch |
+| `declaration-retrieval` | 934, 942, 944 | AS | probe: name a declaration by URL in the requests `declarationPointerProbe` gives, at an address the run listens on; each is refused and nothing connects |
 | `freshness-metadata` | 2175 | RS | probe: the `freshness` member of stream listings, stream metadata and record lists |
 
 ### 7.2 Sources and intake checks

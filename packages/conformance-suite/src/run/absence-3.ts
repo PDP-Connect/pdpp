@@ -57,7 +57,7 @@ export const ITEM_CORE_LINES: Readonly<Record<string, readonly number[]>> = {
   "multi-resource": [2038],
   "signed-blob-redirect": [2597],
   "owner-narrowing": [1250],
-  "declaration-retrieval": [934, 942],
+  "declaration-retrieval": [934, 942, 944],
   "freshness-metadata": [2175],
 };
 
