@@ -27,7 +27,7 @@ async function decide(
     html: async () => html,
     onEvent: () => () => undefined,
     send: async () => undefined,
-    waitForLoad: async () => undefined,
+    pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => undefined,
     evaluate: async (script: string) => {
       if (script.endsWith(" !== null")) return true;
       if (script.includes('getElementById("prepare").click()')) {

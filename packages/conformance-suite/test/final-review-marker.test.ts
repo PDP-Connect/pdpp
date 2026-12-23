@@ -59,7 +59,7 @@ function fakeReview() {
   const page = {
     url: async () => url,
     cookieHeader: async () => cookies,
-    waitForLoad: async () => undefined,
+    pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => undefined,
     html: async () => "<p>Fixture review</p>",
     onEvent: () => () => undefined,
     send: async () => undefined,

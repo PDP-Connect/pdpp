@@ -128,6 +128,7 @@ test("failed sign-in does not publish nearby product controls or page state", as
       }
       return false;
     },
+    pressing: () => undefined,
     navigate: async () => undefined,
     url: async () => BROWSER_URL,
   } as unknown as BrowserPage;
@@ -155,6 +156,7 @@ test("a failed repeated page control does not publish its expanded runtime selec
       if (source.includes("document.body")) return "";
       return true;
     },
+    pressing: () => undefined,
     html: async () => "",
     onEvent: () => () => undefined,
     send: async () => undefined,

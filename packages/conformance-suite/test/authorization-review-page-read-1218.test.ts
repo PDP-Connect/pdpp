@@ -552,6 +552,7 @@ describe("the owner's credential for the source the client's request named", () 
 describe("a display task's regions", () => {
   const fakePage = (evaluated: string[]) =>
     ({
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => {
         evaluated.push(script);
@@ -572,6 +573,7 @@ describe("a display task's regions", () => {
   it("looks only briefly for a region once an earlier region of the task was read", async () => {
     const asked: string[] = [];
     const page = {
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => {
         asked.push(script);
@@ -595,6 +597,7 @@ describe("a display task's regions", () => {
 
   it("looks only briefly for the first region after the task's own wait found the page (a 20 s grant must not spend its life looking)", async () => {
     const page = {
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => Promise.resolve(script.includes("review") ? true : { found: false }),
     } as unknown as BrowserPage;

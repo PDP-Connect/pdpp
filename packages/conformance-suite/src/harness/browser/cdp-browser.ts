@@ -119,6 +119,7 @@ export class BrowserPage {
       return;
     }
     if (message.method) {
+      if (message.method === "Page.domContentEventFired") this.documents += 1;
       for (const waiter of this.waiters) {
         waiter(message.method, message.params ?? {});
       }
@@ -196,6 +197,25 @@ export class BrowserPage {
   /** Wait for a page load that a click or a submit started, if one does start. */
   waitForLoad(ms = 4000): Promise<void> {
     return this.settled(ms);
+  }
+
+  /** How many documents this page has loaded, and how many it had when the owner last pressed a control. */
+  private documents = 0;
+  private documentsAtPress = 0;
+
+  /** Note that the owner is about to press a control, so a load that ends before anyone waits for it is not missed. */
+  pressing(): void {
+    this.documentsAtPress = this.documents;
+  }
+
+  /** Whether a new document has loaded since the last press, also one at the same address. */
+  loadedSincePress(): boolean {
+    return this.documents > this.documentsAtPress;
+  }
+
+  /** Wait for the page load the last press started, if one does start. A load that has already ended is not waited for. */
+  async waitForLoadAfterPress(ms = 4000): Promise<void> {
+    if (!this.loadedSincePress()) await this.settled(ms);
   }
 
   /** The addresses this page requested, from the browser's network events (not bounded as resource timing is). */

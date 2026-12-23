@@ -389,7 +389,7 @@ export class OwnerPages {
         if (error instanceof PageTaskNotOffered) return { kind: "not-offered", reason: "The page did not offer the requested control." };
         return { kind: "stuck", reason: ownerTaskFailureReason(error, signer !== undefined, signerRecord, watch.writes), url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
       }
-      await page.waitForLoad(2000);
+      await page.waitForLoadAfterPress(2000);
       await watch.settle();
     } finally {
       watch.stop();

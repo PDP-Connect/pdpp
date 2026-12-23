@@ -538,6 +538,7 @@ async function runCommand(
         lastPress = Date.now();
       } else if (Date.now() - lastPress > OPEN_QUIET_MS && (await page.evaluate<boolean>(`${controlFound} !== null`))) {
         // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
+        page.pressing();
         await page.evaluate(`${controlFound}.click()`);
         lastPress = Date.now();
       }
@@ -606,12 +607,14 @@ async function runCommand(
     }
   } else if (action === "click") {
     if (!beforeClick) {
+      page.pressing();
       await page.evaluate(`${find}.click()`);
       return;
     }
     const witnessed = await beforeClick();
     const witnessedUrl = typeof witnessed === "string" ? witnessed : witnessed.url;
     const sameDocument = typeof witnessed === "string" ? "true" : `performance.timeOrigin === ${JSON.stringify(witnessed.documentEpoch)}`;
+    page.pressing();
     const clicked = await page.evaluate<boolean>(`(() => {
       if (window.location.href !== ${JSON.stringify(witnessedUrl)} || !(${sameDocument}) || !(${find})) return false;
       ${find}.click();
@@ -644,6 +647,8 @@ export async function runCommands(
     throw new SuiteStepError("A final-review marker requires a separate final review before running this task.");
   }
   let settled = false;
+  // A task whose commands press nothing the page notes (`open`) is measured from its own start.
+  page.pressing();
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
     throw new SuiteStepError("No required final approval click is declared for this decision task.");
@@ -840,9 +845,11 @@ async function playOwnerInner(options: {
     if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
     // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.
     if (!commands.every(startsNoNavigation)) {
-      await page.waitForLoad();
+      await page.waitForLoadAfterPress();
       const deadline = Date.now() + (task.task === decision ? DECISION_WAIT_MS : 2000);
-      while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
+      // A form can answer at its own address: once that answer has loaded, the page has moved although its address has not.
+      const moved = async () => (task.task !== decision && page.loadedSincePress()) || (await page.url().catch(() => url)) !== url;
+      while (!returned() && !(await moved()) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
@@ -914,7 +921,7 @@ export async function stageOwnerFinalReview(
       return { outcome: await stuck("the choice prefix may carry only the owner's declared choice, not display captures") };
     }
     await watched(before);
-    if (!before.every(startsNoNavigation) && !returned()) await page.waitForLoad();
+    if (!before.every(startsNoNavigation) && !returned()) await page.waitForLoadAfterPress();
     if (returned()) return { outcome: await returnedOutcome() };
     const displayEpoch = await page.evaluate<number>("performance.timeOrigin");
     const shown = await playOwner({ ...options, decision: "none", script: script.filter(({ task }) => task === "show") });
@@ -1016,7 +1023,7 @@ export async function signInOwner(options: {
   } catch (error) {
     return result(false, publishedFailure(error));
   }
-  await page.waitForLoad();
+  await page.waitForLoadAfterPress();
   // A session cookie is not enough: a tracking cookie and an error page would pass. The owner must also be left on a
   // page of a declared origin. The address is not compared with the sign-in page's: a product returns an owner who
   // signed in at its sign-in address to that same address, so the field the first command typed into is the proof.

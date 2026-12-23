@@ -12,7 +12,7 @@ async function play(refused: boolean, refusalNotice?: string) {
     page: {
       url: async () => url,
       navigate: async (next: string) => { url = next; },
-      waitForLoad: async () => {},
+      pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => {},
       html: async () => "<html></html>",
       cookieHeader: async () => "",
       onEvent: () => () => {},
