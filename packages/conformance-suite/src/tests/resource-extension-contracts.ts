@@ -16,7 +16,11 @@ import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
 import { evidenceFault } from "./record-wire.ts";
-import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
+import {
+  CLIENT_METADATA_MEMBERS,
+  hasNoCurrentMetadataCapabilities,
+  protectedResourceMetadataUrl,
+} from "./resource-family-access.ts";
 import {
   dataOf,
   decodedListReply,
@@ -782,17 +786,6 @@ const projection = defineCase(
         for (const [label, arm] of arms) {
           const { metadataBefore, metadata, permitted, ungranted, filter, unknown, frozen, fields, name, id, title } =
             arm;
-          const closed = new Set([
-            "object",
-            "name",
-            "schema",
-            "sort_field",
-            "availability",
-            "freshness",
-            "query",
-            "views",
-            "relationships",
-          ]);
           const replies = [metadataBefore, metadata, permitted, ungranted, filter, unknown];
           if (replies.some((reply) => isNonDecision(reply.status))) {
             seen.unresolved(
@@ -816,10 +809,9 @@ const projection = defineCase(
               body.name === name &&
               body.sort_field === frozen?.sort_field &&
               sameFields(Object.keys(object(object(body.schema).properties)), fields) &&
-              Object.keys(body).every((key) => closed.has(key)) &&
-              Object.keys(object(body.query)).length === 0 &&
-              rows(body.views).length === 0 &&
-              rows(body.relationships).length === 0
+              Object.keys(body).every((key) => CLIENT_METADATA_MEMBERS.has(key)) &&
+              !Object.hasOwn(body, "cursor_field") &&
+              hasNoCurrentMetadataCapabilities(body)
             );
           });
           seen.expect(

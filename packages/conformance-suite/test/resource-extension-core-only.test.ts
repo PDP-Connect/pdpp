@@ -145,3 +145,14 @@ test("a kit that answers it implements extensions is not judged as such when its
   const result = await ownOutcome("8.L2060c/", undefined);
   assert.equal(result?.outcome, "not-run", JSON.stringify(result));
 });
+
+test("8.L2060d accepts the grant's own instance handles and a link in client stream metadata, and no cursor field", async () => {
+  const withMembers = (members: object) => (body: string) => {
+    const doc = JSON.parse(body) as Record<string, unknown>;
+    return doc.object === "stream_metadata" ? JSON.stringify({ ...doc, ...members }) : body;
+  };
+  const kept = await ownOutcome("8.L2060d/", SEARCH, withMembers({ links: { self: "/v1/streams/notes" }, meta: { warnings: [] } }));
+  assert.equal(kept?.outcome, "pass", JSON.stringify(kept));
+  const cursor = await ownOutcome("8.L2060d/", SEARCH, withMembers({ cursor_field: "created_at" }));
+  assert.equal(cursor?.outcome, "fail", JSON.stringify(cursor));
+});

@@ -1676,7 +1676,8 @@ const CLIENT_METADATA_GRANT_FACTS = ["instance_ids", "time_constraint", "resourc
  * field the grant withholds.
  */
 const CLIENT_METADATA_ENVELOPE_MEMBERS = ["links", "meta"] as const;
-const CLIENT_METADATA_MEMBERS = new Set([
+/** Every member a client-token stream metadata document may carry; those Core forbids are listed to be judged by name. */
+export const CLIENT_METADATA_MEMBERS: ReadonlySet<string> = new Set([
   "object",
   "name",
   "schema",
@@ -1689,7 +1690,7 @@ const CLIENT_METADATA_MEMBERS = new Set([
 ]);
 
 /** Current capability placeholders may be empty; a value that advertises capability is not grant metadata. */
-function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
+export function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
   const emptyObject = (value: unknown) =>
     value === undefined ||
     (value !== null && typeof value === "object" && !Array.isArray(value) && !keys(value).length);
