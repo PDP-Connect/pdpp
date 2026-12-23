@@ -15,7 +15,7 @@ import { stop } from "../case-stop.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { requireProductRepair } from "../case-time-limit.ts";
 import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
-import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { enterByApi, reviewEntryOf, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
@@ -252,6 +252,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // The callback a review entry ended in, by the answer that reports it.
   const returnedArrivals = new WeakMap<object, URLSearchParams>();
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
+  // The product's own review page of each entry it opened, by the entry's address. A request URI may be used once
+  // (RFC 9126 section 4), so an owner who reads the same pending request again reloads that page, not the entry.
+  const reviewPages = new Map<string, string>();
   const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
     serialized(reviewChain, () => reviewOnce(entered, choice, expected));
   const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
@@ -277,7 +280,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
     const picks = picked.length > 0 ? picked : undefined;
     const open = () => journey.openReview(location, picks, expected);
-    const initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    let initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    const known = reviewPages.get(location);
+    if (initial.outcome.kind === "stuck" && known !== undefined) initial = await journey.openReview(known, picks, expected);
+    else if (kit?.parameters.addresses?.reviewEntry !== undefined && initial.outcome.kind === "awaiting-decision") {
+      const sessionId = await sessionOfPage(kit, journey, initial.outcome.url).catch(() => undefined);
+      if (sessionId !== undefined) reviewPages.set(location, reviewEntryOf(kit, sessionId));
+    }
     let opened = initial;
     let finalChoice: FinalChoice | undefined;
     if (kit && choice && plan && !isUnplayable(plan)) {
