@@ -687,7 +687,7 @@ const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
 const withResource = { ...plain, resources: ["fixture-resource"] };
 
 async function explicitResourceInstanceControl(fixture: SelectionFixture): Promise<CaseVerdict | undefined> {
-  const { instanceId } = fixture;
+  const { instanceId, writtenAs } = fixture;
   if (!instanceId?.trim()) {
     return notRun(reason.fixture("resource-selection-instance", "An independently observed eligible instance handle."));
   }
@@ -702,7 +702,8 @@ async function explicitResourceInstanceControl(fixture: SelectionFixture): Promi
       single?.name === FIXTURE.stream &&
       Array.isArray(handles) &&
       handles.length === 1 &&
-      handles[0] === instanceId &&
+      // A product may show the connection under the name the kit wrote it with.
+      (handles[0] === instanceId || (writtenAs !== undefined && handles[0] === writtenAs)) &&
       Array.isArray(resources) &&
       resources.length === 1 &&
       resources[0] === withResource.resources[0]
