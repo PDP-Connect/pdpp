@@ -13,6 +13,8 @@ export interface MultiInstanceOwnerScope {
   readonly disposable?: true;
   /** The owner's handles for the two instances. */
   readonly instanceIds: readonly [string, string];
+  /** The query parameters an owner read of this stream carries, where they differ from the target's `ownerReadParams`. */
+  readonly ownerQuery?: Readonly<Record<string, string>>;
   readonly records: readonly { readonly id: string; readonly instanceId: string }[];
   /** Owner token whose scope covers both instances of `MultiInstanceFixture.stream`. */
   readonly token: string;

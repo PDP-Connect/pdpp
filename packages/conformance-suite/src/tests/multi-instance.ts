@@ -719,7 +719,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
       const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
       const query = (instance?: string) => ({
-        ...adapter.ownerReadParams,
+        ...(scope?.ownerQuery ?? adapter.ownerReadParams),
         ...(instance === undefined ? {} : { instance_id: instance }),
       });
       const send = (method: "GET" | "DELETE", id: string, instance?: string) =>
