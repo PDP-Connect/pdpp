@@ -3349,7 +3349,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "A restore of the data that read enforcement uses MUST NOT reopen reads under a grant whose revocation the AS acknowledged.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1821,
+      condition: "A restore of the data that read enforcement uses",
+    },
   },
   {
     id: "7-1822-0",

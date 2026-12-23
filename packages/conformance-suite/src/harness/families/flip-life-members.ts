@@ -61,7 +61,8 @@ const LIFETIME_TOLERANCE_MS = 2000;
 /** The registered client whose grants end a few real seconds after issuance (`lifecycle_expiry` in the cases that wait for a grant to end). */
 const EXPIRY_CLIENT_ID = "lifecycle_expiry";
 
-const carries = (route: RouteTemplate, name: string): boolean => {
+/** Whether a route's template takes the named value. */
+export const carries = (route: RouteTemplate, name: string): boolean => {
   const written = JSON.stringify(route);
   return written.includes(`{${name}}`) || written.includes(`{${name}?}`);
 };

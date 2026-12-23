@@ -276,7 +276,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
           if (choice !== "keep" && choice !== "delete") {
             return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], dispositions: choices });
           }
-          return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], disposition: choice });
+          return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], disposition: choice, dispositions: { [scope.grantId]: choice } });
         },
       } satisfies OwnerEndingSurface,
     }),

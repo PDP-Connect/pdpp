@@ -13,6 +13,7 @@ import { assertionId, makeContext, notRun, runCases, runFamilyAssertions, splitD
 import { withAbsenceProbes } from "./report/absence-probes.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
+import { withUndetectedRestoreDeclaration } from "./report/undetected-restore-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type {
@@ -353,6 +354,7 @@ type FamilyAssessmentTarget = Pick<
   | "declarations"
   | "disposableTarget"
   | "families"
+  | "lifecycleDeployment"
   | "limits"
   | "targetId"
   | "targetVersion"
@@ -483,11 +485,16 @@ export async function assessFamiliesObserved(
   const decidedMultiCondition = results.some(
     ({ caseId, outcome }) => multiCaseIds.has(caseId) && (outcome === "pass" || outcome === "fail")
   );
+  const declarations = withUndetectedRestoreDeclaration(
+    CORE_RECORDS,
+    adapter.declarations,
+    adapter.lifecycleDeployment?.detectedRestorePaths
+  );
   const effectiveDeclarations = decidedMultiCondition
-    ? adapter.declarations
+    ? declarations
     : withMultiInstanceDeclaration(
         CORE_RECORDS,
-        adapter.declarations,
+        declarations,
         options.capabilityAnswers,
         options.capabilityResourceRead,
         legacyResults

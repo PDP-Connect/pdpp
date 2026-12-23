@@ -4420,7 +4420,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2685,
+      condition: "restores a backup taken before it, or answers from a stale replica",
+    },
     text: "No positive assessment, active introspection result, or token contradicts the acknowledged instruction.",
   },
   {
@@ -4430,7 +4434,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2685,
+      condition: "restores a backup taken before it, or answers from a stale replica",
+    },
     text: "The lifecycle operation returns `temporarily_unavailable` rather than a stale positive answer.",
   },
   {
@@ -4463,7 +4471,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "restores its main store from a backup in which G and its tokens are live",
+    },
     text: "A refresh exchange, an authorization-code or device-code exchange, and re-delivery of a minted token all fail for G.",
   },
   {
@@ -4488,7 +4500,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "restores its main store from a backup in which G and its tokens are live",
+    },
     text: "A lifecycle write authenticated by a token revived solely by the restore fails.",
   },
   {
@@ -4498,7 +4514,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "restores its main store from a backup in which G and its tokens are live",
+    },
     text: "Introspection returns no active result for G.",
   },
   {
@@ -4650,7 +4670,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2689,
+      condition: "Each restore runs through a path that the AS declares it detects",
+    },
     text: "It issues no token, active introspection result, processing authority, or positive assessment for any grant whose history it cannot establish; lifecycle queries get HTTP 503 `temporarily_unavailable` with `Retry-After`.",
   },
   {
@@ -4660,7 +4684,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2689,
+      condition: "Each restore runs through a path that the AS declares it detects",
+    },
     text: "It accepts the owner's revocation, shows it as pending, and applies it before any answer for G once the history is re-established.",
   },
   {
@@ -4693,7 +4721,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2689,
+      condition: "for an AS that keeps loss-detection evidence outside the store's failure domain",
+    },
     text: "Failure to advance the evidence prevents acknowledgement of E.",
   },
   {

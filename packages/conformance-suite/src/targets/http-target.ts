@@ -50,7 +50,7 @@ import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
-import { clientRevocation } from "../harness/families/flip-life-members.ts";
+import { carries, clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import type { CompanionAuthorization } from "../harness/families/authorization.ts";
@@ -1635,17 +1635,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /**
-   * The kit's short-lived client (`expiry`) is granted the stream, the token is proven to read it, and the suite waits on
-   * the product's own clock until the grant's ending the product answered has passed. Null when the kit declares no such client.
+   * A grant that ends in about 20 seconds is given the stream, the token is proven to read it, and the suite waits on the
+   * product's own clock until the grant's ending the product answered has passed. The ending comes from the kit's short-lived
+   * client (`expiry`), or from the owner at approval when the kit's review takes `ownerExpiresAt`. Null when it has neither.
    */
   private async expiredKitToken(stream: string): Promise<string | null> {
     const kit = this.config.kit;
     const seeded = this.seededStreams.find((candidate) => candidate.name === stream);
-    if (!(kit && this.members.issueGrant && seeded && kit.parameters.clients?.some((c) => c.name === "expiry"))) {
+    const expiryClient = kit?.parameters.clients?.some((c) => c.name === "expiry") === true;
+    const ownerChooses = [kit?.parameters.routes?.reviewRead, kit?.parameters.routes?.reviewDecision].some((route) => route !== undefined && carries(route, "ownerExpiresAt"));
+    if (!(kit && this.members.issueGrant && seeded && (expiryClient || ownerChooses))) {
       return null;
     }
     const grant = await this.members.issueGrant({
-      client: "expiry",
+      ...(expiryClient && { client: "expiry" }),
+      ...(ownerChooses && { ownerExpiresAt: new Date(Date.now() + 20_000).toISOString() }),
       streams: [{ name: seeded.name, fields: [...seeded.fields] }],
     });
     if (!grant) {

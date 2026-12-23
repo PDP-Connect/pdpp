@@ -3648,8 +3648,13 @@ const requestErrors = defineCase(
     // know; it is judged only when the AS answers that as failed client authentication (401 invalid_client).
     const confidential = family.client.authentication === "confidential";
     const probeClientId = confidential ? family.client.id : "conformance-unknown-client";
-    const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], wrongProof({ ...family.client, id: probeClientId }));
-    const authLegApplies = confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
+    const asked = await as.lifecycleForm([["grant_id", granted.id]], wrongProof({ ...family.client, id: probeClientId }));
+    const failedAuthentication = confidential || (asked.status === 401 && object(asked.json).error === "invalid_client");
+    // An AS that takes no client secret does not read that as a failed authentication. The target's confidential client then
+    // presents a wrong proof of its own kind.
+    const confidentialClient = failedAuthentication ? undefined : await family.confidentialClient?.();
+    const wrongSecret = confidentialClient ? await as.lifecycleForm([["grant_id", granted.id]], wrongProof(confidentialClient)) : asked;
+    const authLegApplies = failedAuthentication || confidentialClient !== undefined;
     await disable(granted.token);
     const disabled = await as.lifecycleForm([
       ["grant_id", granted.id],
