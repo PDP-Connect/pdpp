@@ -791,12 +791,12 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
         const quiet = await quietReads(family, outbound, toItself);
         if (typeof quiet === "string") return unmeasured(`it connected elsewhere: ${named}; ${quiet}`);
         return {
-          askedItself: all.some(toItself),
+          askedItself: quiet.askedItself || all.some(toItself),
           evidence: [
             ...own.evidence,
             {
               source: `${source}, and the connections that process held open`,
-              observation: `The process had connected elsewhere after its start (${named}). Once it held no connection open but those between its own two listeners, it issued a new client grant, served it, ended it and refused it, and it opened no connection to anything but itself in that time (DNS and the run's own client-document host excepted), so no other server decided about that token.`,
+              observation: `The process had connected elsewhere after its start (${named}). Once it held no connection open but those between its own two listeners (none excepted), it issued a new client grant, served it, ended it and refused it, and it opened no connection to anything but itself in that time (DNS and the run's own client-document host excepted), so no other server decided about that token.`,
             },
           ],
         };
@@ -833,32 +833,35 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
   return measured;
 }
 
-const QUIET_TRIES = 30;
+/** One second each: longer than an HTTP client keeps an idle connection, and short beside the time a case has. */
+const QUIET_TRIES = 15;
 
 /**
  * The grant, read, ending and refusal of `localRevokedRead` made while the process holds no connection to another server.
  * The mark comes before the look at the open connections, so one opened in between is in the trace that is read after.
- * Returns undefined when that was seen, else why not.
+ * A connection already open is excepted for nothing but the server itself: name lookups and the run's client-document host
+ * are excepted only for connections opened during the reads. Returns why it was not seen, as text.
  */
 async function quietReads(
   family: ResourcesFamily,
   outbound: NonNullable<ResourceIntrospectionFacet["outbound"]>,
   toItself: (connect: { readonly address: string; readonly port: number }) => boolean
-): Promise<string | undefined> {
-  const others = <T extends { readonly address: string; readonly port: number }>(connects: readonly T[]) =>
-    connects.filter((connect) => connect.port !== DNS_PORT && !toItself(connect));
+): Promise<string | { readonly askedItself: boolean }> {
   for (let tries = 0; tries < QUIET_TRIES; tries += 1) {
     const mark = await outbound.mark();
     const open = await outbound.open?.();
     if (open === undefined) return "the launcher does not say which connections are open";
-    if (others(open).length > 0) {
+    if (!open.every(toItself)) {
       await waitForCaseWallClock(1000);
       continue;
     }
     const reads = await localRevokedRead(family);
     if (reads.outcome !== "pass") return `the revoked read did not pass while no connection was open: ${JSON.stringify(reads).slice(0, 300)}`;
-    const during = others(await outbound.since(mark));
-    return during.length === 0 ? undefined : `it opened ${during.length} connections elsewhere during the reads`;
+    const during = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
+    const elsewhere = during.filter((connect) => !toItself(connect));
+    return elsewhere.length === 0
+      ? { askedItself: during.length > 0 }
+      : `it opened ${elsewhere.length} connections elsewhere during the reads`;
   }
   return "it always held a connection elsewhere open";
 }

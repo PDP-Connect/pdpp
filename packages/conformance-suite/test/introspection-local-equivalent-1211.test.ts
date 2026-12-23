@@ -330,35 +330,40 @@ test("two listeners of one process are one deployment only while that process co
   const PORTS = [4101, 4102] as const;
   const own = { ports: PORTS, evidence: [{ source: "observed-process: fixture", observation: "One process holds both listeners." }] as const };
   const at = (port: number, address = "127.0.0.1") => ({ family: "inet", address, port });
-  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true, held?: { readonly open: readonly ReturnType<typeof at>[]; readonly later?: readonly ReturnType<typeof at>[] }) => {
+  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true, held?: { readonly open: readonly ReturnType<typeof at>[]; readonly first?: readonly ReturnType<typeof at>[]; readonly later?: readonly ReturnType<typeof at>[] }) => {
     const resources = await startResourceStandIn();
     try {
       const asked = new Set<number>();
+      let looks = 0;
       const outbound = {
         mark: async () => 7,
         since: async (mark: number) => { asked.add(mark); return mark === 0 || !held ? connects : (held.later ?? []); },
-        ...(held && { open: async () => held.open }),
+        ...(held && { open: async () => ((looks += 1) === 1 && held.first) || held.open }),
         ownListeners: async () => (owns ? own : undefined),
       };
       const families = { resources: await colocated(resources, true, outbound) };
       const outcome = async (probe: typeof SEPARATED_HANDLE_CASE, id: string) =>
         (await runFamilyAssertions(probe, { families, applicability: APPLICABILITY })).find(({ caseId }) => caseId.includes(id))?.outcome;
-      return { handle: await outcome(SEPARATED_HANDLE_CASE, "@8.3-17a"), cached: await outcome(CACHED_INTROSPECTION_RESTORE_CASE, "D1a-6"), asked: [...asked] };
+      return { handle: await outcome(SEPARATED_HANDLE_CASE, "@8.3-17a"), cached: await outcome(CACHED_INTROSPECTION_RESTORE_CASE, "D1a-6"), asked: [...asked], looks };
     } finally {
       await resources.close();
     }
   };
   // The whole life of the traced process counts: a pool opened at the start to another server is a connection too.
-  assert.deepEqual(await handles([]), { handle: "not-applicable", cached: "not-applicable", asked: [0] });
+  assert.deepEqual(await handles([]), { handle: "not-applicable", cached: "not-applicable", asked: [0], looks: 0 });
   // It asked itself: still one deployment, but it may hold a cached answer.
-  assert.deepEqual(await handles([at(4101)]), { handle: "not-applicable", cached: "not-run", asked: [0] });
+  assert.deepEqual(await handles([at(4101)]), { handle: "not-applicable", cached: "not-run", asked: [0], looks: 0 });
   // A forwarding process connects to the servers behind it, on this machine or elsewhere.
   assert.equal((await handles([at(4101), at(5000)])).handle, "not-run");
   assert.equal((await handles([at(4101, "192.0.2.7")])).handle, "not-run");
   assert.equal((await handles([at(4101)], false)).handle, "not-run");
   // A look for updates at the start is no question about a later token, once the process holds no such connection open.
-  assert.deepEqual(await handles([at(443, "192.0.2.7")], true, { open: [] }), { handle: "not-applicable", cached: "not-applicable", asked: [0, 7] });
+  assert.deepEqual(await handles([at(443, "192.0.2.7")], true, { open: [] }), { handle: "not-applicable", cached: "not-applicable", asked: [0, 7], looks: 2 });
   assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(4101)] })).handle, "not-applicable");
+  // It asked itself only during those reads: it may still hold a cached answer.
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(4101)] })).cached, "not-run");
+  // An open connection is waited for whatever its port (one more look): a decision channel may use the port of name lookups.
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { first: [at(53, "192.0.2.53")], open: [] })).looks, 3);
   assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(443, "192.0.2.7")] })).handle, "not-run");
 });
 
