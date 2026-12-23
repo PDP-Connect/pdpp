@@ -118,7 +118,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       run,
       request: new Request(authorizationUrl),
       session,
-      direct: (outbound) => fetch(new Request(outbound, { redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })),
+      // The owner's browser opens this address, so the owner's session goes with it, to the session's own origin only.
+      direct: (outbound) =>
+        fetch(
+          new Request(outbound, {
+            headers: { accept: "text/html", ...(session !== undefined && new URL(outbound.url).origin === new URL(session.origin).origin && { cookie: session.cookie }) },
+            redirect: "manual",
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          })
+        ),
     });
     const location = entered.response.headers.get("location");
     const sessionId = location === null ? undefined : sessionOfLocation(run, location, authorizationUrl);
