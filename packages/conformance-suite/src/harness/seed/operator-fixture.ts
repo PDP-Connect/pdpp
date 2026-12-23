@@ -57,7 +57,7 @@ export interface OperatorFixtureParts {
 /** Add one connection as the owner and take the id the product gave it. */
 async function createInstance(route: RouteTemplate, values: TemplateValues, context: RouteContext): Promise<string> {
   const { reply, returned } = await callRoute(route, values, context);
-  const id = returned.instanceId;
+  const id = returned.connectionId;
   if (reply.status < 200 || reply.status >= 300 || typeof id !== "string" || id === "") {
     throw new ProductAnswer("seed", { status: reply.status, body: reply.json, request: { method: route.method, url: route.url } });
   }

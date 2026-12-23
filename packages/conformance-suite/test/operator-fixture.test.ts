@@ -143,7 +143,7 @@ describe("a product that chooses a connection's id itself", () => {
       const run = runFor(base.bases.rs as string, {
         producerReceipt: { outcome: "$.outcomes[0]", accepted: "stored", duplicate: "unchanged", conflict: "conflict" },
         routes: {
-          instanceCreate: { method: "POST", url: "{as}/connectors/{sourceAlias}/connections", as: "owner", body: { name: "{instance}" }, returns: { instanceId: "$.connection_id" } },
+          instanceCreate: { method: "POST", url: "{as}/connectors/{sourceAlias}/connections", as: "owner", body: { name: "{instance}" }, returns: { connectionId: "$.connection_id" } },
           ingest: { ...ingest, url: "{rs}/ingest/{instanceId}/{stream}" },
         },
       });

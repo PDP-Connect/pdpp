@@ -120,6 +120,15 @@ describe("the version 3 schemas with the round-5 additions", () => {
     });
   }
 
+  it("accept a route that adds a connection and returns the id the product gave it, sent by the owner only", () => {
+    const parameters = server();
+    const instanceCreate = { method: "POST", url: "{as}/connectors/{sourceAlias}/connections", as: "owner", body: { name: "{instance}" }, returns: { connectionId: "$.connection_id" } };
+    parameters.routes.instanceCreate = instanceCreate;
+    accepted(parameters);
+    parameters.routes.instanceCreate = { ...instanceCreate, as: "operator" };
+    refused(parameters);
+  });
+
   it("refuse a flow's reply names on a route that does not drive a flow: a returned value is never a verdict", () => {
     const parameters = server();
     parameters.routes.grantEnd.returns = { state: "$.state" };

@@ -2564,7 +2564,7 @@
         "instanceCreate": {
           "allOf": [
             {
-              "$ref": "#/$defs/flowRoute"
+              "$ref": "#/$defs/route"
             },
             {
               "properties": {
