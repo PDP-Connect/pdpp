@@ -95,7 +95,7 @@ function singleInstanceOwnerRead(parts: Pick<KitTargetMemberParts, "run" | "sess
     const own = await seeded();
     if (own) return own;
     const queryBase = parts.queryBase?.();
-    return queryBase ? await otherSourceSingleRead({ run: parts.run, queryBase, session: parts.session }) : null;
+    return queryBase ? await otherSourceSingleRead({ run: parts.run, queryBase: new URL(queryBase, parts.run.bases.rs).href.replace(/\/$/u, ""), session: parts.session }) : null;
   };
 }
 
