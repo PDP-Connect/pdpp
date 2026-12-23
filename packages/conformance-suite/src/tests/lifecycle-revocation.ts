@@ -27,6 +27,7 @@ import {
   observedTakeover,
   recorded,
   time,
+  windowClosed,
 } from "./lifecycle-case.ts";
 import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 import { longestCaseWaitMs } from "./lifecycle-real-expiry.ts";
@@ -77,11 +78,12 @@ const STAGED_STATE_READS = 5;
 export async function reachesStagedState(
   query: (grant: LifecycleGrantFixture) => Promise<Parameters<typeof entry>[0]>,
   grant: LifecycleGrantFixture,
-  readState: string,
+  readState: string | ((answer: ReturnType<typeof entry>) => boolean),
   pause: (ms: number) => Promise<void> = sleep
 ): Promise<boolean> {
   for (let read = 1; ; read += 1) {
-    if (matches(entry(await query(grant), grant), readState, "permitted")) return true;
+    const answer = entry(await query(grant), grant);
+    if (typeof readState === "string" ? matches(answer, readState, "permitted") : readState(answer)) return true;
     if (read === STAGED_STATE_READS) return false;
     await pause(1000);
   }
@@ -1277,11 +1279,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           }
           const point = points[index] as number | "acknowledged";
           const grant = grants[index] as LifecycleGrantFixture;
-          // A product may end a one-time grant with its own read window: the closed grant then reads `expired` (Core 1726).
-          const closed = grant.expiresAt <= closesAt + 1000 ? "expired" : "window_closed";
-          const stillClosed = (answer: ReturnType<typeof entry>, held: "permitted" | "erase") =>
-            matches(answer, closed, held, ...(closed === "expired" ? [time(answer.ended_at)] : []));
-          if (!(await reachesStagedState(query, grant, closed))) {
+          if (!(await reachesStagedState(query, grant, (answer) => windowClosed(answer, grant, "permitted")))) {
             return isolatedControl(
               shortSweep(
                 samples,
@@ -1315,12 +1313,12 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           let state: InRequestSample["state"];
           if (!decodedLifecycle(found)) {
             state = "undecoded";
-          } else if (stillClosed(found, "permitted")) {
+          } else if (windowClosed(found, grant, "permitted")) {
             state = "untouched";
           } else {
             // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
             const endedOrClosed =
-              stillClosed(found, "erase") || matches(found, "revoked", "erase", time(found.ended_at));
+              windowClosed(found, grant, "erase") || matches(found, "revoked", "erase", time(found.ended_at));
             state = endedOrClosed
               ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
               : "ended-with-other-values";

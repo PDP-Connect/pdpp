@@ -15,7 +15,7 @@ import {
   labelHistoryLossVerdict,
   LIFECYCLE_DURABILITY_CASES,
 } from "../src/tests/lifecycle-durability.ts";
-import { REVOCATION_PROPAGATION } from "../src/tests/lifecycle-case.ts";
+import { REVOCATION_PROPAGATION, windowClosed } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
@@ -1296,6 +1296,19 @@ it("a kill point waits a bounded time for the state its grant starts from, and n
   const pause = async () => undefined;
   assert.equal(await reachesStagedState(reading(undefined, "active", "window_closed"), grant, "window_closed", pause), true);
   assert.equal(await reachesStagedState(reading("active"), grant, "window_closed", pause), false);
+});
+
+it("a one-time grant that ends with its read window is closed only when it reads expired at its own end", () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const T = Date.parse("2026-01-01T00:00:00Z");
+  const answer = (read_state: string, ended?: number) => ({ assessed_at: at(T + 5000), held_data: "permitted", read_state, ...(ended !== undefined && { ended_at: at(ended) }) });
+  const together = { expiresAt: T + 400, tokenExpiresAt: T };
+  const longer = { expiresAt: T + 86_400_000, tokenExpiresAt: T };
+  assert.equal(windowClosed(answer("expired", T + 400), together, "permitted"), true);
+  assert.equal(windowClosed(answer("window_closed"), together, "permitted"), false);
+  assert.equal(windowClosed(answer("expired", T - 60_000), together, "permitted"), false, "an ending at another time is another ending");
+  assert.equal(windowClosed(answer("window_closed"), longer, "permitted"), true);
+  assert.equal(windowClosed(answer("expired", T + 400), longer, "permitted"), false);
 });
 
 it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {

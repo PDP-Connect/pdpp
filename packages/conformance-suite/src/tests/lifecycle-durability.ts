@@ -44,6 +44,7 @@ import {
   refreshExchange,
   restoreFromBackup,
   time,
+  windowClosed,
 } from "./lifecycle-case.ts";
 import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
@@ -139,7 +140,7 @@ async function closedSingleUse(
     );
   }
   await fixture.advanceTo(single.tokenExpiresAt + 1000);
-  return matches(entry(await query(single), single), "window_closed", "permitted")
+  return windowClosed(entry(await query(single), single), single, "permitted")
     ? single
     : notRun(
         reason.fixture(

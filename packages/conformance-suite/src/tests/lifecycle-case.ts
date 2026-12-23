@@ -664,6 +664,20 @@ export function matches(
 }
 
 /**
+ * Whether the answer shows a one-time grant whose read window has closed. A grant that lasts longer than its window reads
+ * `window_closed`; a product may also end the grant with its window, and that grant reads `expired` at its own end (Core 1726).
+ */
+export function windowClosed(
+  answer: WireObject,
+  grant: Pick<LifecycleGrantFixture, "expiresAt" | "tokenExpiresAt">,
+  heldData: "permitted" | "erase"
+): boolean {
+  if (grant.expiresAt > grant.tokenExpiresAt + 1000) return matches(answer, "window_closed", heldData);
+  const endedAt = time(answer.ended_at);
+  return Math.abs(endedAt - grant.expiresAt) <= 1000 && matches(answer, "expired", heldData, endedAt);
+}
+
+/**
  * A grant ended during this run answers with the product's own ended_at. That time is finite, is not after the
  * assessed_at of the same answer, and is not before `notBefore` (the assessed_at of an earlier answer from the same
  * product that still showed the grant live). No fixture time stands in for the ending, so no clock is moved.

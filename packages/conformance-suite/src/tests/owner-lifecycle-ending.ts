@@ -41,6 +41,7 @@ import {
   unboundCapture,
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
+import { windowClosed } from "./lifecycle-case.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
 import { extraGrantsSetupError, freshEndingClientLabel } from "./owner-ending-scope.ts";
 import { joinWithReadings, withoutReading } from "./reading-statement.ts";
@@ -199,11 +200,11 @@ const ownerChoices = ownerCase(
       successfulRead(consumedRead) && list(body(consumedRead).data).length > 0,
       reason.fixture("disclosed-single-use-record", "A disclosed record under the single-use grant")
     );
-    const windowClosed = await closeWindow(fixture, consumed.tokenExpiresAt + MINUTE);
-    if (windowClosed) {
+    const clockMoved = await closeWindow(fixture, consumed.tokenExpiresAt + MINUTE);
+    if (clockMoved) {
       const closed = await query(consumed);
       needOwnerEvidence(
-        status(closed, consumed.grantId, "window_closed", "permitted"),
+        windowClosed(answer(closed, consumed.grantId), consumed, "permitted"),
         reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
       );
     }
@@ -221,7 +222,7 @@ const ownerChoices = ownerCase(
       [response],
       decodedOwner(response)
     );
-    if (!windowClosed) {
+    if (!clockMoved) {
       // Core 1566 asks for the complete affected set, which the two live grants already make. The keep terms, delete
       // notice and ended-grant roles below are judged on a consumed grant, which needs the window closed.
       return {
@@ -624,7 +625,7 @@ const afterEnding = ownerCase(
     if (windowObserved) {
       const before = await decidingRun(() => query(deleted));
       needOwnerEvidence(
-        status(before, deleted.grantId, "window_closed", "permitted"),
+        windowClosed(answer(before, deleted.grantId), deleted, "permitted"),
         reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
       );
     }
