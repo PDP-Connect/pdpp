@@ -123,6 +123,18 @@ function recordEnvelope(read: OperatorRead) {
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
 }
 
+const CORE_RECORD_MEMBERS = new Set(["object", "id", "instance_id", "stream", "data", "deleted", "emitted_at", "evidence", "expanded"]);
+
+/**
+ * The records with the members Core defines. A client ignores any other member of a record object (Core 2060), so one a
+ * product adds beside them does not change the list. Nothing inside `data` is left out: every field there is disclosed.
+ */
+function coreRecords(value: unknown): unknown {
+  return Array.isArray(value)
+    ? value.map((row) => Object.fromEntries(Object.entries(object(row) ?? {}).filter(([name]) => CORE_RECORD_MEMBERS.has(name))))
+    : value;
+}
+
 /**
  * A read made under an identifier the deployment does not serve: Core 2478-2486 require 400 `unsupported_version`, no
  * representation, and no selected contract (so no `PDPP-Version` response field).
@@ -1446,7 +1458,7 @@ export const OPERATOR_HTTP_CASES = [
           );
         }
         const evidence = [...readEvidence(list), ...readEvidence(unservedList)];
-        if (!(confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded))) {
+        if (!(confirmed(list) && isDeepStrictEqual(coreRecords(rows(list.response.body)), seeded))) {
           return fail(
             `The seeded Core list was not served under 0.1 (status ${list.response.status}, ${rows(list.response.body)?.length ?? "no"} rows).`,
             evidence
@@ -1490,7 +1502,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return confirmed(core) &&
         confirmed(other, otherVersion) &&
-        isDeepStrictEqual(rows(core.response.body), coreRows) &&
+        isDeepStrictEqual(coreRecords(rows(core.response.body)), coreRows) &&
         !rows(other.response.body)
         ? pass([...readEvidence(core), ...readEvidence(other)])
         : fail(
@@ -1593,7 +1605,7 @@ export const OPERATOR_HTTP_CASES = [
         );
       }
       return both.every(
-        (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
+        (capture) => confirmed(capture) && isDeepStrictEqual(coreRecords(recordEnvelope(capture)?.data), projection.rows)
       )
         ? pass([...readEvidence(projection.implicit), ...readEvidence(projection.explicit)])
         : fail("The selected header or effective authorized projection differed on the default or explicit read.");

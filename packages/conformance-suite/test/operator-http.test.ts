@@ -397,6 +397,21 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
+it("a member a product adds beside a record's own members does not change the list, and one inside data does", async () => {
+  const { projection } = fixture();
+  assert.ok(projection);
+  const candidate = caseFor("implicit-and-explicit-contract-preserve-granted-projection");
+  const run = (data: unknown) => {
+    const read = (version?: string) => observed({ ...LIST, data }, version);
+    return runCase(candidate, makeContext(adapterWith({ projection: { ...projection, explicit: read("0.1"), implicit: read() } }), []));
+  };
+  assert.equal(legacyOutcomeName((await run(ROWS.map((row) => ({ ...row, display_name: "My account" })))).outcome), "pass");
+  assert.equal(
+    legacyOutcomeName((await run(ROWS.map((row) => ({ ...row, data: { ...row.data, display_name: "My account" } })))).outcome),
+    "fail"
+  );
+});
+
 it("the distinct incompatible version does not prescribe the second contract body", async () => {
   const { incompatibleList } = fixture();
   assert.ok(incompatibleList);

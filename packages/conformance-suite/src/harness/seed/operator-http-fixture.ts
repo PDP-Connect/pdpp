@@ -95,6 +95,16 @@ export function captureList(
   });
 }
 
+/**
+ * The product acknowledged this very revision: its reply names the version and a digest, at the top of the body or where the
+ * kit's `declarationDocumentSubmit` route says (`returns.declarationVersion`, `returns.retainedDigest`).
+ */
+function admits(published: Awaited<ReturnType<NonNullable<OperatorHttpParts["publish"]>>> | undefined, version: string): boolean {
+  if (!published?.accepted) return false;
+  const body = object(published.body);
+  return (body.version === version && typeof body.digest === "string") || (published.decisionSource === "decoded-admission" && published.retainedDigest !== undefined);
+}
+
 interface Opened {
   readonly fixture: RecordOperatorFixture;
   readonly stream: string;
@@ -249,8 +259,7 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     const { given, handle } = await granted(parts, opened, ["id", "label"]);
     const version = `retained-${randomUUID()}`;
     const published = await parts.publish({ ...revision, declaration_version: version });
-    const body = object(published?.body);
-    if (!(published?.accepted && body.version === version && typeof body.digest === "string")) return undefined;
+    if (!admits(published, version)) return undefined;
     const got = await read(opened, given)({}, CORE_HTTP_VERSION);
     // Asked by the owner credential of the source the grant reads: another source's owner sees the token as inactive.
     const asked = await parts.introspect(given.token, opened.fixture.ownerToken);
@@ -276,8 +285,7 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     const publish = async (cursor: "prior_at" | "current_at") => {
       const version = `sort-${cursor}-${randomUUID()}`;
       const published = await parts.publish?.({ ...revision, declaration_version: version, streams: [...streams, ownerSortStream(cursor)] });
-      const body = object(published?.body);
-      return published?.accepted && body.version === version && typeof body.digest === "string" ? version : undefined;
+      return admits(published, version) ? version : undefined;
     };
     const priorVersion = await publish("prior_at");
     if (!priorVersion) return { missing: "an accepted prior declaration for the sort witness stream" };

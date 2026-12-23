@@ -106,6 +106,11 @@ describe("operatorHttpFixture from a kit's routes", () => {
       // Broken twin: a reply that names another version is not an admission of this one.
       const wrong = async () => ({ accepted: true, body: { version: "other", digest: "d" } });
       assert.equal((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish: wrong, introspect })?.())?.retainedGrant, undefined);
+      // A product that answers in its own shape: the kit's route says where the acknowledged version and digest are.
+      const mapped = async () => ({ accepted: true, body: { outcomes: [{ outcome: "applied" }] }, decisionSource: "decoded-admission" as const, retainedDigest: "d" });
+      assert.ok((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish: mapped, introspect })?.())?.retainedGrant);
+      const unread = async () => ({ accepted: true, body: { outcomes: [{ outcome: "applied" }] } });
+      assert.equal((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish: unread, introspect })?.())?.retainedGrant, undefined);
     } finally {
       await live.close();
     }
