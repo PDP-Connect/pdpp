@@ -37,7 +37,7 @@ import { type DeclarationRevisionMembers, type EligibilityMembers, identityClien
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { afterOwnerRefusal } from "./owner-refusal.ts";
-import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
@@ -310,6 +310,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       });
       returnedArrivals.set(answer, arrival);
       throw answer;
+    }
+    // A narrowing the page has no control for (none drawn, or one it keeps fixed) is made on the product's own review
+    // route, when that route takes it: the product's answer to the owner's choice is observed either way.
+    if (kit && choice?.streams && choice.expiresAt === undefined && choice.language === undefined && initial.outcome.kind === "awaiting-decision"
+      && pageCannotCarryChoice(opened.outcome) && routeCarries(kit.parameters.routes?.reviewRead, "ownerNarrowing")) {
+      const sessionId = await sessionOfPage(kit, journey, initial.outcome.url);
+      if (sessionId !== undefined) return reviewBySession({ run: kit, sessionId, session: await journey.signedInOwner(), choice });
     }
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();

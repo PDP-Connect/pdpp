@@ -4992,7 +4992,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "6.15-10":
               timeControl && (timeControl.issued || timeControl.query)
                 ? observed(
-                    "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's page",
+                    "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's own owner review",
                     timeControl.issued && holdsMinimum(timeControlRow),
                     "The issued time window contains the whole minimum window.",
                     "The issued time window does not contain the whole minimum window."
