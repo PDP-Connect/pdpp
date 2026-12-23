@@ -735,6 +735,9 @@
         },
         "browser-cross-origin": {
           "$ref": "#/$defs/absentCapability"
+        },
+        "byte-ranges": {
+          "$ref": "#/$defs/absentCapability"
         }
       }
     },

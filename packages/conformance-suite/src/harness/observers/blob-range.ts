@@ -43,7 +43,8 @@ export function judgeObservedBlobRange(receipt: BlobRangeReceipt | undefined): A
 /** Longest the judge accepts as hex (256 bytes). The seeded blob is shorter than this. */
 const MAX_BYTES = 256;
 
-export async function observeBlobRange(ctx: ObserverContext, run: string): Promise<BlobRangeReceipt | undefined> {
+/** `noByteRanges`: the kit's `absentCapabilities.byte-ranges`, the product's own statement that its file read serves no ranges. */
+export async function observeBlobRange(ctx: ObserverContext & { readonly noByteRanges?: boolean }, run: string): Promise<BlobRangeReceipt | undefined> {
   const [blob] = ctx.fixture.blobs;
   if (!(blob?.bytes && (ctx.blobRead || ctx.ownerToken)) || blob.bytes.length < 4 || blob.bytes.length > MAX_BYTES) {
     return undefined;
@@ -76,12 +77,17 @@ export async function observeBlobRange(ctx: ObserverContext, run: string): Promi
   };
   const full = await read("full");
   const range = { ...(await read("range")), first, last };
+  // The statement is the separate configuration evidence; the range leg above still has to return the whole file.
+  const document = JSON.stringify({ scopeSha256, byteRanges: false });
   const receipt: BlobRangeReceipt = {
     provenance: "independent-authorized-capture",
     namespace: "synthetic-disposable",
     known: { observerSha256: observerIdentity(run, "blob-seed"), scopeSha256, bodyHex: toHex(bytes) },
     full,
     range,
+    ...(ctx.noByteRanges && {
+      unsupported: { observerSha256: observerIdentity(run, "blob-serving-configuration"), document, documentSha256: sha256(document) },
+    }),
   };
   suiteObserved.add(receipt);
   return receipt;

@@ -1298,6 +1298,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       const { notes, receipts } = await observerReceipts({
         ...(serverTrace && { serverTrace }),
+        ...(this.config.kit?.parameters.absentCapabilities?.["byte-ranges"]?.source.trim() && { noByteRanges: true }),
         queryBase,
         fixture: seeded.fixture,
         grant,
