@@ -436,6 +436,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * revision is current.
    */
   readonly declarationRevision?: () => string | undefined;
+  /** Where the product's own review answer states the declaration revision (the kit's `reviewRead.returns.declarationVersion`). */
+  readonly reviewedRevisionPath?: string;
   /** The suite's identity for the currently published fixture snapshot, not its product revision. */
   readonly declarationSnapshot?: () => object;
   readonly instanceRecords?: {

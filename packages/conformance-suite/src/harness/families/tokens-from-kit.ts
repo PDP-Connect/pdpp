@@ -83,13 +83,16 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   const { journey, fixture, queryBase } = parts;
   const client = journey.client();
   const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice, callback?: OwnerCallbackExpectation): Promise<string | null> => {
-    if (choice?.expiresAt !== undefined && !reviewsByRoutes(parts.run)) {
+    const run = parts.run;
+    // An end date the owner's page has no control for is the owner's call on the product's own review route, when that route takes it.
+    const endsOnRoute = choice?.expiresAt !== undefined && ownerSetsExpiry(run) && run?.parameters.addresses?.reviewEntry !== undefined;
+    if (choice?.expiresAt !== undefined && !reviewsByRoutes(run) && !endsOnRoute) {
       throw stop.control("owner-review.set-expiry", "A page task that sets the grant's expiry on the owner's review");
     }
     if (choice?.approveProcessing !== undefined) {
       throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
     }
-    if (reviewsByRoutes(parts.run)) return approveByRoutes(parts.run, authorizationUrl, choice?.expiresAt);
+    if (run !== undefined && (endsOnRoute || reviewsByRoutes(run))) return approveByRoutes(run, authorizationUrl, choice?.expiresAt);
     const open = () => journey.openReview(authorizationUrl, undefined, callback);
     const opened = parts.run === undefined ? await open() : await openRecovering(parts.run, open);
     if (opened.outcome.kind === "returned") {

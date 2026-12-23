@@ -36,6 +36,7 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigatio
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
+import { afterOwnerRefusal } from "./owner-refusal.ts";
 import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
@@ -247,6 +248,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
+  const reviewedRevisionPath = parts.run?.parameters.routes?.reviewRead?.returns?.declarationVersion;
   // The callback a review entry ended in, by the answer that reports it.
   const returnedArrivals = new WeakMap<object, URLSearchParams>();
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
@@ -457,7 +459,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
               // Page and route both refused the approval. What is left to the owner is the page's own way back to the client,
               // and the client's answer is what that way brings it. A page without one leaves the route's refusal as the answer.
               const left = await journey.decideOpenReview("deny", initial);
-              if (left.arrival?.has("error") && left.arrivalUrl !== undefined) return new Response(null, { status: 302, headers: { location: left.arrivalUrl } });
+              if (left.arrival?.has("error") && left.arrivalUrl !== undefined) return afterOwnerRefusal(new Response(null, { status: 302, headers: { location: left.arrivalUrl } }), routed.reply.reply);
             }
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrivalFromRoute(routed.arrival, expected?.state ?? CLIENT_REQUEST_STATE)}`).href } })
@@ -588,6 +590,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(typeof reviewedRevisionPath === "string" && { reviewedRevisionPath }),
     ...(reviewsByRoutes(parts.run) ? { ownerFollowsPushedRequest: true as const } : { bindsBrowserCallback: true as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,

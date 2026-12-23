@@ -37,7 +37,7 @@ import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { coreConditionsOf, labelMemberMatches, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { pairedIssuanceReads } from "./issuance-readback.ts";
-import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
+import { productSourceId, sentRequestOf, sourceAliasOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
@@ -593,7 +593,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
     return publicEntryFromKit({
       eligibleInstances: async () => {
-        const values = { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: named };
+        const values = { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: sourceAliasOf(run, SELECTION_FIXTURE.source) };
         const context = routeContext(run, await owner.ownerSession());
         // The owner's own credential may be proof of the owner only and read no connections (contract 6.3): read
         // the list under the credential minted for the whole source, as eligibility's removal does, so an eligible

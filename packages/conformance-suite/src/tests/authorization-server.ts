@@ -1244,7 +1244,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     assertion:
       "When the AS advertises pre_registered_public, every published entry carries only client_id, client_name and token_endpoint_auth_method — no secrets, tokens, owner-scoped clients, dynamically registered clients, or private registration state.",
     async run({ adapter }) {
-      const asUrl = adapter.authorizationServerUrl;
+      const asUrl = advertisedIssuerOf(adapter);
       if (!asUrl) {
         return notRun(
           reason.control(

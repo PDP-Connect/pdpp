@@ -53,7 +53,7 @@ function presetOf(preset: { readonly name: string; readonly streams: readonly st
 }
 
 /** Core Section 4's blob reference: the object a record producer emits, before the resource server adds `fetch_url`. */
-const BLOB_REF_SCHEMA = {
+export const BLOB_REF_SCHEMA = {
   type: "object",
   properties: { blob_id: { type: "string" }, mime_type: { type: "string" }, size_bytes: { type: "integer" }, sha256: { type: "string" } },
   required: ["blob_id", "mime_type", "size_bytes", "sha256"],

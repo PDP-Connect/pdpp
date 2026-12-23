@@ -32,6 +32,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { judgeFloorFromReviewedRevision } from "./floor-from-reviewed-declaration.ts";
+import { ownerRefusalBefore } from "../harness/families/owner-refusal.ts";
 import { reviewedDeclarationRevision, reviewedDeclarationRevisions } from "./reviewed-declaration-revision.ts";
 import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { isTemporaryError } from "./public-refusal-answer.ts";
@@ -674,19 +675,24 @@ function refusalPart(
 const JSON_APPROVAL_REFUSALS: ReadonlySet<string> = new Set(["access_denied", "stale_review"]);
 
 /** The `error` member of an answer's JSON body, for an approval the owner's call refused directly. */
+/** The error code a JSON answer names, at the top (OAuth) or inside the product's own error object. */
+function errorCodeOf(json: unknown): string | undefined {
+  const { error } = record(json);
+  const code = typeof error === "string" ? error : record(error).code;
+  return typeof code === "string" ? code : undefined;
+}
+
 export async function answeredError(response: Response): Promise<string | undefined> {
   if (response.status < 400 || isNonDecision(response.status)) {
     return undefined;
   }
-  const error = record(
+  // The owner's own call is no OAuth endpoint: a product may answer it with its error object, which names the code inside.
+  return errorCodeOf(
     await response
       .clone()
       .json()
       .catch(() => undefined)
-  ).error;
-  // The owner's own call is no OAuth endpoint: a product may answer it with its error object, which names the code inside.
-  const code = typeof error === "string" ? error : record(error).code;
-  return typeof code === "string" ? code : undefined;
+  );
 }
 
 /**
@@ -2778,7 +2784,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ...as,
             review: async (...args: Parameters<typeof reviewAnswer>) => {
               const captured = await withExchangeLog(() => reviewAnswer.call(as, ...args));
-              reviewedVersion = reviewedDeclarationRevision(captured.exchanges);
+              reviewedVersion = reviewedDeclarationRevision(captured.exchanges, as.reviewedRevisionPath);
               return captured.value;
             },
           }
@@ -2948,7 +2954,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           return async (...args: Parameters<typeof review>) => {
             const captured = await withExchangeLog(() => review.call(target, ...args));
             if (captured.value) {
-              for (const revision of reviewedDeclarationRevisions(captured.exchanges)) observedRevisions.add(revision);
+              for (const revision of reviewedDeclarationRevisions(captured.exchanges, family.reviewedRevisionPath)) observedRevisions.add(revision);
             }
             return captured.value;
           };
@@ -3744,10 +3750,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         true,
         staleAnswer
       );
+      // The journey returns to the app only when the owner declines after the refusal: the refusal itself is then read beside it.
+      const ownerRefusal = ownerRefusalBefore(noLongerEligible.response);
       eligibilityInReview = noLongerEligible.code
         ? held(false, "an authorization code was issued after eligibility changed")
         : noLongerEligible.query
-          ? lacks("The owner's own answer to an approval after eligibility changed (the target sent a client callback)")
+          ? ownerRefusal === undefined
+            ? lacks("The owner's own answer to an approval after eligibility changed (the target sent a client callback)")
+            : held(
+                errorCodeOf(ownerRefusal.json) === "access_denied",
+                `approval after eligibility changed was refused in the owner's own answer before the owner went back to the app (it answered ${shownValue(errorCodeOf(ownerRefusal.json))})`
+              )
           : isNonDecision(noLongerEligible.response.status)
             ? lacks(`A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`)
             : held(

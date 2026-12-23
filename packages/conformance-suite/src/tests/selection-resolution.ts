@@ -1583,7 +1583,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const key = family.declarationSnapshot?.();
       const learned = key ? observedDeclarationRevisions.get(key) : undefined;
       const stated = family.declarationRevision?.();
-      const independentlyReviewed = reviewedDeclarationRevision(exchanges);
+      const independentlyReviewed = reviewedDeclarationRevision(exchanges, family.reviewedRevisionPath);
       const revision = stated ?? learned ?? independentlyReviewed;
       if (revision === undefined) {
         return notRun(reason.fixture("reviewed-declaration-revision", "An independent current declaration revision for the fixture."));
