@@ -560,7 +560,7 @@ function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<st
  * The record view of `ClauseEntry.triggerAbsentCaseIds`, as `assessClause` reads it: a Not applicable from a case that
  * measures the record's own trigger decides the record does not apply, whatever its other cases did, unless one failed.
  */
-function triggerMeasuredAbsent(record: RequirementRecord, results: readonly AssessedAssertion[]) {
+export function triggerMeasuredAbsent(record: Pick<RequirementRecord, "id">, results: readonly AssessedAssertion[]) {
   const named = clauseById(record.id)?.triggerAbsentCaseIds;
   if (!named || results.some(({ outcome }) => outcome === "fail")) {
     return;

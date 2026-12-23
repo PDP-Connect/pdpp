@@ -124,7 +124,8 @@ export type LifecycleDefect =
   | "discard-recorded-grants-on-partial-write"
   | "retry-rewrites-recorded-erasure"
   | "answer-from-unreadable-history"
-  | "unreadable-history-without-retry-after";
+  | "unreadable-history-without-retry-after"
+  | "reopen-revives-deleted-grant";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -1190,8 +1191,8 @@ export function createLifecycleDeployment(
           history = new Map(
             [...durable].map(([id, grant]) => {
               if (
-                defect === "discard-recorded-grants-on-partial-write" &&
-                id === childWriteInterruption?.precedingGrantId
+                defect === "reopen-revives-deleted-grant" ||
+                (defect === "discard-recorded-grants-on-partial-write" && id === childWriteInterruption?.precedingGrantId)
               ) {
                 const { ended: _ended, erasure: _erasure, ...activeGrant } = grant;
                 return [id, activeGrant];

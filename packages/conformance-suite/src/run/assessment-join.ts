@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { publicAssessmentReport } from "../report/publish.ts";
-import { assessmentExitCode, countRecords, settleJoinedPrerequisites, type AssessedAssertion, type AssessmentReport, type RecordResult } from "../report/result.ts";
+import { assessmentExitCode, countRecords, settleJoinedPrerequisites, triggerMeasuredAbsent, type AssessedAssertion, type AssessmentReport, type RecordResult } from "../report/result.ts";
 import type { SuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { requirementRecordKey } from "./catalog-view.ts";
@@ -65,6 +65,15 @@ export function contributesJoinedRow(row: RecordResult, assertions: readonly Ass
 }
 
 type JoinedCandidate = { readonly row: RecordResult; readonly closed: boolean; readonly contributes: boolean };
+
+/**
+ * One run lets the case a clause names decide that the record's own trigger is absent, whatever its sibling cases did,
+ * unless one failed. The parts of a split run hold those cases apart, so the same rule reads the results of all of them.
+ */
+export function measuredAbsentRow(rows: readonly JoinedCandidate[], results: readonly AssessedAssertion[]): RecordResult | undefined {
+  const absent = rows.find(({ row, contributes }) => contributes && row.state === "not-applicable")?.row;
+  return absent && triggerMeasuredAbsent(absent.record, results) ? absent : undefined;
+}
 
 /** Keep the decisive row intact and the separately witnessed absent paths beside it. */
 export function selectJoinedRecord(rows: readonly JoinedCandidate[], rank: (verdict: string) => number): RecordResult | undefined {
@@ -130,13 +139,14 @@ export async function joinAssessments(
       byRecord.set(key, list);
     }
   }
-  const selected = [...byRecord.values()].flatMap((rows) => {
-    const chosen = selectJoinedRecord(rows, rank);
-    return chosen ? [chosen] : [];
-  });
   const required = distinct(reports.flatMap((report) => report.required));
   const should = distinct(reports.flatMap((report) => report.should));
   const may = distinct(reports.flatMap((report) => report.may));
+  const resultsOf = Map.groupBy([...required, ...should, ...may], ({ requirement }) => requirementRecordKey(requirement.role, requirement.id));
+  const selected = [...byRecord].flatMap(([key, rows]) => {
+    const chosen = measuredAbsentRow(rows, resultsOf.get(key) ?? []) ?? selectJoinedRecord(rows, rank);
+    return chosen ? [chosen] : [];
+  });
   const records = settleJoinedPrerequisites(selected, [...required, ...should, ...may]);
   const undecided = new Set(records.filter((row) => row.state === "selected" && ["not-run", "inconclusive", "error"].includes(row.verdict)).map((row) => row.record.id));
   const statementMismatch = reports.find((report) => report.statementMismatch)?.statementMismatch;
