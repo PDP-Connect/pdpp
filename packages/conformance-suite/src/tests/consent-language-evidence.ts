@@ -64,8 +64,16 @@ function languageCase(
 const CONTROL_VALUE = "Plain catalogue label";
 const INERT_VALUES = [CONTROL_VALUE, "A & B < 3", "Fish &amp; Chips", "Tom &lt;and&gt; Jerry"] as const;
 
+/**
+ * How this sink shows a value: the page may put its own words around it ("This app says: …"). The plain control shows
+ * which words, and they must be the same around every other value.
+ */
+function shownAs(value: string, control: RenderedField | undefined): string {
+  return control?.visibleText.includes(control.value) ? control.visibleText.replace(control.value, () => value) : value;
+}
+
 function renderOffence(entry: RenderedField, control: RenderedField | undefined): string | undefined {
-  if (entry.visibleText !== entry.value) {
+  if (entry.visibleText !== shownAs(entry.value, control)) {
     return `"${entry.value}" displayed as "${entry.visibleText}" in ${entry.context}.`;
   }
   if (

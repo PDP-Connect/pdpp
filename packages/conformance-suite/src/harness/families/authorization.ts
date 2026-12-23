@@ -347,6 +347,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;
+    /** The name the suite registered this client under, when it registered it itself. It outranks inline `client_display`. */
+    readonly registeredName?: string;
   };
   /** Opt-in companion binding; single-detail or publicly refused requests are not a substitute. */
   readonly companionAuthorization?: CompanionAuthorization;

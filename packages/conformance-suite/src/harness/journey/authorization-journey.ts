@@ -63,6 +63,9 @@ export interface InstancePick {
   readonly instance: string;
 }
 
+/** The name the suite gives the client app it registers for itself. */
+const SUITE_CLIENT_NAME = "Conformance suite client";
+
 export function instancePickLists(picks: readonly InstancePick[] | undefined): PageLists {
   if (!picks || picks.length === 0) return {};
   return {
@@ -203,6 +206,8 @@ export class AuthorizationJourney {
   private readonly listener: Server;
   private readonly run: KitRun;
   private readonly clientId: string;
+  /** The name the suite registered its client under, when it registered it by route. */
+  private readonly registeredName: string | undefined;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
@@ -218,6 +223,7 @@ export class AuthorizationJourney {
     discoveryReply: PdppResponse;
     boundIssuerDocument: Readonly<Record<string, unknown>> | undefined;
     clientId: string;
+    registeredName?: string | undefined;
     listener: Server;
     run: KitRun;
     tokenUrl: string;
@@ -229,6 +235,7 @@ export class AuthorizationJourney {
     this.discoveryReply = init.discoveryReply;
     this.boundIssuerDocument = init.boundIssuerDocument;
     this.clientId = init.clientId;
+    this.registeredName = init.registeredName;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
     this.tokenUrl = init.tokenUrl;
@@ -285,6 +292,7 @@ export class AuthorizationJourney {
       }
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
+      let registeredName: string | undefined;
       if (client?.registration === "route") {
         const register = routes.clientRegister;
         if (!register) {
@@ -293,13 +301,14 @@ export class AuthorizationJourney {
         const registered = await callRoute(
           register,
           // The redirect address is the one client() hands every later request, so the registration and the flow agree.
-          { ...baseValues(run), client: { name: "Conformance suite client", redirectUri: `${origin}/callback` }, peer: { client: origin } },
+          { ...baseValues(run), client: { name: SUITE_CLIENT_NAME, redirectUri: `${origin}/callback` }, peer: { client: origin } },
           routeContext(run)
         );
         if (registered.reply.status < 200 || registered.reply.status >= 300) {
           throw new ProductAnswer("clientRegister", { status: registered.reply.status, body: registered.reply.json });
         }
         clientId = text(registered.returned.clientId);
+        registeredName = SUITE_CLIENT_NAME;
       }
       // flip:hosted: a client registered by a metadata document is the document's own address, published on the run's host.
       const hosted = await registerMetadataClients(run, `${origin}/callback`);
@@ -309,7 +318,7 @@ export class AuthorizationJourney {
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
       return new AuthorizationJourney({
-        arrivalLog, authorizeUrl, clientId, hosted, discoveryUrl: discovery,
+        arrivalLog, authorizeUrl, clientId, registeredName, hosted, discoveryUrl: discovery,
         discoveryReply: metadata, boundIssuerDocument: document, listener, run, tokenUrl,
       });
     } catch (error) {
@@ -404,8 +413,9 @@ export class AuthorizationJourney {
   }
 
   /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
-  client(): { readonly id: string; readonly redirectUri: string } {
-    return { id: this.clientId, redirectUri: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback` };
+  client(): { readonly id: string; readonly redirectUri: string; readonly registeredName?: string } {
+    const redirectUri = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback`;
+    return { id: this.clientId, redirectUri, ...(this.registeredName !== undefined && { registeredName: this.registeredName }) };
   }
 
   /**

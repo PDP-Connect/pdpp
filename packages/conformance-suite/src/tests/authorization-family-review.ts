@@ -3370,8 +3370,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
       return observed(source, false, "", "A submitted review value was interpreted as a live HTML element.");
     }
     const visible = renderedConsentText(html);
-    if (values.every((value) => containsInertReviewProbe(visible, value))) {
-      return observed(source, true, "The submitted requester name, purpose and claim were observed as inert text.", "");
+    // Core's metadata resolution puts a registered name before the inline one, so a review that shows the name the suite
+    // registered owes nothing for the inline name. The per-sink case registers a client under the probe name itself.
+    const { registeredName } = family.client;
+    const owed = registeredName !== undefined && visible.includes(registeredName) ? [sinks.purpose, sinks.claim] : values;
+    if (owed.every((value) => containsInertReviewProbe(visible, value))) {
+      return observed(
+        source,
+        true,
+        owed === values
+          ? "The submitted requester name, purpose and claim were observed as inert text."
+          : "The submitted purpose and claim were observed as inert text; the review shows the client's registered name.",
+        ""
+      );
     }
     return {
       outcome: "not-run" as const,
