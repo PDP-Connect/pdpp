@@ -236,7 +236,7 @@ export interface KitParameters {
    */
   readonly ownerEndings?: {
     readonly evidence: { readonly test: string; readonly name: string };
-    readonly interfaces: readonly { readonly id: string; readonly kind: "interactive" | "programmatic"; readonly route: string; readonly source: string; readonly component?: string; readonly use: "builtin-programmatic" | "builtin-interactive" | "revoke" | "decommission" | "account" }[];
+    readonly interfaces: readonly { readonly id: string; readonly kind: "interactive" | "programmatic"; readonly route: string; readonly source: string; readonly component?: string; readonly use: "builtin-programmatic" | "builtin-interactive" | "revoke" | "decommission" | "account" | "not-driven" }[];
     readonly separate: readonly { readonly route: string; readonly source: string; readonly why: string }[];
   };
   /**

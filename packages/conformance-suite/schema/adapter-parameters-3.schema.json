@@ -3691,7 +3691,7 @@
       }
     },
     "ownerEndings": {
-      "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
+      "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`; `not-driven` names one the kit has no route for, and the whole-inventory rules then have no verdict); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -3761,7 +3761,8 @@
                   "builtin-interactive",
                   "revoke",
                   "decommission",
-                  "account"
+                  "account",
+                  "not-driven"
                 ]
               }
             }
