@@ -664,7 +664,8 @@ export interface LifecycleDeployment extends DeploymentObservation {
         | "introspection-cache"
         | "signed-blobs"
         | "lifecycle-replica"
-        | "lifecycle-compaction",
+        | "lifecycle-compaction"
+        | "advance-erasure",
         {
           readonly supported: boolean;
           readonly source: string;

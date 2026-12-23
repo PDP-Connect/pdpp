@@ -691,7 +691,9 @@ function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
       "The response omitted the required Bearer invalid_token challenge.",
       "a response to the revoked bearer"
     );
-    expectRefused(seen, after, "a grant the product revoked", { status: 401, code: "authentication_error" });
+    // Core 2434: an RS that reads grant lifecycle state itself, as a co-located one does, may name the cause.
+    const code = matchesResourceError(after, "grant_revoked") ? "grant_revoked" : "authentication_error";
+    expectRefused(seen, after, "a grant the product revoked", { status: 401, code });
     seen.cite(
       "A client token with an active answer but no resolved grant cannot be built on a co-located server: token_kind is NOT NULL, and a token with no grant resolves inactive (tokens.ts:489-497). The revoked grant is the reachable arm."
     );

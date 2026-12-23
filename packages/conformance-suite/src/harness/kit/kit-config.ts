@@ -107,12 +107,14 @@ export type KitActorName = (typeof KIT_ACTOR_NAMES)[number];
 /** The actors whose credential the suite may mint through `ownerTokenMint` and probe before use (rule K-e). */
 const MINTABLE_ACTORS: ReadonlySet<string> = new Set(["ownerNarrow", "ownerForeign"]);
 
-export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "provider-native-source";
+export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "advance-erasure" | "provider-native-source";
 
 export interface KitIdentity {
   /** A `${NAME}` reference to a bearer the suite sends, or `"mint"` for an owner-scope actor the suite mints. */
   readonly credential?: string;
   readonly login?: string;
+  /** `owner` only: the product's bring-up issues a new bearer on every start, so the suite may spoil the one it holds. */
+  readonly renewedAtStart?: boolean;
   /** How the suite sends the credential or session later (/3 section 4.2). */
   readonly presentation?: { readonly kind: "bearer" | "cookie" | "header"; readonly name?: string };
   /** A `${NAME}` reference to the secret a `sign-in` page task or the `signIn` route sends. */
@@ -349,12 +351,16 @@ export interface ConfidentialClient {
   readonly misauthenticate: () => ClientProof;
 }
 
-/** The signed clients the suite published for a run. Their keys exist in this process only. */
-const signedClients = new WeakMap<KitParameters, ConfidentialClient>();
+/**
+ * The signed clients the suite published for a run, by authorization server: a run can have a second server of the same
+ * kit, and a proof names the server it is for. Their keys exist in this process only.
+ */
+const signedClients = new WeakMap<KitParameters, Map<string, ConfidentialClient>>();
 
 /** Hold the client the run published with a signing key (`clients` entry `confidential`, registration `metadata-document`). */
 export function holdSignedClient(run: KitRun, client: ConfidentialClient): void {
-  signedClients.set(run.parameters, client);
+  const held = signedClients.get(run.parameters) ?? new Map<string, ConfidentialClient>();
+  signedClients.set(run.parameters, held.set(run.bases.as ?? "", client));
 }
 
 /**
@@ -364,7 +370,7 @@ export function holdSignedClient(run: KitRun, client: ConfidentialClient): void 
  * has not started with it).
  */
 export function heldConfidentialClient(run: KitRun): ConfidentialClient | undefined {
-  const signed = signedClients.get(run.parameters);
+  const signed = signedClients.get(run.parameters)?.get(run.bases.as ?? "");
   if (signed !== undefined) return signed;
   const client = run.parameters.clients?.find(({ name }) => name === "confidential");
   const secret = secretOf(client?.secret, run.secrets);

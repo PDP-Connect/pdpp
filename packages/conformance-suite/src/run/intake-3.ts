@@ -558,6 +558,10 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   for (const action of notOffered) {
     if (bound[action]) bad.push(`${action} is both bound and not offered (section 3.2)`);
   }
+  const eraseBody = JSON.stringify(obj(obj(parameters.routes).grantErase).body ?? null);
+  if (obj(parameters.absentCapabilities)["advance-erasure"] && /\{(?:timing|advance)\}/u.test(eraseBody)) {
+    bad.push("absentCapabilities advance-erasure contradicts routes.grantErase, which carries the time of the deletion");
+  }
   const gaps = new Set<string>();
   if (noLifetimeControl) {
     gaps.add(

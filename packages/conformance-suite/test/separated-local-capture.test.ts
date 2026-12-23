@@ -6,6 +6,7 @@
 // the client received. Each case here fails without that route (it stopped `not-run` on `local-equivalent-capture`).
 
 import assert from "node:assert/strict";
+import { soleHandle } from "../src/targets/http-target.ts";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
@@ -221,4 +222,12 @@ test("AS-9 owner: owner tokens of two sources with distinct handles pass; one so
   const none = await verdict(OWNER_CASE, await family({}));
   assert.equal(none.name, "not-verified", none.detail);
   assert.match(none.detail, /ownerTokenMint/u);
+});
+
+test("a grant's one handle for a stream is read from the grant; several or none give nothing", () => {
+  const grant = (ids: readonly string[]) => ({ streams: [{ name: "items", instance_ids: ids }] });
+  assert.equal(soleHandle(grant(["h1"]), "items"), "h1");
+  assert.equal(soleHandle(grant(["h1", "h2"]), "items"), undefined);
+  assert.equal(soleHandle(grant(["h1"]), "other"), undefined);
+  assert.equal(soleHandle({}, "items"), undefined);
 });

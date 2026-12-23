@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { containsFinalReviewMarker } from "../browser/final-review-marker.ts";
-import { type CapturedRegion, FINAL_APPROVAL_KEPT, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
+import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { AuthorizationReview } from "./authorization.ts";
@@ -435,11 +435,11 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 }
 
 /**
- * True when the owner's page took no decision: it offered none (every task ran and the page stayed), or it answered the
- * final approval with a page of its own, as a product does when the review has changed under the owner.
+ * True when the owner's page offered no way to decide: every task ran and the page stayed. An approval the page did take and
+ * that brought the client nothing is not one: only a refusal the page shows says the product did not take it.
  */
 export const pageTookNoDecision = (outcome: OwnerOutcome): boolean =>
-  outcome.kind === "stuck" && (outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || outcome.reason.endsWith(FINAL_APPROVAL_KEPT));
+  outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
 /** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
 export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }, ownerTermRefusal?: string) => {

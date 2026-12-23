@@ -990,7 +990,9 @@ export class AuthorizationJourney {
     const raw = await page.evaluate<string>("document.body ? document.body.innerText.slice(0, 8192) : ''").catch(() => "");
     try {
       const shown = object(JSON.parse(raw));
-      return typeof shown.error === "string" ? ownerPageNotice({ code: shown.error }) : undefined;
+      // A refusal in the OAuth form (`error` is the code) or in the Core envelope (`error.code`).
+      const code = typeof shown.error === "string" ? shown.error : object(shown.error).code;
+      return typeof code === "string" ? ownerPageNotice({ code }) : undefined;
     } catch {
       return undefined;
     }

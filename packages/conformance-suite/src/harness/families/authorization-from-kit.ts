@@ -647,6 +647,19 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     // A client's token and the owner's source-wide credential each read the fixture stream's records on the product's resource
     // address, so the review's connection and the grant's client handle for it can be compared by what they read.
+    // A product with one owner bearer for every source reads with that bearer and the kit's `ownerReadScope`.
+    ...(clientViewRun !== undefined && parts.clientViewQueryBase !== undefined && clientViewRun.parameters.routes?.ownerTokenMint === undefined && clientViewRun.parameters.identities?.owner?.presentation?.kind === "bearer" && {
+      instanceRecords: {
+        client: (token: string, stream: string) =>
+          fetch(`${parts.clientViewQueryBase}/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token}` } }),
+        owner: (stream: string) => {
+          const scope = new URLSearchParams(ownerReadScopeOf(clientViewRun, SELECTION_FIXTURE.source, sourceAliasOf(clientViewRun, SELECTION_FIXTURE.source)));
+          return fetch(`${parts.clientViewQueryBase}/streams/${encodeURIComponent(stream)}/records?${scope}`, {
+            headers: { authorization: `Bearer ${routeContext(clientViewRun).credentials.owner ?? ""}` },
+          });
+        },
+      },
+    }),
     ...(parts.run?.parameters.addresses?.streamRecords !== undefined && parts.run.parameters.routes?.ownerTokenMint !== undefined && {
       instanceRecords: {
         client: (token: string, stream: string) =>

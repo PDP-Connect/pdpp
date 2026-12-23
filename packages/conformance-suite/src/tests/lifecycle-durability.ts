@@ -27,7 +27,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
-import { packagesAbsentPath } from "./lifecycle-absent-path.ts";
+import { advanceErasureAbsent, fromAdvanceErasure, noAdvanceErasureFor, packagesAbsentPath } from "./lifecycle-absent-path.ts";
 import {
   endedAsAnswered,
   entry,
@@ -308,7 +308,11 @@ const expiry = (advanceElection: boolean) =>
       ? "P6. An advance erasure election leaves read authority open until expiry and becomes effective exactly then."
       : "P6. Expiry ends reads and by itself gives no erasure instruction.",
     "protocol-visible",
-    async (fixture, query) => {
+    async (fixture, query, deployment) => {
+      const noElection = advanceElection ? advanceErasureAbsent(deployment) : undefined;
+      if (noElection) {
+        return noElection;
+      }
       if (!fixture.read) {
         return notRun(
           reason.control("lifecycleDeployment.open.read", "No normal read endpoint for a before and after control.")
@@ -1238,7 +1242,7 @@ const staleElection = lifecycleCase(
   "D1-stale-advance-election-never-establishes-erasure",
   "D1. A stale advance election may not supply obsolete effective or stop-use times.",
   "protocol-visible",
-  async (fixture, query) => {
+  fromAdvanceErasure(async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore or replica controls.");
     }
@@ -1296,7 +1300,7 @@ const staleElection = lifecycleCase(
       )
       ? pass()
       : fail("A restore exposed the old election or inferred new erasure clocks from stale state.");
-  },
+  }),
   { restores: "database-only" }
 );
 
@@ -2432,7 +2436,14 @@ const heldDataAtExpiry = (elected: boolean) =>
       ? "An advance deletion election answers erase at the original expiry."
       : "An expired grant with no election answers expired and permitted.",
     "protocol-visible",
-    async (fixture, query) => {
+    async (fixture, query, deployment) => {
+      const noElection = elected ? advanceErasureAbsent(deployment) : undefined;
+      if (noElection) {
+        return {
+          ...noElection,
+          byRecord: { "P6-3": noAdvanceErasureFor(noElection, { coreLine: 2672, condition: "the owner elected deletion in advance" }) },
+        };
+      }
       const issued = await issueShortGrant(fixture);
       if (!isShortGrant(issued)) {
         return issued;

@@ -913,6 +913,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
+   * The owner bearer in use now, for a product that issues a new one on every start: a case may change its stored kind for
+   * good, since the start that follows the change replaces it. The case asks again to see that it was replaced.
+   */
+  readonly renewedOwnerToken?: () => string | undefined;
+  /**
    * Query members the product needs on every owner-token read, such as the connector the owner's records belong to.
    * Added to a request that carries the owner token; a member the case sets itself wins.
    */

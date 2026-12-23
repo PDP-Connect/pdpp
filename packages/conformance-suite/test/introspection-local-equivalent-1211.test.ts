@@ -364,3 +364,23 @@ test("8.L1957a is decided by the co-located server resolving a revoked bearer it
   assert.equal(lookup["8.L2006c"], "not-applicable");
   assert.equal(lookup["8.L1957a"], undefined);
 });
+
+test("a co-located server may name the revoked grant as the cause of its refusal (Core 2434), and no other cause", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.caseId === BEARER);
+  assert.ok(probe);
+  const naming = async (code: string) => {
+    const resources = await startResourceStandIn();
+    try {
+      const front = await resourceFront((await colocated(resources)) as Parameters<typeof resourceFront>[0], {
+        reply: (body) => body.replace('"code":"authentication_error"', `"code":"${code}"`),
+      });
+      fronts.push(front.close);
+      const rows = await runFamilyAssertions(probe, { families: { resources: front.family }, applicability: APPLICABILITY });
+      return rows[0]?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await naming("grant_revoked"), "pass");
+  assert.equal(await naming("grant_expired"), "fail");
+});

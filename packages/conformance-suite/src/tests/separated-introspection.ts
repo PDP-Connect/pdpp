@@ -1079,7 +1079,7 @@ async function localOwnerContext(adapter: TargetAdapter): Promise<CaseVerdict> {
     return notRun(
       reason.control(
         "resources.introspection.ownerContexts",
-        "The owner's token for each of two sources, and the product's own answer for each (parameters.routes.ownerTokenMint and routes.introspect, with a second source in sourceAliases)"
+        "The owner's token for each of two sources, and the product's own answer for each (routes.introspect, with a second source in sourceAliases, and an owner bearer: identities.owner or parameters.routes.ownerTokenMint)"
       )
     );
   }

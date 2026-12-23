@@ -28,7 +28,7 @@ const opened = (url: string, terms: string): OpenedReview => ({
   },
 });
 
-type Mode = "marked" | "unmarked" | "tab moved" | "tab taken first" | "approval kept" | "first page refuses" | "no final page" | "refused on the way";
+type Mode = "marked" | "unmarked" | "tab moved" | "tab taken first" | "approval refused" | "approval kept" | "first page refuses" | "no final page" | "refused on the way";
 
 async function review(mode: Mode, decision: "approve" | "decline", mock: { method: typeof test.mock.method }) {
   const calls: string[] = [];
@@ -36,6 +36,7 @@ async function review(mode: Mode, decision: "approve" | "decline", mock: { metho
   const last = opened(final, "Final page");
   const stuck = { ...last, outcome: { kind: "stuck", url: final, captures: [], finalOrigin: origin, ran: [], reason: "not reached" } } as OpenedReview;
   let stagedOnce = false;
+  let pressed = false;
   const journey = {
     authorizationEndpoint: () => `${origin}/authorize`,
     client: () => ({ id: "fixture-client", redirectUri: callback.redirectUri }),
@@ -49,10 +50,11 @@ async function review(mode: Mode, decision: "approve" | "decline", mock: { metho
       return mode === "no final page" || mode === "refused on the way" ? stuck : last;
     },
     reviewStillOpen: async () => mode !== "tab taken first" && !(mode === "tab moved" && stagedOnce),
-    shownRefusal: async () => mode === "first page refuses" || (mode === "refused on the way" && stagedOnce) ? { status: 400 } : undefined,
+    shownRefusal: async () => mode === "first page refuses" || (mode === "refused on the way" && stagedOnce) || (mode === "approval refused" && pressed) ? { status: 400 } : undefined,
     decideOpenReview: async (taken: string, on: unknown) => {
       calls.push(`${taken} on ${on === last ? "final" : on === first ? "first" : "other"}`);
-      if (mode === "approval kept") return { outcome: { ...stuck.outcome, reason: `The "approve" task did not complete: ${FINAL_APPROVAL_KEPT}` } };
+      pressed = true;
+      if (mode === "approval kept" || mode === "approval refused") return { outcome: { ...stuck.outcome, reason: `The "approve" task did not complete: ${FINAL_APPROVAL_KEPT}` } };
       const arrival = new URLSearchParams(taken === "deny" ? { error: "access_denied", state: callback.state } : { code: "c", state: callback.state });
       return { outcome: { kind: "returned" }, arrival, arrivalUrl: `${callback.redirectUri}?${arrival}` };
     },
@@ -69,7 +71,8 @@ async function review(mode: Mode, decision: "approve" | "decline", mock: { metho
   } };
   mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
     const { url } = new Request(input);
-    if (mode === "approval kept" && url === `${origin}/decide/session-fixture`) return Response.json({ error: "stale_review" }, { status: 409 });
+    if (mode === "approval kept" && url === `${origin}/decide/session-fixture`) calls.push("route");
+    if ((mode === "approval kept" || mode === "approval refused") && url === `${origin}/decide/session-fixture`) return Response.json({ error: "stale_review" }, { status: 409 });
     assert.equal(url, `${origin}/read/session-fixture`, "the final page is read on the session of the first");
     return Response.json({ reviewDigest: "digest" });
   });
@@ -103,9 +106,13 @@ test("a review whose tab another request took before the final page is read and 
   assert.deepEqual((await review("tab taken first", "approve", t.mock)).calls, ["approve on first"]);
 });
 
-test("a final approval that the product answers with its own page is refused as its decision route says", async (t) => {
-  const { location, status } = await review("approval kept", "approve", t.mock);
+test("a final approval that the product's page refuses is refused as its decision route says", async (t) => {
+  const { location, status } = await review("approval refused", "approve", t.mock);
   assert.deepEqual({ location, status }, { location: "", status: 409 });
+});
+
+test("a final approval that never brings the client an answer, with no refusal shown, is not taken again on the route", async (t) => {
+  await assert.rejects(review("approval kept", "approve", t.mock), /did not return to the registered client/u);
 });
 
 test("a first page that refuses the request is not pressed on", async (t) => {

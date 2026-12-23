@@ -1166,7 +1166,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1578,
+      condition: "The AS MAY let the owner elect deletion before a grant ends",
+    },
     text: "An advance instruction takes effect at grant end and does not itself end the grant earlier.",
   },
   {

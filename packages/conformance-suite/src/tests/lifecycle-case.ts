@@ -266,6 +266,12 @@ export function lifecycleControlGap(
   return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
 }
 
+/** Core 1578 makes the choice of a later deletion optional; the rules for that choice bind only an AS that offers it. */
+export const ADVANCE_ERASURE_CONDITION = {
+  coreLine: 1578,
+  condition: "The AS MAY let the owner elect deletion before a grant ends",
+} as const;
+
 /**
  * Features Core states only for a deployment that has them. The case is Not applicable only when the adapter declares
  * the feature absent with the product code that shows it (the declared `source`), and the Core sentence itself names
@@ -284,6 +290,11 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
     coreLine: 1829,
     condition: "It MAY compact resolved history to minimal terminal records",
     gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here, so the rule that compacted records hold no deleted source data has nothing to judge.",
+  },
+  "advance-erasure": {
+    feature: "a choice of deletion before a grant ends",
+    ...ADVANCE_ERASURE_CONDITION,
+    gap: "A deciding observation of a deletion that takes effect at once, which the other erasure cases make; no deletion is chosen in advance here, so the rules for that choice have nothing to judge.",
   },
 } as const;
 

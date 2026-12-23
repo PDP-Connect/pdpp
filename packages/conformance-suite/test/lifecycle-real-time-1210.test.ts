@@ -12,6 +12,7 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { advance, lifecycleClock } from "../src/tests/lifecycle-clock.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
@@ -24,6 +25,7 @@ const ALL = [
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
   ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
+  ...LIFECYCLE_ELECTION_CASES,
 ];
 const find = (suffix: string): ConformanceCase => {
   const found = ALL.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -135,6 +137,47 @@ for (const [feature, line, suffixes] of [
     }
   });
 }
+
+const NO_ADVANCE = { "advance-erasure": { supported: false, source: "server/routes/ref-access-endings.ts takes no time of deletion" } };
+
+for (const suffix of [
+  "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
+  "P6-advance-erasure-at-expiry",
+  "P6-advance-election-effective-at-expiry",
+  "D1-stale-advance-election-never-establishes-erasure",
+]) {
+  it(`${suffix} is Not applicable where no deletion can be chosen in advance (Core 1578)`, async () => {
+    const result = await runWithWireEdit(find(suffix), declared(lifecycleTarget(), NO_ADVANCE), unchanged);
+    assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+    assert.equal(result.applicability?.condition?.coreLine, 1578);
+    if (suffix.startsWith("P6-advance-election")) {
+      assert.equal(result.byRecord?.["P6-3"]?.outcome, "not-applicable");
+    }
+  });
+}
+
+it("an immediate deletion is still judged where no deletion can be chosen in advance (Core 1578 and 1614)", async () => {
+  const testCase = find("immediate-erasure-preserves-advance-election-and-cannot-be-postponed");
+  const timings: string[] = [];
+  const target = (late: boolean) =>
+    declared(
+      lifecycleTarget((fixture: LifecycleFixture) => ({
+        ownerErase: async (grantId, timing) => {
+          timings.push(timing);
+          return await fixture.ownerErase(grantId, late ? "at-end" : timing);
+        },
+      })),
+      NO_ADVANCE
+    );
+  const good = await runWithWireEdit(testCase, target(false), unchanged);
+  assert.equal(good.outcome, "pass", good.detail ?? "");
+  assert.deepEqual([...new Set(timings)], ["now"], "the case asks for no deletion the product does not offer");
+  for (const id of ["7.15-15", "7.15-16"]) {
+    assert.equal(good.byRecord?.[id]?.outcome, "not-applicable", id);
+  }
+  const late = await runWithWireEdit(testCase, target(true), unchanged);
+  assert.equal(late.outcome, "fail", "a product that only plans the deletion it was asked to do now");
+});
 
 // Since b73a0ec66e the terminal-record case does not need compaction: Core 1829 makes compaction optional and the kept
 // record is the same either way, so a server that declares no compaction still has its terminal record judged.

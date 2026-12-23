@@ -2431,7 +2431,9 @@ export function decisionMembers(
   } = terms;
   const rendered = Object.fromEntries(
     Object.entries(clientDisplay ?? {}).filter(
+      // A member a read of the review or the record gives as null is one it does not have.
       ([name, value]) =>
+        value !== null &&
         !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay === undefined)
     )
   );

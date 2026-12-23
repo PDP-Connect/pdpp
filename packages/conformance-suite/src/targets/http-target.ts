@@ -463,8 +463,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       approved: { readonly clientId: string; readonly logicalSource: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly storedAlias?: string; readonly requiredFields?: readonly string[] }
     ): Promise<IntrospectedIssuance | undefined> => {
       const issued = grant.issuanceCapture;
-      const handle = grant.handles?.[approved.stored];
       const delivered = deliveredGrant(issued?.json);
+      const handle = grant.handles?.[approved.stored] ?? soleHandle(delivered, approved.stream);
       const revision = object(delivered.source_declaration).version;
       const streams = Array.isArray(delivered.streams) ? delivered.streams.map(object) : [];
       const floor = streams.find(({ name }) => name === approved.stream)?.required_fields;
@@ -506,11 +506,14 @@ export class HttpTargetAdapter implements TargetAdapter {
       const foreign = (kit.parameters.seed as { readonly foreign?: { readonly stream: string; readonly data?: Record<string, unknown> } } | undefined)?.foreign;
       const alias = kit.parameters.sourceAliases?.[FOREIGN_SOURCE];
       const stored = connectionOf(kit, FOREIGN_SOURCE, "suite-alternate-source-connection");
+      // The kit's own name for that connection is what the suite writes under, not a handle the product serves: a request
+      // names none then, and the one connection of the source is the answer.
+      const named = kit.parameters.connectionAliases?.[FOREIGN_SOURCE] === undefined;
       const otherSource =
         foreign && alias && stored
           ? await capture(
               await journey.grant(
-                [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: [stored] }],
+                [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: named ? [stored] : [] }],
                 { sourceId: FOREIGN_SOURCE }
               ),
               { clientId: journey.client().id, logicalSource: FOREIGN_SOURCE, sourceId: productSourceId(kit, FOREIGN_SOURCE), stream: foreign.stream, stored }
@@ -556,15 +559,19 @@ export class HttpTargetAdapter implements TargetAdapter {
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
-    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it.
+    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it. A
+    // product with one owner bearer for every source is asked about that bearer, whose answer holds each source's bindings.
     const ownerContexts =
-      mint && aliases && fixture
+      (mint || (routeContext(kit).credentials.owner !== undefined && kit.parameters.identities?.owner?.presentation?.kind === "bearer")) && aliases && fixture
         ? async () => {
             const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
             const answers = [];
             for (const source of sources) {
-              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: sourceAliasOf(kit, source) }, routeContext(kit));
-              if ("token" in credential) {
+              const standing = routeContext(kit).credentials.owner;
+              const credential = mint
+                ? await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: sourceAliasOf(kit, source) }, routeContext(kit))
+                : { token: standing ?? "" };
+              if ("token" in credential && credential.token !== "") {
                 answers.push({ source, ...(await introspect(credential.token, credential.token)) });
               }
             }
@@ -995,6 +1002,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(kit?.parameters.identities?.owner?.renewedAtStart === true && { renewedOwnerToken: () => routeContext(kit).credentials.owner }),
               ...(seeded.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: seeded.ownerRemovalDeletes }),
               ...(await this.localIntrospection(kit, seeded.fixture, queryBase,
                 seeded.fixture ? this.pairwiseCaptures(kit, seeded.fixture) : undefined
@@ -1717,6 +1725,13 @@ export function queryBaseFromDiscovery(status: number, body: unknown, baseUrl: s
   return URL.parse(advertised)?.origin === origin
     ? { queryBase }
     : { queryBase, note: `note: pdpp_core_query_base names the resource server ${origin} by another loopback name; taken as the same server` };
+}
+
+/** The one handle an issued grant gives a stream; undefined when it gives none or several. */
+export function soleHandle(grant: Readonly<Record<string, unknown>>, stream: string): string | undefined {
+  const rows = Array.isArray(grant.streams) ? (grant.streams as readonly { readonly name?: unknown; readonly instance_ids?: unknown }[]) : [];
+  const ids = rows.find((row) => row?.name === stream)?.instance_ids;
+  return Array.isArray(ids) && ids.length === 1 && typeof ids[0] === "string" ? ids[0] : undefined;
 }
 
 /**

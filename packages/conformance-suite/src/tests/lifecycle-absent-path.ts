@@ -10,6 +10,7 @@ import { notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { redactCredentials } from "../harness/adapter.ts";
+import type { LifecycleScenario } from "./lifecycle-case.ts";
 import { capabilityAbsent, object, tokenDecision } from "./lifecycle-case.ts";
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -176,6 +177,43 @@ export async function replicaAbsent(
     },
   });
 }
+
+/**
+ * A deployment that offers no choice of deletion before a grant ends (Core 1578, "MAY"; Core 2660, an unsupported optional
+ * capability is reported as not applicable). Intake refuses a kit that declares this and also has a `grantErase` route
+ * that carries the time of the deletion, so the statement and the deletion request the suite sends agree. That no other
+ * surface offers the choice is declared, not observable.
+ */
+export function advanceErasureAbsent(deployment: LifecycleDeployment): CaseVerdict | undefined {
+  return capabilityAbsent(deployment, "advance-erasure", {
+    path: "deletion chosen before a grant ends",
+    discovery: {
+      source: "parameters.json / routes.grantErase",
+      observation: "The product's own deletion request, as the kit sends it, has no value for the time of the deletion.",
+    },
+    refusal: {
+      source: deployment.capabilities?.["advance-erasure"]?.source ?? "",
+      observation:
+        "Declared, not observable: no ordinary request can show that no surface offers this choice. The deployment declares it and cites the product code above.",
+    },
+  });
+}
+
+/** The declared absence on a record whose own Core condition is that an advance choice exists. */
+export function noAdvanceErasureFor(
+  absent: CaseVerdict,
+  condition: { readonly coreLine: number; readonly condition: string }
+): CaseVerdict {
+  return absent.outcome === "not-applicable"
+    ? notApplicable(absent.detail, { condition, evidence: absent.applicability.evidence ?? [] })
+    : absent;
+}
+
+/** A scenario that starts from a deletion chosen in advance; not applicable where the deployment offers no such choice. */
+export const fromAdvanceErasure =
+  (scenario: LifecycleScenario): LifecycleScenario =>
+  async (...inputs) =>
+    advanceErasureAbsent(inputs[2]) ?? (await scenario(...inputs));
 
 /**
  * Grant packages declared absent, checked against the AS's own metadata. Core 1987 makes the extended access profile

@@ -22,7 +22,7 @@ import type {
   OwnerLifecycleHistory,
 } from "../harness/owner-lifecycle.ts";
 import { declarationFor, decodeOwnerView } from "../harness/owner-view-decoder.ts";
-import type { FamilyCase } from "../harness/runner.ts";
+import type { FamilyCase, FamilyRunContext } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
@@ -685,10 +685,14 @@ export async function recover(fixture: OwnerLifecycleFixture, grant: LifecycleGr
 export function ownerCase(
   slug: string,
   records: readonly [string, ...string[]],
-  run: (fixture: OwnerHistoryFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>,
+  run: (
+    fixture: OwnerHistoryFixture,
+    query: Query,
+    context?: FamilyRunContext
+  ) => Promise<Readonly<Record<string, AssertionOutcome>>>,
   lifetimes?: DeploymentLifetimes
 ): FamilyCase<"tokens"> {
-  return ownerFixtureCase(slug, records, (fixture, query) => {
+  return ownerFixtureCase(slug, records, (fixture, query, context) => {
     const ownerHistory = needOwnerEvidence(
       fixture.ownerHistory,
       reason.control(
@@ -696,14 +700,18 @@ export function ownerCase(
         "Owner action, disclosure and stored instruction readback on the target"
       )
     );
-    return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query);
+    return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query, context);
   }, lifetimes);
 }
 
 export function ownerFixtureCase(
   slug: string,
   records: readonly [string, ...string[]],
-  run: (fixture: OwnerLifecycleFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>,
+  run: (
+    fixture: OwnerLifecycleFixture,
+    query: Query,
+    context?: FamilyRunContext
+  ) => Promise<Readonly<Record<string, AssertionOutcome>>>,
   lifetimes?: DeploymentLifetimes,
   timeLimitMs?: number
 ): FamilyCase<"tokens"> {
@@ -713,7 +721,7 @@ export function ownerFixtureCase(
     requirements: requirementRecords(records),
     verdict: "per-record",
     ...(timeLimitMs !== undefined && { timeLimitMs }),
-    async run(family) {
+    async run(family, context) {
       const open = needOwnerEvidence(
         family.openOwnerLifecycle,
         reason.control(
@@ -727,7 +735,7 @@ export function ownerFixtureCase(
       );
       const fixture = await (lifetimes ? open({ lifetimes }) : open());
       try {
-        return { byRecord: await run(fixture, await lifecycle(fixture)) };
+        return { byRecord: await run(fixture, await lifecycle(fixture), context) };
       } finally {
         await fixture.close();
       }

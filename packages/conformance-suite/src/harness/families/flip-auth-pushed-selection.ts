@@ -401,7 +401,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
-              if (callback === undefined && ((plan === undefined && pageTookNoDecision(decided.outcome)) || pageCannotCarry)) {
+              const undecided = callback === undefined && plan === undefined && !pageCannotCarry &&
+                (pageTookNoDecision(decided.outcome) || (decided.outcome.kind === "stuck" && (await owner.shownRefusal()) !== undefined));
+              if (callback === undefined && (undecided || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
                 const open = { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias };

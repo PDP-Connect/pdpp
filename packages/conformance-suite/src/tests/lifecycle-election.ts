@@ -12,6 +12,7 @@ import { reason } from "../report/verdict.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import type { WireObject } from "./lifecycle-case.ts";
 import { entry, leaveHistoryCurrent, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
+import { advanceErasureAbsent, fromAdvanceErasure, noAdvanceErasureFor } from "./lifecycle-absent-path.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { DAY } from "./held-data.ts";
 import {
@@ -69,7 +70,7 @@ const survivesRestore = lifecycleCase(
   "advance-election-survives-declared-restore-until-original-ending",
   "A durably acknowledged advance election survives a restore and takes effect at the grant's original ending.",
   "adapter-observed",
-  async (fixture, query) => {
+  fromAdvanceErasure(async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.read)) {
       return lifecycleControlGap(
         fixture,
@@ -121,7 +122,7 @@ const survivesRestore = lifecycleCase(
     // The restore left history behind the anchor, so the product issues nothing until the owner re-establishes it.
     await leaveHistoryCurrent(fixture);
     return (await processingArmVerdict(fixture)) ?? pass();
-  },
+  }),
   { restores: "database-only" }
 );
 
@@ -130,12 +131,16 @@ const becomesImmediate = lifecycleCase(
   "immediate-erasure-preserves-advance-election-and-cannot-be-postponed",
   "Immediate erasure activates the same advance election and later keep, delay, retry or fresh authorization cannot undo it.",
   "protocol-visible",
-  async (fixture, query) => {
-    const setup = await elect(fixture);
-    if (!("election" in setup)) {
-      return setup;
+  async (fixture, query, deployment) => {
+    // Core 1578 makes the advance choice optional. Without it the case still judges the immediate erasure and that nothing
+    // later undoes it; only the two rules about an earlier election on the same grant do not apply.
+    const noElection = advanceErasureAbsent(deployment);
+    const issued = await issueShortGrant(fixture);
+    if (!isShortGrant(issued)) {
+      return issued;
     }
-    if (!(setup.election.acknowledged && setup.election.instruction)) {
+    const election = noElection ? undefined : await fixture.ownerErase(issued.grant.grantId, "at-end");
+    if (!(noElection || (election?.acknowledged && election.instruction))) {
       return notRun(
         reason.fixture(
           "accepted-advance-election-with-identity",
@@ -143,8 +148,7 @@ const becomesImmediate = lifecycleCase(
         )
       );
     }
-    const { grant, deadline } = setup;
-    const elected = setup.election.instruction;
+    const { grant, deadline } = issued;
     if (!beforeEnding(deadline)) {
       return tooSlowForShortGrant();
     }
@@ -165,7 +169,11 @@ const becomesImmediate = lifecycleCase(
     const immediate = await decidingRun(() => fixture.ownerErase(grant.grantId, "now"));
     const responseReceivedAt = Date.now();
     if (!immediate.acknowledged) {
-      return fail("The owner could not make an existing advance instruction immediately effective.");
+      return fail(
+        noElection
+          ? "The owner's immediate erasure of an active grant was not acknowledged."
+          : "The owner could not make an existing advance instruction immediately effective."
+      );
     }
     const effectiveReply = await decidingRun(() => query(grant));
     if (effectiveReply.status !== 200 || !hasLifecycleAnswer(effectiveReply, grant)) {
@@ -175,16 +183,26 @@ const becomesImmediate = lifecycleCase(
     // The immediate ending is the instant the product answered. It must come before the original ending,
     // and it is the instant the instruction becomes effective.
     const effectiveAt = time(first.ended_at);
+    const recorded = object(first.erasure);
+    // With no earlier election the immediate request itself is the accepted instruction (Core 1612).
+    const elected = election?.instruction ?? { id: String(recorded.instruction_id ?? ""), acceptedAt: time(recorded.accepted_at) };
     if (
       !(
         recordedWithinRequest(effectiveAt, requestSentAt, responseReceivedAt) &&
-        effectiveAt > elected.acceptedAt &&
+        elected.id !== "" &&
+        (noElection
+          ? recordedWithinRequest(elected.acceptedAt, requestSentAt, responseReceivedAt)
+          : effectiveAt > elected.acceptedAt) &&
         effectiveAt < deadline &&
         matches(first, "revoked", "erase", effectiveAt) &&
         matchesInstruction(first, elected, effectiveAt)
       )
     ) {
-      return fail("Making the instruction effective changed its original identity or acceptance record.");
+      return fail(
+        noElection
+          ? "The immediate erasure did not end the grant with an instruction accepted and effective at the request."
+          : "Making the instruction effective changed its original identity or acceptance record."
+      );
     }
     // The unrelated grant is issued on another registered client, which has the ordinary grant lifetime: the expiry
     // client's lifetime is operator configuration fixed at its registration, so a grant on it ends with the short
@@ -208,7 +226,9 @@ const becomesImmediate = lifecycleCase(
       return inconclusive("The unrelated grant was not active before the later operations, so they cannot be judged on it.");
     }
     await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
-    await fixture.ownerErase(grant.grantId, "at-end");
+    if (!noElection) {
+      await fixture.ownerErase(grant.grantId, "at-end");
+    }
     await fixture.ownerErase(grant.grantId, "now");
     await waitPastEnding(deadline);
     // The answers after the later keep, retry and new grant decide the last verdict.
@@ -233,6 +253,13 @@ const becomesImmediate = lifecycleCase(
       )
     ) {
       return fail("A later operation changed an effective instruction or invalidated the unrelated new grant.");
+    }
+    if (noElection) {
+      const sameGrant = noAdvanceErasureFor(noElection, {
+        coreLine: 1578,
+        condition: "An immediate erasure request for the same grant",
+      });
+      return { ...pass(), byRecord: { "7.15-15": sameGrant, "7.15-16": sameGrant } };
     }
     return pass();
   }
@@ -278,7 +305,7 @@ const ownerEndingAppliesElection = lifecycleCase(
   "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
   "The owner's ordinary ending of a long-lived grant with deletion makes an earlier advance election effective at that ending: the grant reads revoked with erasure due, its token no longer reads, and the election's identifier and acceptance record are kept.",
   "protocol-visible",
-  async (fixture, query) => {
+  fromAdvanceErasure(async (fixture, query) => {
     const { read } = fixture;
     if (!(read && fixture.readObservation)) {
       return lifecycleControlGap(
@@ -409,7 +436,7 @@ const ownerEndingAppliesElection = lifecycleCase(
       : inconclusive(
           "Core text to settle: the owner's ending of the grant with deletion applied the election as an instruction with a different identifier or acceptance time than the one the election was accepted with, though every effect held (the grant is revoked, ended in the request, its read refused, erasure effective at the ending). Core 1576 requires the AS to \"retain the instruction identifier and original acceptance record\" for \"an immediate erasure request for the same grant\", and Core 1612 says \"a repeated request returns the existing instruction\"; neither names the owner's own ending with deletion."
         );
-  }
+  })
 );
 
 /** Two days: more than the 48-hour stop-use bound, so the set-back clock reads earlier than the grant's own issue. */
