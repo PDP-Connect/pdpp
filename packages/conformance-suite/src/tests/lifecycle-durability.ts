@@ -44,6 +44,7 @@ import {
   refreshExchange,
   restoreFromBackup,
   time,
+  endsWithWindow,
   windowClosed,
 } from "./lifecycle-case.ts";
 import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
@@ -139,7 +140,7 @@ async function closedSingleUse(
       `the first single-use access token lasts until ${iso(single.tokenExpiresAt)}, longer than a real wait of 30 minutes, and its lifetime is set by the server's own configuration`
     );
   }
-  await fixture.advanceTo(single.tokenExpiresAt + 1000);
+  await fixture.advanceTo((endsWithWindow(single) ? Math.max(single.expiresAt, single.tokenExpiresAt) : single.tokenExpiresAt) + 1000);
   return windowClosed(entry(await query(single), single), single, "permitted")
     ? single
     : notRun(

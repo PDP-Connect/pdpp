@@ -304,6 +304,8 @@ export interface CompanionAuthorization {
   read: (grantId: string, seen?: (reply: import("../http.ts").PdppResponse) => void) => Promise<"active" | "ended" | null>;
   /** Whether the credential that covers the grant is still active by the product's own introspection; null when it does not say. */
   credential?: (grantId: string, seen?: (answer: { readonly status: number; readonly body: unknown }) => void) => Promise<"active" | "ended" | null>;
+  /** Whether the product issued one and the same credential for both grants. */
+  sharesCredential?: (first: string, second: string) => boolean;
 }
 
 /**

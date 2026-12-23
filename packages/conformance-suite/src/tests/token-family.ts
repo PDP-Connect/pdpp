@@ -814,7 +814,7 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   }
   if (answer.error === undefined && family.companionAuthorization) {
     const shared = await sharedGrants(family, family.companionAuthorization);
-    if (shared.length > 1 && new Set(shared).size === shared.length) {
+    if (shared.length > 1) {
       return observed(
         "A request with two Core data-access details, approved by the owner",
         true,
@@ -5317,11 +5317,15 @@ const revocationAdvertised = defineCase(
   undefined
 );
 
-/** The grants one credential covers after the owner approved two details of one request. */
+/** The two separate grants one credential covers after the owner approved two details of one request; none when any part of that is not shown. */
 async function sharedGrants(family: TokenLifecycleFamily, companion: CompanionAuthorization): Promise<readonly string[]> {
   const approved = { detail: object(family.ordinaryDetail), approve: true };
   const outcomes = await companion.authorize([approved, approved]);
-  return (outcomes ?? []).flatMap(({ grantIds }) => grantIds);
+  const approvals = (outcomes ?? []).filter(({ decision, codeIssued, grantIds }) => decision === "approved" && codeIssued && grantIds.length === 1);
+  const [first, second] = approvals.flatMap(({ grantIds }) => grantIds);
+  return approvals.length === 2 && outcomes?.length === 2 && first !== undefined && second !== undefined && first !== second && companion.sharesCredential?.(first, second) === true
+    ? [first, second]
+    : [];
 }
 
 // Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
@@ -5354,7 +5358,7 @@ const sharedCredentialEnding = defineCase(
     }
     // The ending may take the bounded time Core gives it; the other grant and the credential must hold throughout.
     let [ended, kept, credential] = await states();
-    if (ended === "active" && kept === "active" && credential === "active") {
+    if (ended !== "ended" && kept !== "ended" && credential !== "ended") {
       await waitForCaseWallClock(REVOCATION_PROPAGATION.waitMs);
       [ended, kept, credential] = await states();
     }

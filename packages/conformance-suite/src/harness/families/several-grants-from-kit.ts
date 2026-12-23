@@ -133,6 +133,7 @@ export function severalGrantsFromKit(parts: {
       }
       return outcomes;
     },
+    sharesCredential: (first, second) => credentialOf.has(first) && credentialOf.get(first) === credentialOf.get(second),
     async end(grantId) {
       if (endGrant === undefined) return null;
       await endGrant(grantId, "keep");

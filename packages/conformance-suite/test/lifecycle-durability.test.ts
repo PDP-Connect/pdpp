@@ -1302,9 +1302,9 @@ it("a one-time grant that ends with its read window is closed only when it reads
   const at = (ms: number) => new Date(ms).toISOString();
   const T = Date.parse("2026-01-01T00:00:00Z");
   const answer = (read_state: string, ended?: number) => ({ assessed_at: at(T + 5000), held_data: "permitted", read_state, ...(ended !== undefined && { ended_at: at(ended) }) });
-  const together = { expiresAt: T + 400, tokenExpiresAt: T };
+  const together = { expiresAt: T + 1027, tokenExpiresAt: T };
   const longer = { expiresAt: T + 86_400_000, tokenExpiresAt: T };
-  assert.equal(windowClosed(answer("expired", T + 400), together, "permitted"), true);
+  assert.equal(windowClosed(answer("expired", T + 1027), together, "permitted"), true);
   assert.equal(windowClosed(answer("window_closed"), together, "permitted"), false);
   assert.equal(windowClosed(answer("expired", T - 60_000), together, "permitted"), false, "an ending at another time is another ending");
   assert.equal(windowClosed(answer("window_closed"), longer, "permitted"), true);
