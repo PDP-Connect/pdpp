@@ -11,6 +11,7 @@ import type { AuthorizationFamily } from "../src/harness/families/authorization.
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { answeredError } from "../src/tests/authorization-family-grants.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
 
@@ -71,4 +72,12 @@ test("AS-15a: a product that asks for a choice among several instances is not fa
   for (const id of ["AS-15a", "7.2-6"]) {
     assert.notEqual(found[id]?.outcome, "fail", id);
   }
+});
+
+test("the code of a refused owner approval is read as a string or from an error object", async () => {
+  const code = (status: number, body: unknown) => answeredError(new Response(JSON.stringify(body), { status }));
+  assert.equal(await code(409, { error: "stale_review" }), "stale_review");
+  assert.equal(await code(409, { error: { code: "stale_review", message: "The review changed." } }), "stale_review");
+  assert.equal(await code(409, { error: { message: "The review changed." } }), undefined);
+  assert.equal(await code(200, { error: { code: "stale_review" } }), undefined);
 });

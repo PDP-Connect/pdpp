@@ -674,7 +674,7 @@ function refusalPart(
 const JSON_APPROVAL_REFUSALS: ReadonlySet<string> = new Set(["access_denied", "stale_review"]);
 
 /** The `error` member of an answer's JSON body, for an approval the owner's call refused directly. */
-async function answeredError(response: Response): Promise<string | undefined> {
+export async function answeredError(response: Response): Promise<string | undefined> {
   if (response.status < 400 || isNonDecision(response.status)) {
     return undefined;
   }
@@ -684,7 +684,9 @@ async function answeredError(response: Response): Promise<string | undefined> {
       .json()
       .catch(() => undefined)
   ).error;
-  return typeof error === "string" ? error : undefined;
+  // The owner's own call is no OAuth endpoint: a product may answer it with its error object, which names the code inside.
+  const code = typeof error === "string" ? error : record(error).code;
+  return typeof code === "string" ? code : undefined;
 }
 
 /**
