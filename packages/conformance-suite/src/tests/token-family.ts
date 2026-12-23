@@ -2890,6 +2890,14 @@ const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure
 
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
+/** A device code presented again after its grant ended: a token contradicts the ending, a decoded OAuth error refuses it. */
+async function endedDeviceCodeDecision(redeem: () => Promise<{ readonly status: number; readonly body: unknown }>): Promise<Decision> {
+  const reply = await redeem().catch(() => undefined);
+  const body = object(reply?.body);
+  if (text(body.access_token) || text(body.refresh_token)) return "fail";
+  return reply?.status === 400 && typeof body.error === "string" ? "pass" : "undecided";
+}
+
 /**
  * The AS-44c paths (Core 2560, 1818) beyond the refresh exchange and the lifecycle answer, probed after the grant ended:
  * the grant's own authorization code presented again (the code exchange and re-delivery of a token already minted), a
@@ -2902,7 +2910,8 @@ async function endedGrantPathDecisions(
   as: OAuth,
   clientId: string,
   granted: { readonly id: string },
-  endedToken: string
+  endedToken: string,
+  deviceEnded?: Decision
 ): Promise<{ readonly decision: Decision; readonly failed: readonly string[]; readonly open: readonly string[] }> {
   const paths: [string, Decision][] = [];
   const redelivery = await as.redeemAgain().catch(() => undefined);
@@ -2929,7 +2938,7 @@ async function endedGrantPathDecisions(
       device = "pass";
     }
   }
-  paths.push(["device-code exchange", device]);
+  paths.push(["device-code exchange", deviceEnded ?? device]);
   let fanOut: Decision = "undecided";
   if (document) {
     fanOut = document.pdpp_package_disconnect_endpoint === undefined ? "pass" : "undecided";
@@ -2974,7 +2983,11 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
     : "undecided";
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const tokenOutcome: Decision = token.active === true ? "fail" : token.active === false ? "pass" : "undecided";
-  const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh);
+  // The device flow issues its own grant, so it is ended and its device code presented again.
+  const device = await family.deviceGrant?.([family.ordinaryDetail], family.client.id).catch(() => undefined);
+  if (device) await end(device.grantId, "keep");
+  const deviceEnded = device ? await endedDeviceCodeDecision(device.redeem) : undefined;
+  const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh, deviceEnded);
   const outcome = combines([refreshOutcome, lifecycleOutcome, tokenOutcome, others.decision]);
   const source = "Issuance, introspection and assessment paths after the owner ended the grant";
   if (outcome === "undecided") {
@@ -3028,7 +3041,13 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
     : "undecided";
-  const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh);
+  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id).catch(() => undefined) : undefined;
+  let deviceEnded: Decision | undefined;
+  if (device?.expiresInSeconds !== undefined && device.expiresInSeconds <= 90) {
+    await waitPastEnding(Date.now() + (device.expiresInSeconds + 1) * 1000);
+    deviceEnded = await endedDeviceCodeDecision(device.redeem);
+  }
+  const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh, deviceEnded);
   const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome, others.decision]);
   const source = "Issuance, introspection and assessment paths after the grant's expiry";
   if (outcome === "undecided") {

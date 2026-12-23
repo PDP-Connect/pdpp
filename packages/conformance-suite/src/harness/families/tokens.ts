@@ -373,6 +373,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
   readonly authorizationEntry?: "direct";
   /**
+   * A grant issued through the product's device flow, its device code already exchanged once: `redeem` exchanges the same
+   * code again. Absent when the kit names no device authorization request.
+   */
+  readonly deviceGrant?: (details: readonly unknown[], clientId: string) => Promise<
+    | { readonly grantId: string; readonly expiresInSeconds?: number; readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }> }
+    | undefined
+  >;
+  /**
    * The target's own client entry for an authorization request, when it serves none at the advertised
    * `authorization_endpoint` (a target whose request is a JSON POST, with no pushed endpoint). The suite sends the
    * client's request through it only for the first answer to a refused request; the answer is the target's own.

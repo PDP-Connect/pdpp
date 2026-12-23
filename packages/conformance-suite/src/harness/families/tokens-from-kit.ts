@@ -11,13 +11,13 @@ import type { RevocationInterruption } from "./revocation-interruption.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
-import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request } from "../http.ts";
 import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import { productSourceId } from "../journey/api-approval.ts";
-import { heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { declaredEndpoint } from "../kit/route-template.ts";
+import { baseValues, heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { CompanionAuthorization } from "./authorization.ts";
@@ -153,6 +153,36 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       request: { method: "POST", url: authorizationUrl },
     });
   };
+  /** The device flow as the client and the owner play it: request, the owner's approval on the product's pages, exchange. */
+  const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string) => {
+    const route = run.parameters.routes?.deviceAuthorization;
+    if (!route) return undefined;
+    const { returned } = await callRoute(
+      route,
+      { ...baseValues(run), clientId, authorizationDetails: JSON.stringify(details) },
+      routeContext(run)
+    );
+    const { deviceCode, verificationUri } = returned;
+    if (typeof deviceCode !== "string" || typeof verificationUri !== "string") return undefined;
+    await approve(verificationUri);
+    const metadata = await request(`${run.bases.as}/.well-known/oauth-authorization-server`, run.bases.as ?? "");
+    const endpoint = (metadata.json as { token_endpoint?: unknown } | undefined)?.token_endpoint;
+    if (typeof endpoint !== "string") return undefined;
+    const redeem = async () => {
+      const reply = await request(endpoint, "", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: clientId, device_code: deviceCode }).toString(),
+      });
+      return { status: reply.status, body: reply.json };
+    };
+    const first = await redeem();
+    const grantId = (first.body as { grant_id?: unknown } | undefined)?.grant_id;
+    const lifetime = (first.body as { expires_in?: unknown } | undefined)?.expires_in;
+    return first.status === 200 && typeof grantId === "string"
+      ? { grantId, redeem, ...(typeof lifetime === "number" && { expiresInSeconds: lifetime }) }
+      : undefined;
+  };
   const detailOf = (stream: Readonly<Record<string, unknown>>) => ({
     type: DATA_ACCESS,
     // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
@@ -168,6 +198,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(parts.run?.parameters.routes?.deviceAuthorization && { deviceGrant: (details: readonly unknown[], clientId: string) => deviceGrant(parts.run as KitRun, details, clientId) }),
     ...((parts.endGrant || parts.interruption) && {
       controls: {
         ...(parts.endGrant && { endGrant: parts.endGrant }),

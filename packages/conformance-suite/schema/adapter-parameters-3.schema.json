@@ -2428,6 +2428,13 @@
             }
           ]
         },
+        "deviceAuthorization": {
+          "description": "The client's device authorization request (RFC 8628) for a grant: `{clientId}`, `{authorizationDetails}` (JSON text) and `{as}`, `{rs}` may be used. Returns the device code and the address the owner opens.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["none"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
         "reviewRead": {
           "allOf": [
             {
@@ -4532,7 +4539,9 @@
               "instructionId",
               "instructionAcceptedAt",
               "attemptId",
-              "pollingCode"
+              "pollingCode",
+              "deviceCode",
+              "verificationUri"
             ]
           },
           "additionalProperties": {

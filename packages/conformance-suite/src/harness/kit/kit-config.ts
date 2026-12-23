@@ -88,6 +88,7 @@ export const KIT_ROUTE_NAMES = [
   "authorizeRequest",
   "pushedRequest",
   "reviewRead",
+  "deviceAuthorization",
   "reviewDecision",
   "recoveryRequest",
   "recoveryReview",
