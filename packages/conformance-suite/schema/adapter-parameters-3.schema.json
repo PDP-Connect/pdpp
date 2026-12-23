@@ -732,6 +732,9 @@
         },
         "partial-update": {
           "$ref": "#/$defs/absentCapability"
+        },
+        "browser-cross-origin": {
+          "$ref": "#/$defs/absentCapability"
         }
       }
     },

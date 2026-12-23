@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { redactCredentials } from "../harness/adapter.ts";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenInstanceIds, frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
@@ -53,6 +54,42 @@ function readOperatorFixture({ adapter }: CaseContext) {
 }
 
 const observeCollectionFixture = shareObservation(readOperatorFixture);
+
+/** Core 2494 binds a deployment that supports browser cross-origin clients: the kit says none, and a preflight agrees. */
+async function noBrowserClients(baseUrl: string, endpoint: string, stated: string): Promise<CaseVerdict> {
+  const preflight = await request(baseUrl, endpoint, {
+    method: "OPTIONS",
+    headers: {
+      origin: "http://127.0.0.1:1",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization, pdpp-version",
+    },
+  });
+  if (isNonDecision(preflight.status)) {
+    return inconclusive("A decided answer to a cross-origin preflight.", [preflight.evidence]);
+  }
+  const allowed = preflight.headers.get("access-control-allow-origin");
+  if (allowed !== null) {
+    return notRun(
+      reason.fixture(
+        "browser-origin-and-stream",
+        "The kit states no browser cross-origin client, but a preflight was given an allowed origin. Requires an opted-in browser origin."
+      ),
+      [preflight.evidence]
+    );
+  }
+  return notApplicable(
+    "Core line 2494: the deployment supports no browser cross-origin client.",
+    {
+      condition: { coreLine: 2494, condition: "A deployment supporting browser cross-origin clients" },
+      evidence: [
+        { source: "absentCapabilities.browser-cross-origin", observation: redactCredentials(stated) },
+        { source: "Cross-origin preflight of a record list", observation: `HTTP ${preflight.status} with no access-control-allow-origin.` },
+      ],
+    },
+    [preflight.evidence]
+  );
+}
 
 function operatorCase(
   requirementId: string,
@@ -1280,6 +1317,10 @@ export const OPERATOR_HTTP_CASES = [
       const target = loopback(adapter.baseUrl);
       const origin = loopback(browser?.origin);
       const [stream] = streams;
+      const absent = adapter.applicability?.absentCapabilities?.["browser-cross-origin"]?.source.trim();
+      if (!browser && absent && stream) {
+        return await noBrowserClients(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), absent);
+      }
       if (
         !(browser && target && origin && browser.origin === origin.origin && origin.origin !== target.origin && stream)
       ) {

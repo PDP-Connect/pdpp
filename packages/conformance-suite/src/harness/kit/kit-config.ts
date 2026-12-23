@@ -108,7 +108,7 @@ export type KitActorName = (typeof KIT_ACTOR_NAMES)[number];
 /** The actors whose credential the suite may mint through `ownerTokenMint` and probe before use (rule K-e). */
 const MINTABLE_ACTORS: ReadonlySet<string> = new Set(["ownerNarrow", "ownerForeign"]);
 
-export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "advance-erasure" | "provider-native-source" | "partial-update";
+export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "advance-erasure" | "provider-native-source" | "partial-update" | "browser-cross-origin";
 
 export interface KitIdentity {
   /** A `${NAME}` reference to a bearer the suite sends, or `"mint"` for an owner-scope actor the suite mints. */
