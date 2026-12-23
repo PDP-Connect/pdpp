@@ -50,6 +50,12 @@ function accessModeOf(words: string | undefined, declared?: AccessModeWords): "c
   return undefined;
 }
 
+/** True when the page's words for the end of access start with words the kit's `noExpiryWords` gives for "no end date". */
+export function saysNoExpiry(words: string, declared: readonly string[] = []): boolean {
+  const said = words.trim().toLowerCase();
+  return declared.some((start) => said.startsWith(start.trim().toLowerCase()));
+}
+
 export function displayedAccessModeOf(
   region: CapturedRegion | undefined,
   declared?: AccessModeWords
@@ -272,8 +278,10 @@ export async function readOpenReview(
   const expiry = get("expiresAt");
   const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
   // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
+  // So are words the kit names as "no end date", on the region itself.
+  const noExpiry = expiry !== undefined && saysNoExpiry(expiry, run.parameters.noExpiryWords);
   const expiresAt =
-    regions?.expiresAt?.found === false && settled
+    noExpiry || (regions?.expiresAt?.found === false && settled)
       ? null
       : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
         ? expiry

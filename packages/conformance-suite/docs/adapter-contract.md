@@ -760,7 +760,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `wall-clock-offset` `--arg <seconds>` | stopped | set the wall clock the product reads at every later start of this instance, as a whole number of seconds from the machine's (a negative number sets it back; `0` sets it right); the verb is not offered without the means to shift a process's clock | none |
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
 | `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
-| `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen. A product that keeps the endings of one action in one transaction has undone the earlier one: after reading the store, answer `"precedingGrantId":null,"together":true` |
 | `outbound-mark` | running | in an instance started with `traceConnects`: the position, as a whole number, that the trace of the server's outbound connections has now | the number |
 | `outbound-since` `--arg <n>` | running | the internet connections (not local sockets) the server's process opened after position `n` of that trace | `[{"family":"inet"\|"inet6","address","port"}]` |
 | `pending-action-write-arm` | running | make the next open of the file the product records an owner action taken while its history is unavailable in fail once with an I/O error, from outside the product | none |
@@ -1151,6 +1151,10 @@ The `accessMode` capture of the `show` task holds the words that tell the owner 
 knows "Ongoing access" and "One-time access". If your page says it another way, give how the wording of each mode starts in
 `accessModeWords` (for example `{"continuous": ["Until you remove it"]}`). Words that fit both modes state neither, so a page
 that says the same for both has not shown the mode.
+
+The `expiresAt` capture of the `show` task holds the words that tell the owner when access ends. A page that draws nothing there
+shows no end date. If your page says so in words, give how that wording starts in `noExpiryWords` (for example
+`["Until you remove it"]`).
 
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
 what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`

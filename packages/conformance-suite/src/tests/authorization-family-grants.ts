@@ -3846,9 +3846,11 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     // A review whose surface states no client identifier cannot differ from the artifact in it; the page's client name is compared.
     const unstatedClient = output?.clientId === undefined;
+    // Nor can one whose expiry nothing read (`null` is a review read to state no end date): it lacks an input.
+    const unreadExpiry = !!output && output.expiresAt === undefined && (artifact?.expiresAt !== undefined || retained?.expiresAt !== undefined);
     const members = (terms: NonNullable<typeof output>, boundTo?: NonNullable<typeof output>): Record<string, unknown> => {
-      const { clientId: _client, ...rest } = decisionMembers(terms, boundTo);
-      return unstatedClient ? rest : { clientId: _client, ...rest };
+      const { clientId, expiresAt, ...rest } = decisionMembers(terms, boundTo);
+      return { ...rest, ...(!unstatedClient && { clientId }), ...(!unreadExpiry && { expiresAt }) };
     };
     const exactlyBound = [
       // A review read from the owner's page shows a client name, not its identifier: an identifier the surface did not
@@ -3856,6 +3858,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       unstatedClient
         ? lacks("The client identifier the final review states")
         : fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
+      ...(unreadExpiry ? [lacks("When access ends, as the final review states it")] : []),
       fromArtifact(
         `the final review equals the approval artifact in the members Core 1411 lists and the bound display text${
           output && artifact ? differingMembers(members(output, artifact), members(artifact)) : ""

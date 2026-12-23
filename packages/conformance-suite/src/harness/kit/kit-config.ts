@@ -255,6 +255,8 @@ export interface KitParameters {
   readonly requesterWords?: readonly string[];
   /** How the owner pages' wording for each access mode starts, when it is not "Ongoing access" or "One-time access". */
   readonly accessModeWords?: AccessModeWords;
+  /** How the wording of the owner pages' `expiresAt` region starts when the access has no end date. */
+  readonly noExpiryWords?: readonly string[];
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
   /**

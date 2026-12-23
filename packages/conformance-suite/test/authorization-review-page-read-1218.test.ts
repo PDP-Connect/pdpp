@@ -311,6 +311,15 @@ describe("the owner's review read for a product that plays the decision on its p
       (stated.parameters.routes as { reviewRead: { returns: Record<string, string> } }).reviewRead.returns.expiresAt = "$.review.expires_at";
       const withRoute = await authorizationFamilyFromKit({ journey: drawn.journey, metadataUrl: `${live.origin}/m`, run: stated }).review?.(`${live.origin}/review/s-1`);
       assert.equal(withRoute?.shown?.expiresAt, EXPIRES);
+      // Words the kit names as "no end date" state that there is none; a dated end is not read as one.
+      const worded = kitRun(live.origin);
+      Object.assign(worded.parameters, { noExpiryWords: ["Until you remove it"] });
+      const expiryOf = async (text: string) => {
+        const { journey } = journeyOn(live.origin, PAGE, { expiresAt: { found: true, text } });
+        return (await authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: worded }).review?.(`${live.origin}/review/s-1`))?.shown?.expiresAt;
+      };
+      assert.equal(await expiryOf("Until you remove it."), null);
+      assert.equal(await expiryOf("Until 30 Jun 2026."), undefined);
     } finally {
       await live.close();
     }
