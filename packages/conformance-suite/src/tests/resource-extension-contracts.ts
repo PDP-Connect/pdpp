@@ -499,7 +499,8 @@ async function companionSearches(family: ResourcesFamily, seen: Observation, tok
   const announced = object(object(metadata.json).capabilities);
   return await Promise.all(
     COMPANION_SEARCHES.map(async ({ member, path }) => {
-      const reply = await seen.get(family, path, { token, query: { q } });
+      // The version of a companion operation is its own document's matter, and a server without it may answer a bare 404.
+      const reply = await seen.get(family, path, { token, query: { q }, observeVersion: true });
       return {
         member,
         reply,
