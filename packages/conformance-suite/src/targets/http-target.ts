@@ -1578,6 +1578,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     return fresh ? await fresh() : kit && reference !== undefined ? secretOf(reference, kit.secrets) : this.config.ownerToken;
   }
 
+  /** A kit whose `instance.kind` is `throwaway` runs on a server the launcher started for this run, which holds only the suite's records. */
+  get multiInstanceOwnerNamespaceDisposable(): boolean {
+    return this.config.kit?.parameters.instance?.kind === "throwaway";
+  }
+
   get advertisedIssuer(): string | undefined {
     return this.config.kit?.bases.as?.replace(/\/+$/u, "");
   }

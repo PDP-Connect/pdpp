@@ -191,6 +191,8 @@ export interface KitParameters {
    */
   readonly identityClients?: readonly KitIdentityClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
+  /** What the run's server is: `throwaway` when the launcher starts it for the run and deletes it afterwards. */
+  readonly instance?: { readonly kind?: string };
   /** `"single"`: the product serves exactly one owner per server, so a second owner is a second server the launcher starts. */
   readonly ownerSubjects?: "single";
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
