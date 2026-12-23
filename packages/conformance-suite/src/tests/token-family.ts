@@ -551,6 +551,7 @@ function combines(decisions: readonly Decision[]): Decision {
 
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
 const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
+  "AS-26": ["POST lifecycle endpoint", "Token introspection"],
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
@@ -5340,7 +5341,13 @@ const sharedCredentialEnding = defineCase(
     if (first === undefined || second === undefined) {
       return unresolved(source, "Two approved details that yielded two grants under one credential");
     }
-    const states = () => Promise.all([companion.read(first), companion.read(second), companion.credential?.(second)]);
+    const { capture } = family;
+    const states = () =>
+      Promise.all([
+        companion.read(first, (reply) => capture.response("POST lifecycle endpoint", reply)),
+        companion.read(second, (reply) => capture.response("POST lifecycle endpoint", reply)),
+        companion.credential?.(second, (answer) => capture.introspection(answer)),
+      ]);
     const before = await states();
     if (before.some((state) => state !== "active") || !(await companion.end(first))) {
       return unresolved(source, "Two active grants, an active credential that covers both, and the owner's ending of one");

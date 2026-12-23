@@ -138,20 +138,22 @@ export function severalGrantsFromKit(parts: {
       await endGrant(grantId, "keep");
       return true;
     },
-    async read(grantId) {
+    async read(grantId, seen) {
       const token = credentialOf.get(grantId);
       const endpoint = text(object(journey.metadataObservation().json).pdpp_grant_lifecycle_endpoint);
       if (token === undefined || endpoint === undefined) return null;
       const answer = await post(endpoint, { client_id: journey.client().id, grant_id: grantId, token });
+      seen?.(answer);
       const entry = rows(object(answer.json).grants).find(({ grant_id: named }) => named === grantId);
       if (answer.status !== 200 || entry === undefined) return null;
       if (entry.read_state === "active") return "active";
       return entry.read_state === "revoked" || entry.read_state === "expired" ? "ended" : null;
     },
     ...(introspect && {
-      credential: async (grantId: string) => {
+      credential: async (grantId, seen) => {
         const token = credentialOf.get(grantId);
         const answer = token === undefined ? undefined : await introspect(token);
+        if (answer) seen?.(answer);
         const active = answer?.status === 200 ? object(answer.body).active : undefined;
         if (typeof active !== "boolean") return null;
         return active ? "active" : "ended";

@@ -300,10 +300,10 @@ export interface CompanionAuthorization {
   ) => Promise<readonly CompanionDetailOutcome[] | null>;
   /** End only the selected grant with its lifecycle control; null/false is not evidence that it ended. */
   end: (grantId: string) => Promise<boolean | null>;
-  /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. */
-  read: (grantId: string) => Promise<"active" | "ended" | null>;
+  /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. `seen` gets the reply it rests on. */
+  read: (grantId: string, seen?: (reply: import("../http.ts").PdppResponse) => void) => Promise<"active" | "ended" | null>;
   /** Whether the credential that covers the grant is still active by the product's own introspection; null when it does not say. */
-  credential?: (grantId: string) => Promise<"active" | "ended" | null>;
+  credential?: (grantId: string, seen?: (answer: { readonly status: number; readonly body: unknown }) => void) => Promise<"active" | "ended" | null>;
 }
 
 /**
