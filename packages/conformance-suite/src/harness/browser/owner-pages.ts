@@ -339,8 +339,11 @@ const OPEN_MS = 90_000;
 const OPEN_RETRIES = 3;
 /** How long a pressed control gets to do something before it is pressed once more. */
 const OPEN_QUIET_MS = 12_000;
-/** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
-const OPTIONAL_MS = 1_500;
+/**
+ * How long a control the kit marks `if-offered` is given to appear before it counts as not offered. It counts from when the
+ * page last changed as far as the owner can tell, not for each control: a page that lacks four of them costs this once.
+ */
+export const OPTIONAL_MS = 1_500;
 /**
  * How long a region is looked for once the page has been waited for (an earlier region of the same task was read, or the task's
  * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
@@ -480,6 +483,9 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   }
 }
 
+/** When the page last changed as far as a task's commands can tell: the task began, a control appeared or one was pressed. */
+interface PageChange { at: number }
+
 type DecisionWitness = string | { readonly url: string; readonly documentEpoch: number };
 
 async function runCommand(
@@ -490,7 +496,8 @@ async function runCommand(
   captured: Record<string, CapturedRegion>,
   settled = false,
   beforeClick?: () => Promise<DecisionWitness>,
-  refusalNotice?: string
+  refusalNotice?: string,
+  change: PageChange = { at: Date.now() }
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -540,6 +547,7 @@ async function runCommand(
         // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
         page.pressing();
         await page.evaluate(`${controlFound}.click()`);
+        change.at = Date.now();
         lastPress = Date.now();
       }
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -549,22 +557,26 @@ async function runCommand(
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
   const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
-  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : CONTROL_WAIT_MS;
+  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? change.at + OPTIONAL_MS - Date.now() : CONTROL_WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
   let refusedAt: number | undefined;
+  let waited = false;
   while (!(await exists())) {
     const refused = refusalNotice !== undefined && (await page.evaluate<boolean>(`${finder("css", refusalNotice)} !== null`));
     refusedAt = refused ? (refusedAt ?? Date.now()) : undefined;
     if (refusedAt !== undefined && !optional && Date.now() - refusedAt > REFUSED_MS) {
       throw new SuiteStepError("The page shows a refusal in place of the declared control.", ` Selector: ${selector}.`);
     }
-    if (Date.now() > deadline) {
+    if (Date.now() >= deadline) {
       if (optional) return;
       throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
+    waited = true;
   }
+  // The control was not there at first, so the page has only just drawn it: what it draws next gets the time again.
+  if (waited) change.at = Date.now();
   if (action === "text") {
     const control = await page.evaluate<{ type: string; min: string; max: string }>(
       `(() => { const el = ${find}; return { type: el instanceof HTMLInputElement ? el.type : "", min: el.min ?? "", max: el.max ?? "" }; })()`
@@ -591,6 +603,7 @@ async function runCommand(
         if (setter) setter.call(el, ${JSON.stringify(value)}); else el.value = ${JSON.stringify(value)};
         el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`
     );
+    change.at = Date.now();
   } else if (action === "check" || action === "uncheck") {
     const wanted = action === "check";
     const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
@@ -602,6 +615,7 @@ async function runCommand(
         throw new SuiteStepError(`The page keeps the declared control ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`, ` Selector: ${selector}.`);
       }
       await page.evaluate(`${find}.click()`);
+      change.at = Date.now();
       const after = await page.evaluate<boolean>(`${find}.checked === true`);
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
@@ -609,6 +623,7 @@ async function runCommand(
     if (!beforeClick) {
       page.pressing();
       await page.evaluate(`${find}.click()`);
+      change.at = Date.now();
       return;
     }
     const witnessed = await beforeClick();
@@ -649,6 +664,7 @@ export async function runCommands(
   let settled = false;
   // A task whose commands press nothing the page notes (`open`) is measured from its own start.
   page.pressing();
+  const change: PageChange = { at: Date.now() };
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
     throw new SuiteStepError("No required final approval click is declared for this decision task.");
@@ -667,7 +683,7 @@ export async function runCommands(
       );
     }
     const startedAt = Date.now();
-    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice);
+    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice, change);
     if (final >= 0 && index < final) assertPending();
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;

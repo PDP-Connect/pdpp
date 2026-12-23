@@ -1127,7 +1127,8 @@ text. A `text` into a date or date-time control is the instant the case chose, w
 control would change (a time of day in a date control) or its own bounds refuse stops the task. `["check", by, selector]` and
 `["uncheck", by, selector]` put a checkbox in the stated state and press it only when it is in the other state; a
 disabled control that would have to change stops the task, and on `click` too, a fourth member `"if-offered"` leaves the command out when the
-page has no such control. `["each", list, name, commands]` repeats `commands` once for each item of a list the case
+page has no such control. Such a control
+gets 1.5 seconds from the last change of the page (the task began, a control appeared, or one was pressed). `["each", list, name, commands]` repeats `commands` once for each item of a list the case
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. An `approve` task may repeat over
