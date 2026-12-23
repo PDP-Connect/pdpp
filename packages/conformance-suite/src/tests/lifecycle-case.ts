@@ -370,6 +370,11 @@ export function lifecycleCase(
    */
   options?: {
     readonly restores?: RestorePath;
+    /**
+     * The declared absence of the optional feature the whole case is about. It is asked before the restore path: a rule
+     * for a feature the deployment does not have does not apply, whichever restore path it detects.
+     */
+    readonly optional?: (deployment: LifecycleDeployment) => CaseVerdict | undefined;
     /** This scenario registers verified repair with the shared case runner. */
     readonly verifiedHandback?: true;
     readonly lifetimes?: DeploymentLifetimes;
@@ -388,6 +393,10 @@ export function lifecycleCase(
   }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
+    const absent = options?.optional?.(deployment);
+    if (absent) {
+      return absent;
+    }
     const undetected = options?.restores && restorePathGate(deployment, options.restores);
     if (undetected) {
       return undetected;

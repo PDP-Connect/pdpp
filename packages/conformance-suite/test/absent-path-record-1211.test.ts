@@ -376,3 +376,29 @@ test("the second-instance probe never writes over a record the first instance ho
     server.close();
   }
 });
+
+test("a verdict a case gives one record decides that record, also in a case that judges its other records as a whole", () => {
+  const caseId = "AS-42/P6-advance-election-effective-at-expiry";
+  const own = (result: Partial<CaseResult>) =>
+    legacyAssertionResults(plan, [{ caseId, assertion: "x", evidence: [], ...result } as never]).find((row) => row.caseId === `${caseId}@P6-3`);
+  const absent = {
+    outcome: "not-applicable",
+    detail: "absent",
+    applicability: { condition: { coreLine: 2672, condition: "the owner elected deletion in advance" }, evidence: [...evidence] },
+  };
+  const whole = {
+    outcome: "not-applicable",
+    detail: "absent",
+    applicability: {
+      condition: { coreLine: 1578, condition: "The AS MAY let the owner elect deletion before a grant ends" },
+      evidence: [...evidence],
+      recordEvidenceGap: "gap",
+      declaredAbsentPath: { path: "advance", discovery, refusal },
+    },
+  };
+  const decided = own({ ...whole, byRecord: { "P6-3": absent } } as never);
+  assert.ok(decided?.outcome === "not-applicable");
+  assert.equal(decided.absentPath, undefined);
+  const wholeCase = own(whole as never);
+  assert.ok(wholeCase?.outcome === "not-applicable" && wholeCase.absentPath, "with no verdict of its own the record takes the case's");
+});

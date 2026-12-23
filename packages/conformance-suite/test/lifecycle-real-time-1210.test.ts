@@ -186,3 +186,13 @@ it("lifecycle-compaction declared absent leaves the terminal-record case judged 
   const result = await runWithWireEdit(find("terminal-record-omits-deleted-source-value"), declared(lifecycleTarget(), capabilities), unchanged);
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
+
+it("a restore of an advance choice asks for the choice first, whatever restore path is declared (Core 1578 before 1814)", async () => {
+  const target = declared(lifecycleTarget(), NO_ADVANCE);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  const undetected = { ...target, lifecycleDeployment: { ...deployment, detectedRestorePaths: [] } };
+  const result = await runWithWireEdit(find("advance-election-survives-declared-restore-until-original-ending"), undetected, unchanged);
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.equal(result.applicability?.condition?.coreLine, 1578);
+});

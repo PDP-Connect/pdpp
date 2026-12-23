@@ -123,7 +123,7 @@ const survivesRestore = lifecycleCase(
     await leaveHistoryCurrent(fixture);
     return (await processingArmVerdict(fixture)) ?? pass();
   }),
-  { restores: "database-only" }
+  { restores: "database-only", optional: advanceErasureAbsent }
 );
 
 const becomesImmediate = lifecycleCase(
