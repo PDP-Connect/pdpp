@@ -32,7 +32,7 @@ import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { advertisedIssuerOf } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
-import { observedClientFreshnessAbsence } from "./resource-metadata.ts";
+import { GRANULARITY_ADVERTISED, observedClientFreshnessAbsence } from "./resource-metadata.ts";
 import { adjudicateRetainedProjection } from "./retained-projection.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
@@ -766,7 +766,17 @@ function collectionFreshnessCase(
           ),
     observeCollectionFixture
   );
-  return whenFreshnessAttached(slug === "freshness-capability-is-discoverable" ? GRANULARITY_ATTACH : RS_25_ATTACH, own);
+  if (slug !== "freshness-capability-is-discoverable") {
+    return whenFreshnessAttached(RS_25_ATTACH, own);
+  }
+  // The declaration does not depend on a collection: without collection captures the ordinary client reads decide it.
+  return whenFreshnessAttached(GRANULARITY_ATTACH, {
+    ...own,
+    async run(context) {
+      const fixture = await observeCollectionFixture(context);
+      return fixture?.freshness ? own.run(context) : GRANULARITY_ADVERTISED.run(context);
+    },
+  });
 }
 
 function collectionInventory({ instances }: CollectionFreshness): readonly string[] | undefined {
