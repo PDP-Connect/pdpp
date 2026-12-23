@@ -6,7 +6,9 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   body,
@@ -136,6 +138,26 @@ const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
  * admit each of them. The product's own interval is long (an hour for one reference product), so the case asks the
  * deployment for an access token that lives past the wait (QUOTA_TOKEN_SECONDS) and is the longest wait of the suite.
  */
+/** Core 1739 binds the quota duty where the AS limits the operation. An AS that admitted every query of a long burst limits none. */
+function whenQueriesNotLimited(admitted: readonly PdppResponse[]): AssertionOutcome {
+  const { trigger } = requirementRecord("7.21-21b");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("7.21-21b no longer conditions on a limited operation.");
+  }
+  const cited = [admitted[0], admitted.at(-1)].filter((reply) => reply !== undefined);
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: "Lifecycle queries of one grant by one client, sent one after another",
+        observation: `All ${admitted.length} queries were answered with the grant's status and none with HTTP 429: the AS does not rate-limit the operation (measured).`,
+      },
+    ],
+    exchanges: cited.map((reply) => reply.evidence),
+  };
+}
+
 async function quotaWithoutControl(input: {
   readonly fixture: OwnerHistoryFixture;
   readonly query: Query;
@@ -159,6 +181,9 @@ async function quotaWithoutControl(input: {
     } else {
       aAdmitted.push(reply);
     }
+  }
+  if (!aLimited && aAdmitted.every((reply) => status(reply, a.grantId, "active", "permitted"))) {
+    return { "7.21-21b": whenQueriesNotLimited(aAdmitted) };
   }
   const limitedAt = fixture.now();
   const interval = aLimited ? advertisedInterval(aLimited, start) : Number.NaN;
