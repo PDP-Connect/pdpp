@@ -104,7 +104,7 @@ import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
 import type { ResourceControls, ResourceGrant, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import type { IntrospectedIssuance } from "../harness/separated-introspection.ts";
-import { kitResourceControls } from "../harness/seed/record-writes.ts";
+import { kitResourceControls, seededRecordsOf } from "../harness/seed/record-writes.ts";
 import type { Evidence } from "../report/result.ts";
 import { observeBoundTopology } from "../harness/kit/topology-evidence.ts";
 import { type ApplicabilityDeclarations, validTopologyEvidence } from "../requirements/applicability.ts";
@@ -1353,7 +1353,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         run: kit,
         session,
         originals: cast.originals,
-        removedByCases: [{ stream: streams.primary, id: records.deletable, instanceId: instances.first }],
+        // The owner-delete case (8.L2345c) removes the shared record of the first instance and one record of the other stream.
+        removedByCases: [
+          { stream: streams.primary, id: records.deletable, instanceId: instances.first },
+          { stream: streams.primary, id: records.shared, instanceId: instances.first },
+          ...seededRecordsOf(cast.originals, streams.unrelated),
+        ],
         addedByCases: [{ stream: streams.primary, id: SOURCE_SENTINEL_RECORD, instanceId: instances.first }],
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });

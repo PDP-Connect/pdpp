@@ -72,6 +72,14 @@ export interface KitResourceControls {
 
 const recordKey = (instance: string, stream: string, id: string) => `${instance}\u0000${stream}\u0000${id}`;
 
+/** Each record of one stream the seed stored, by its key in `originals`. */
+export function seededRecordsOf(originals: ReadonlyMap<string, unknown>, stream: string): { stream: string; id: string; instanceId: string }[] {
+  return [...originals.keys()].flatMap((key) => {
+    const [instanceId = "", held, id = ""] = key.split("\u0000");
+    return held === stream ? [{ stream, id, instanceId }] : [];
+  });
+}
+
 export function kitResourceControls(options: {
   readonly freshOwnerReader?: () => Promise<string>;
   readonly queryBase: string;
