@@ -61,6 +61,8 @@ export interface OwnerPageChoice {
 export interface InstancePick {
   readonly stream: string;
   readonly instance: string;
+  /** The kit's own name for the connection (`connectionAliases`), where the product serves its rows under another handle. */
+  readonly named?: string;
 }
 
 /** The name the suite gives the client app it registers for itself. */
@@ -69,7 +71,7 @@ const SUITE_CLIENT_NAME = "Conformance suite client";
 export function instancePickLists(picks: readonly InstancePick[] | undefined): PageLists {
   if (!picks || picks.length === 0) return {};
   return {
-    "decision.pickInstances": picks.map(({ stream, instance }) => ({ stream, instance })),
+    "decision.pickInstances": picks.map(({ stream, instance, named }) => ({ stream, instance: named ?? instance })),
     "decision.afterPicks": [{ picked: String(picks.length) }],
   };
 }

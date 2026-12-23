@@ -59,7 +59,7 @@ import { severalGrantsFromKit } from "../harness/families/several-grants-from-ki
 import { ownerSetsExpiry, shortGrantEnding, suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
-import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { AuthorizationJourney, type InstancePick } from "../harness/journey/authorization-journey.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
@@ -497,7 +497,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (!requiredFields) return {};
       const selection = [{ name: streams.primary, fields: [...new Set([...requiredFields, "id", "title"])], instanceIds: [instances.first] }];
       requireHeld(fixture.storedInstances, selection);
-      const instancePicks = unnamedInstancePicks(selection, fixture);
+      const instancePicks = unnamedInstancePicks(kit, selection, fixture);
       const primary = { logicalSource: fixture.sourceId, sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, ...(fixture.firstInstanceAlias !== undefined && { storedAlias: fixture.firstInstanceAlias }), requiredFields };
       const grantPrimary = (client?: { readonly id: string; readonly redirectUri: string }) =>
         journey.grant(selection, { sourceId: fixture.sourceId, ...(instancePicks && { instancePicks }), ...(client && { client }) });
@@ -906,7 +906,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         }
         requireHeld(seeded.fixture.storedInstances, selection);
         this.journey ??= AuthorizationJourney.open(kit);
-        const instancePicks = unnamedInstancePicks(selection, seeded.fixture);
+        const instancePicks = unnamedInstancePicks(kit, selection, seeded.fixture);
         return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId, ...(instancePicks && { instancePicks }) });
       };
       const grantFromPreset: NonNullable<ResourceKitParts["grantFromPreset"]> = async (preset) => {
@@ -916,7 +916,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(kit);
         // A preset names no connected account, so a product with several asks which to share: the cast's first instance.
         const { cast } = seeded.fixture;
-        const instancePicks = (seeded.fixture.storedInstances?.length ?? 0) > 1 ? [{ stream: cast.streams.primary, instance: cast.instances.first }] : undefined;
+        const instancePicks = unnamedInstancePicks(kit, [{ name: cast.streams.primary, instanceIds: [] }], seeded.fixture);
         return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset, ...(instancePicks && { instancePicks }) });
       };
       // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
@@ -1387,7 +1387,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         grant: async (selection) => {
           requireHeld(cast.fixture.storedInstances, selection);
           this.journey ??= AuthorizationJourney.open(kit);
-          const instancePicks = unnamedInstancePicks(selection, cast.fixture);
+          const instancePicks = unnamedInstancePicks(kit, selection, cast.fixture);
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId, ...(instancePicks && { instancePicks }) });
         },
         multiInstance: kit.multiInstance,
@@ -1763,14 +1763,20 @@ export function soleHandle(grant: Readonly<Record<string, unknown>>, stream: str
 
 /**
  * A product that holds several instances of the source asks which to share when a request names none for a stream. The owner
- * then picks the cast's first instance for each such stream, as for a preset.
+ * then picks the cast's first instance for each such stream, as for a preset. The page is asked for it by the kit's own name
+ * for the connection, which can differ from the handle the product serves in its rows.
  */
 export function unnamedInstancePicks(
+  run: KitRun,
   selection: readonly { readonly name: string; readonly instanceIds: readonly string[] }[],
-  fixture: { readonly storedInstances?: readonly string[]; readonly cast: { readonly instances: { readonly first: string } } }
-): readonly { readonly stream: string; readonly instance: string }[] | undefined {
+  fixture: { readonly sourceId: string; readonly storedInstances?: readonly string[]; readonly cast: { readonly instances: { readonly first: string } } }
+): readonly InstancePick[] | undefined {
   if ((fixture.storedInstances?.length ?? 0) < 2) return undefined;
-  const picks = selection.filter((stream) => stream.instanceIds.length === 0).map((stream) => ({ stream: stream.name, instance: fixture.cast.instances.first }));
+  const { first } = fixture.cast.instances;
+  const named = writeConnectionHandle(run, fixture.sourceId, first, fixture.storedInstances);
+  const picks = selection
+    .filter((stream) => stream.instanceIds.length === 0)
+    .map((stream) => ({ stream: stream.name, instance: first, ...(named !== first && { named }) }));
   return picks.length > 0 ? picks : undefined;
 }
 
