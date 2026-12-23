@@ -24,7 +24,7 @@
     "verify": "sh -c 'export PDPP_SITE_NEXT_DIST_DIR=.next-verify PDPP_SITE_SOURCE_DIR=.source-verify PDPP_SITE_TSCONFIG=tsconfig.verify.json; pnpm types:check && pnpm test && pnpm check && pnpm build'"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
+    "@base-ui/react": "^1.10.0",
     "@pdpp/brand": "workspace:*",
     "@pdpp/brand-react": "workspace:*",
     "@pdpp/display": "workspace:*",
@@ -40,29 +40,29 @@
     "fumadocs-core": "^16.19.7",
     "fumadocs-mdx": "^15.6.4",
     "fumadocs-ui": "^16.19.7",
-    "lucide-react": "^1.79.0",
-    "next": "16.4.6",
-    "postcss": "^8.5.33",
+    "lucide-react": "^1.94.0",
+    "next": "16.5.3",
+    "postcss": "^8.5.35",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "satteri": "0.11.7",
     "server-only": "^0.0.1",
-    "tailwind-merge": "^3.7.1",
+    "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
     "@types/mdx": "^2.0.14",
-    "@types/node": "^26.6.7",
-    "@types/react": "^19.3.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "design-book": "0.26.0",
-    "jsdom": "31.0.1",
-    "playwright": "^1.65.1",
-    "typescript": "^7.0.2"
+    "jsdom": "31.3.0",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2"
   },
   "//build": "TEMPORARY: --webpack keeps local/CI builds off Turbopack after repeated native SIGSEGV during static page generation on Next 16.2.x.",
   "//dev": "Turbopack is qualified for development on Next 16.3.3 with isolated generated sources, cold-route, MDX edit/reload, and process-health probes. Production builds remain on Webpack."
