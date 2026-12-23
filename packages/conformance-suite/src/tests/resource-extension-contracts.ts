@@ -296,7 +296,43 @@ function publishedExtensions(
   ].sort(compareCodePoints);
 }
 
+/**
+ * A deployment that offers no Core-only configuration and itself publishes capabilities implements an extension, so
+ * Core 2056's condition does not hold for it. Undefined when it offers one, or publishes none to show that.
+ */
+async function extensionsPublished(target: ResourcesFamily): Promise<AssertionOutcome | undefined> {
+  if (target.openExtensionDeployment) {
+    return;
+  }
+  const seen = new Observation("Resource metadata of the deployment under test", true);
+  const metadata = await seen.raw(target, protectedResourceMetadataUrl(target.resource));
+  const document = object(metadata.json);
+  const names = Object.keys(object(document.capabilities));
+  if (metadata.status !== 200 || document.resource !== target.resource || names.length === 0) {
+    return;
+  }
+  const { trigger } = requirementRecord("8.L2056a");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("8.L2056a no longer conditions on implementing no extension.");
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: "Protected resource metadata",
+        observation: `The server publishes capabilities (${names.sort(compareCodePoints).join(", ")}), so it implements an extension.`,
+      },
+    ],
+    exchanges: [metadata.evidence],
+  };
+}
+
 const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L2056a"], async (target) => {
+  const published = await extensionsPublished(target);
+  if (published) {
+    return published;
+  }
   const { family, close, installedProfiles } = await deployment(target, "core-only");
   try {
     const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
