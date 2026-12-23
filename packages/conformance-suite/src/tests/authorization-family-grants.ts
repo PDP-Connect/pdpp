@@ -1809,6 +1809,18 @@ async function exchangeGrant(
   return result;
 }
 
+/** The product refusing the owner's choice at the review step: an OAuth refusal, answered there or sent back to the client. */
+function refusesChoiceAtReview(error: unknown): error is ProductAnswer & { readonly errorCode: string } {
+  return (
+    error instanceof ProductAnswer &&
+    error.member === "authorization.review" &&
+    // A redirect back to the client with the error is the same refusal, sent the way Core's OAuth binding sends it.
+    [302, 303, 400, 403].includes(error.status) &&
+    error.errorCode !== undefined &&
+    REFUSAL_ERRORS.has(error.errorCode)
+  );
+}
+
 /** A token without a Core grant decides the delivery check, but gives no grant to inspect for another duty. */
 function requireGrantForDetails({
   issued,
@@ -4677,14 +4689,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             return finished;
           } catch (error) {
             // The product refusing the owner's choice at the review step is its refusal of that choice.
-            if (
-              error instanceof ProductAnswer &&
-              error.member === "authorization.review" &&
-              // A redirect back to the client with the error is the same refusal, sent the way Core's OAuth binding sends it.
-              [302, 303, 400, 403].includes(error.status) &&
-              error.errorCode !== undefined &&
-              REFUSAL_ERRORS.has(error.errorCode)
-            ) {
+            if (refusesChoiceAtReview(error)) {
               return { query: new URLSearchParams({ error: error.errorCode }), code: undefined, response: undefined };
             }
             if (stopOutcomeOf(error) === undefined) {
@@ -4715,6 +4720,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The owner adds a field outside the request. A code that issues is exchanged and its grant read: a grant that
         // holds only the requested fields kept the ceiling, so the issuance itself is not the violation.
         let overResult: Awaited<ReturnType<typeof attempt>> | undefined;
+        let overRefusedAtReview = false;
         try {
           overResult = await decidingRun(() =>
             attempt(family, detail, {
@@ -4723,6 +4729,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           );
         } catch (error) {
           if (stopOutcomeOf(error) === undefined) throw error;
+          // The review step refusing the wider choice keeps the ceiling, as it does for the other probes.
+          overRefusedAtReview = refusesChoiceAtReview(error);
         }
         const timeResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
@@ -4836,7 +4844,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           });
         }
         const overProbeOf = async (result: typeof overResult): Promise<Check> => {
-          if (result === undefined) return NARROWING;
+          if (result === undefined) return overRefusedAtReview ? true : NARROWING;
           if (result.issued) {
             const row = (Array.isArray(result.grant.streams) ? result.grant.streams : [])
               .map(record)
