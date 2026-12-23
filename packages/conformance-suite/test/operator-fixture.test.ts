@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
-import { kitRecordOperatorFixture, OPERATOR_SOURCE, producerDecision } from "../src/harness/seed/operator-fixture.ts";
+import { kitRecordOperatorFixture, ownerHandleOf, OPERATOR_SOURCE, producerDecision } from "../src/harness/seed/operator-fixture.ts";
 
 const OWNER = "owner-token";
 const RECEIPT = { outcome: "$.results[0].outcome", flag: "$.results[0].flag", accepted: "accepted", duplicate: "unchanged", conflict: "append_only_conflict" };
@@ -121,8 +121,10 @@ describe("a product that chooses a connection's id itself", () => {
   it("creates one connection per fixture, takes the id from the reply and scopes each owner read to it", async () => {
     let made = 0;
     const stored: string[] = [];
+    const emptied: string[] = [];
     const server = createServer((request, response) => {
-      request.resume();
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
       request.on("end", () => {
         response.setHeader("content-type", "application/json");
         if (request.headers.authorization !== `Bearer ${OWNER}`) return void response.writeHead(401).end("{}");
@@ -130,7 +132,8 @@ describe("a product that chooses a connection's id itself", () => {
           made += 1;
           return void response.writeHead(201).end(JSON.stringify({ connection_id: `chosen-${made}` }));
         }
-        stored.push(request.url ?? "");
+        if (body.includes("never-written")) emptied.push(request.url ?? "");
+        else stored.push(request.url ?? "");
         const outcome = ["stored", "unchanged", "conflict"][stored.length - 1];
         response.writeHead(200).end(JSON.stringify({ outcomes: [outcome] }));
       });
@@ -157,6 +160,8 @@ describe("a product that chooses a connection's id itself", () => {
       assert.equal(await first?.write(SAMPLE("original")), "duplicate");
       assert.equal(await first?.write(SAMPLE("different")), "conflict");
       assert.deepEqual(new Set(stored), new Set(["/ingest/chosen-1/operator_append"]));
+      // Each new connection is written to once with a delete of a key nothing wrote, before the suite reads it.
+      assert.deepEqual(emptied, ["/ingest/chosen-1/operator_append", "/ingest/chosen-2/operator_mutable"]);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -220,5 +225,14 @@ describe("what the record fixture carries for the history and time-window rules"
     } finally {
       await live.close();
     }
+  });
+});
+
+describe("ownerHandleOf", () => {
+  it("takes the handle bound to the stored connection, and none for another or for an answer without bindings", () => {
+    const answer = { pdpp_instance_bindings: [{ rs_instance: "stored-2", instance_id: "handle-2" }, { rs_instance: "stored-1", instance_id: "handle-1" }] };
+    assert.equal(ownerHandleOf(answer, "stored-1"), "handle-1");
+    assert.equal(ownerHandleOf(answer, "stored-3"), undefined);
+    assert.equal(ownerHandleOf({ active: true }, "stored-1"), undefined);
   });
 });

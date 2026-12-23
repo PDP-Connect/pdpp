@@ -52,6 +52,22 @@ export interface OperatorFixtureParts {
   readonly wholeStore?: () => WholeStoreBackup | undefined;
   readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
   readonly session: () => Promise<RouteContext["session"]>;
+  /** The product's introspection of a token as a resource server asks it, where the kit declares the route. */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+}
+
+/** A key no case writes. Deleting it is a write that stores no record. */
+const NEVER_WRITTEN = "never-written";
+
+/**
+ * The owner's handle for one stored connection, from the RS-only member of the owner token's introspection (Core 2002,
+ * 2004), where the product serves a handle that differs from the id its own routes take. Undefined when it names none.
+ */
+export function ownerHandleOf(introspection: unknown, storedInstance: string): string | undefined {
+  const bindings = (introspection as { pdpp_instance_bindings?: unknown } | null)?.pdpp_instance_bindings;
+  if (!Array.isArray(bindings)) return undefined;
+  const found = bindings.find((binding) => (binding as { rs_instance?: unknown } | null)?.rs_instance === storedInstance) as { instance_id?: unknown } | undefined;
+  return typeof found?.instance_id === "string" && found.instance_id !== "" ? found.instance_id : undefined;
 }
 
 /** Add one connection as the owner and take the id the product gave it. */
@@ -99,7 +115,7 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       ownerToken = again.reader;
       writer = again.writer;
     };
-    const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias, instanceId);
+    const stream = OPERATOR_SOURCE.streams[semantics];
     const write = async (record: FixtureRecordWrite) => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
       const sent = await callRoute(
@@ -115,7 +131,14 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       );
       return producerDecision(receipt, sent.reply);
     };
-    const stream = OPERATOR_SOURCE.streams[semantics];
+    // A product that chooses the id itself may answer for a new connection only after its first write, and may serve the
+    // owner a handle that differs from that id. The empty write comes first: the handle can exist only after it.
+    let handle = instanceId;
+    if (instanceCreate) {
+      await write({ stream, key: NEVER_WRITTEN, op: "delete", emitted_at: "2026-01-01T00:00:00Z", data: { id: NEVER_WRITTEN } });
+      handle = ownerHandleOf((await parts.introspect?.(ownerToken))?.body, instanceId) ?? instanceId;
+    }
+    const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias, handle);
     const { grant } = parts;
     const issueTimeBoundGrant: RecordOperatorFixture["issueTimeBoundGrant"] | undefined =
       grant && semantics === "mutable_state"
@@ -132,7 +155,7 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
               grantId: given.grantId,
               streams: [{ name: stream, fields: wanted.fields }],
               ...(given.issuedGrant !== undefined && { rawGrant: given.issuedGrant }),
-              clientInstanceId: given.handles?.[instanceId] ?? instanceId,
+              clientInstanceId: given.handles?.[instanceId] ?? handle,
             };
           }
         : undefined;
@@ -149,7 +172,7 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       },
     };
     return {
-      instanceId,
+      instanceId: handle,
       // Read when asked: the credential in force now, not the one minted before a restart.
       get ownerToken() {
         return ownerToken;

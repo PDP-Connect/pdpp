@@ -114,7 +114,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(introspect && { introspect: (token: string) => introspect(token) }), ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   const operatorHttpFixture =
     recordOperatorFixture && parts.grant && parts.queryBase
       ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }), ownerReader: async () => { const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id]; if (alias === undefined) return undefined; const signedIn = routeContext(run, await parts.session()); return run.parameters.routes?.instanceCreate ? signedIn.credentials.owner : mintedOwner(run, signedIn, { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias })?.reader(); } })

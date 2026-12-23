@@ -638,7 +638,10 @@ disposable instance the suite opens itself: it registers a fresh connection of i
 declares beside its other fixture sources and lists in `sourceAliases`), mints the owner credential for that connection, and
 writes through `ingest`. A product that chooses a connection's id itself declares `instanceCreate` in place of `instanceRegister`
 and `ownerTokenMint`: the owner's own credential then writes and reads, and the kit's `ownerReadScope` names the parameter that
-limits an owner read to one connection (`{instance}`). The product's reply to a submitted record is its own; a kit says where it states the decision with
+limits an owner read to one connection (`{instance}`). With `instanceCreate` the suite
+first writes one delete of a key it never wrote to the new connection, so a product that answers for a connection only after
+its first write can be read while it holds no record. Where the owner token's introspection names another handle for that
+connection (`pdpp_instance_bindings`, Core 2002), owner reads and record comparisons use the handle. The product's reply to a submitted record is its own; a kit says where it states the decision with
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.

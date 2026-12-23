@@ -67,21 +67,13 @@ export function terminal(response: PdppResponse) {
     : undefined;
 }
 
-const NEVER_WRITTEN = "never-written";
-
 export async function openEmptyOperator(context: CaseContext, semantics: FixtureSemantics) {
   const fixture = await context.adapter.recordOperatorFixture?.(semantics);
   if (!fixture) {
     return;
   }
   const read = ownerReads(context, fixture);
-  let observed = await read.sync("beginning");
-  if (!terminal(observed)) {
-    // A product may answer for a connection only after its first write. Deleting a key nothing ever wrote is a write
-    // that stores no record; the instance still has to read back as empty.
-    await fixture.write({ stream: fixture.stream, key: NEVER_WRITTEN, op: "delete", emitted_at: RETRY_EMISSION, data: { id: NEVER_WRITTEN } });
-    observed = await read.sync("beginning");
-  }
+  const observed = await read.sync("beginning");
   return terminal(observed)?.records.length === 0 ? { fixture, read } : undefined;
 }
 
