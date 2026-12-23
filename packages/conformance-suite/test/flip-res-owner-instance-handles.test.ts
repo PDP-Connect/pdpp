@@ -118,7 +118,7 @@ it("deletes through the route the kit names for it, and puts the connection back
       bases: { as: rs, rs }, secrets: {}, multiInstance: true,
       parameters: { routes: { instanceDisconnect: route("disconnect"), instanceDelete: route("delete"), instanceRegister: route("register"), ingest: route("ingest") } },
     };
-    const store = { capture: async () => (calls.push("capture"), "copy-1"), restore: async (copy: string) => void calls.push(`restore ${copy}`) };
+    const store = { capture: async () => { calls.push("capture"); return "copy-1"; }, restore: async (copy: string) => void calls.push(`restore ${copy}`) };
     const options = { run, originals: new Map(), sourceId: SOURCE, sourceAlias: SOURCE, storedInstances: STORED };
     assert.equal(ownerInstanceControl(options), undefined, "a deletion the suite cannot undo is not offered");
     const control = ownerInstanceControl({ ...options, wholeStore: () => store as never });

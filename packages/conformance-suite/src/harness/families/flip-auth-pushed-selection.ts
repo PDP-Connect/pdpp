@@ -401,16 +401,19 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
-              const undecided = callback === undefined && plan === undefined && !pageCannotCarry &&
-                (pageTookNoDecision(decided.outcome) || (decided.outcome.kind === "stuck" && (await owner.shownRefusal()) !== undefined));
+              const unanswered = callback === undefined && plan === undefined && !pageCannotCarry;
+              const pageRefuses = unanswered && decided.outcome.kind === "stuck" && (await owner.shownRefusal()) !== undefined;
+              const undecided = pageRefuses || (unanswered && pageTookNoDecision(decided.outcome));
               if (callback === undefined && (undecided || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
                 const open = { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias };
                 let viaRoute = await decideOnRoute(run, owner, open, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
                 // The product refused a choice that gives the app less than it requires, and the request is still open: the owner's
-                // one decision left is to decline, and the client then receives what the product sends for it.
-                if (selection !== undefined && viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && choiceFallsShort(selection, details)) {
+                // one decision left is to decline, and the client then receives what the product sends for it. The same holds for a
+                // request that both the page and the route refuse to approve: a product may tell only the owner why (Core
+                // "Authorization privacy boundary"), and the client learns of it when the owner goes back.
+                if (viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && (pageRefuses || (selection !== undefined && choiceFallsShort(selection, details)))) {
                   const declined = await decideOnRoute(run, owner, open, "deny");
                   if (declined?.arrival !== undefined) viaRoute = declined;
                 }
