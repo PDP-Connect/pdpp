@@ -11,7 +11,7 @@
 // target to fail, and none touches data outside the disposable instance.
 
 import { isDeepStrictEqual } from "node:util";
-import type { SparseProjectionFixture } from "../harness/adapter.ts";
+import { redactCredentials, type SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type {
@@ -20,7 +20,7 @@ import type {
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, topologyGate } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass, topologyGate } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { introspectByAnyRoute } from "./authorization-server.ts";
@@ -590,6 +590,14 @@ async function refuseInvalidWrites(
 }
 
 async function checkAtomicWrite(context: CaseContext) {
+  // Core 412 binds only a server that applies partial-update instructions, which a profile MAY define.
+  const absent = context.adapter.applicability?.absentCapabilities?.["partial-update"]?.source.trim();
+  if (absent) {
+    return notApplicable("Core line 412: the server takes whole records only; it has no partial-update instruction to apply.", {
+      condition: { coreLine: 412, condition: "Applying an instruction" },
+      evidence: [{ source: "absentCapabilities.partial-update", observation: redactCredentials(absent) }],
+    });
+  }
   const arranged = await openEmptyOperator(context, "mutable_state");
   if (!arranged) {
     return notRun(

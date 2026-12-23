@@ -124,7 +124,7 @@ export interface ApplicabilityDeclarations {
   readonly topology?: TopologyDeclaration;
   readonly approvalCapabilities?: Partial<Record<ApprovalCapability, ApprovalCapabilityDeclaration>>;
   /** The kit's statements of optional features the product does not offer. A statement alone decides nothing: a case also checks what it can observe. */
-  readonly absentCapabilities?: Readonly<Partial<Record<"provider-native-source" | "advance-erasure", { readonly source: string }>>>;
+  readonly absentCapabilities?: Readonly<Partial<Record<"provider-native-source" | "advance-erasure" | "partial-update", { readonly source: string }>>>;
 }
 
 /** Bare fixture absence and unsourced flags are not enough to decide applicability. */

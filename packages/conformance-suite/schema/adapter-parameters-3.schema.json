@@ -729,6 +729,9 @@
         },
         "provider-native-source": {
           "$ref": "#/$defs/absentCapability"
+        },
+        "partial-update": {
+          "$ref": "#/$defs/absentCapability"
         }
       }
     },
