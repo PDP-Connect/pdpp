@@ -38,7 +38,14 @@ export interface KitTokensParts {
    * `instanceId`: the one instance the grant asks for, named when the product holds more than one. A request that names
    * none leaves the owner to pick among the connected instances, a page the token cases have no task for.
    */
-  readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string; readonly instanceId?: string };
+  readonly fixture: {
+    readonly fields: readonly string[];
+    readonly sourceId: string;
+    readonly stream: string;
+    readonly instanceId?: string;
+    /** A second instance, and one record of the stream that each of the two holds (the first instance's first). */
+    readonly other?: { readonly instanceId: string; readonly records: readonly [string, string] };
+  };
   readonly queryBase: string;
   /** One request with several details (several-grants-from-kit.ts), when the kit's owner page takes it. */
   readonly companionAuthorization?: CompanionAuthorization;
@@ -134,6 +141,14 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       request: { method: "POST", url: authorizationUrl },
     });
   };
+  const detailOf = (stream: Readonly<Record<string, unknown>>) => ({
+    type: DATA_ACCESS,
+    // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
+    source: { id: parts.run ? productSourceId(parts.run, fixture.sourceId) : fixture.sourceId },
+    purpose_code: PURPOSE_EXPORT,
+    access_mode: "continuous",
+    streams: [stream],
+  });
   return {
     kind: "tokens",
     ...(parts.companionAuthorization && { companionAuthorization: parts.companionAuthorization }),
@@ -180,14 +195,13 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // Setup only: the product's own token reply names the grant at the top level; the cases that judge where Core puts it read the reply themselves.
     legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id !== "" ? grant_id : undefined),
     metadataUrl: parts.metadataUrl,
-    ordinaryDetail: {
-      type: DATA_ACCESS,
-      // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
-      source: { id: parts.run ? productSourceId(parts.run, fixture.sourceId) : fixture.sourceId },
-      purpose_code: PURPOSE_EXPORT,
-      access_mode: "continuous",
-      streams: [{ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }],
-    },
+    ordinaryDetail: detailOf({ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }),
+    ...(fixture.instanceId !== undefined && fixture.other && {
+      detailsApart: [
+        detailOf({ name: fixture.stream, fields: [...fixture.fields], instance_ids: [fixture.instanceId], resources: [fixture.other.records[0]] }),
+        detailOf({ name: fixture.stream, fields: fixture.fields.slice(0, 2), instance_ids: [fixture.other.instanceId], resources: [fixture.other.records[1]] }),
+      ] as const,
+    }),
     read: (token) =>
       fetch(`${queryBase}/streams/${encodeURIComponent(fixture.stream)}/records?limit=1`, {
         headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },

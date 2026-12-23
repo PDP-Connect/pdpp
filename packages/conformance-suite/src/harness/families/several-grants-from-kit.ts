@@ -165,14 +165,14 @@ export function severalGrantsFromKit(parts: {
   };
 }
 
-/** The token reply for one approval of the same ordinary detail twice, when the product gave two grants one credential. */
+/** The token reply for one approval of two details, apart in scope where the source allows it, when the product gave the two grants one credential. */
 export async function sharedGrantsReply(
-  family: Pick<TokenLifecycleFamily, "companionAuthorization" | "ordinaryDetail">
+  family: Pick<TokenLifecycleFamily, "companionAuthorization" | "detailsApart" | "ordinaryDetail">
 ): Promise<PdppResponse | null> {
   const companion = family.companionAuthorization;
-  const approved = { detail: family.ordinaryDetail, approve: true };
+  const details = family.detailsApart ?? [family.ordinaryDetail, family.ordinaryDetail];
   let reply: PdppResponse | null = null;
-  const outcomes = await companion?.authorize([approved, approved], (answer) => {
+  const outcomes = await companion?.authorize(details.map((detail) => ({ detail, approve: true })), (answer) => {
     reply = answer;
   });
   const [first, second] = (outcomes ?? []).flatMap(({ grantIds }) => grantIds);

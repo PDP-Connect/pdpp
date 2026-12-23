@@ -463,6 +463,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
+  /** Two selections of the same stream that differ in fields, instance and records, where the source has two instances. */
+  readonly detailsApart?: readonly [Readonly<Record<string, unknown>>, Readonly<Record<string, unknown>>];
   /** Ordinary read with the token under the selected 0.1 contract. */
   read: (token: string) => Promise<Response>;
 }

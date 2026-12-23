@@ -1054,7 +1054,10 @@ export class HttpTargetAdapter implements TargetAdapter {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,
                 fields: primary.fields,
-                ...(kit.multiInstance && { instanceId: seeded.fixture.cast.instances.first }),
+                ...(kit.multiInstance && {
+                  instanceId: seeded.fixture.cast.instances.first,
+                  other: { instanceId: seeded.fixture.cast.instances.second, records: [seeded.fixture.cast.records.blobbed, seeded.fixture.cast.records.secondOnly] },
+                }),
               },
             }),
           };
