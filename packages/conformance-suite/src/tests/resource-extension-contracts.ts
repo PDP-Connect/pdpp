@@ -1042,7 +1042,7 @@ async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<Assertio
     reason.fixture("selected-stream-frozen-authorization-context", "The selected stream in the issued grant")
   );
   const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-  const authorization = { token: issued.token, query: instanceQuery(family, instances.first) };
+  const authorization = { token: issued.token, query: instanceQuery(family, servedHandle(issued, instances.first)) };
   const [allowed, excluded] = await Promise.all([
     seen.get(family, `${path}/${encodeURIComponent(records.shared)}`, authorization),
     seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, authorization),
