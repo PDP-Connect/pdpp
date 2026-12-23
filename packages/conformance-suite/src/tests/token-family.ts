@@ -3043,8 +3043,11 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
     : "undecided";
   const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id).catch(() => undefined) : undefined;
   let deviceEnded: Decision | undefined;
-  if (device?.expiresInSeconds !== undefined && device.expiresInSeconds <= 90) {
-    await waitPastEnding(Date.now() + (device.expiresInSeconds + 1) * 1000);
+  // The exchange may not say how long the token lasts; the server's introspection of it does.
+  const exp = device?.accessToken ? tokenObservation(await family.introspect(device.accessToken).catch(() => undefined)).body.exp : undefined;
+  const endsAt = device?.expiresInSeconds === undefined ? (typeof exp === "number" ? exp * 1000 : undefined) : Date.now() + device.expiresInSeconds * 1000;
+  if (device && endsAt !== undefined && endsAt - Date.now() <= 90_000) {
+    await waitPastEnding(endsAt + 1000);
     deviceEnded = await endedDeviceCodeDecision(device.redeem);
   }
   const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh, deviceEnded);

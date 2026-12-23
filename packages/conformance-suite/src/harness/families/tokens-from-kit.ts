@@ -178,9 +178,9 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     };
     const first = await redeem();
     const grantId = (first.body as { grant_id?: unknown } | undefined)?.grant_id;
-    const lifetime = (first.body as { expires_in?: unknown } | undefined)?.expires_in;
+    const { expires_in: lifetime, access_token: accessToken } = (first.body ?? {}) as { expires_in?: unknown; access_token?: unknown };
     return first.status === 200 && typeof grantId === "string"
-      ? { grantId, redeem, ...(typeof lifetime === "number" && { expiresInSeconds: lifetime }) }
+      ? { grantId, redeem, ...(typeof lifetime === "number" && { expiresInSeconds: lifetime }), ...(typeof accessToken === "string" && { accessToken }) }
       : undefined;
   };
   const detailOf = (stream: Readonly<Record<string, unknown>>) => ({

@@ -377,7 +377,7 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * code again. Absent when the kit names no device authorization request.
    */
   readonly deviceGrant?: (details: readonly unknown[], clientId: string) => Promise<
-    | { readonly grantId: string; readonly expiresInSeconds?: number; readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }> }
+    | { readonly grantId: string; readonly expiresInSeconds?: number; readonly accessToken?: string; readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }> }
     | undefined
   >;
   /**
