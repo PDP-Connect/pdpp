@@ -252,7 +252,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
   const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
     serialized(reviewChain, () => reviewOnce(entered, choice, expected));
-  const reviewOnce = async (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
+  const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
+    // A choice that names nothing is an owner who changes nothing.
+    const choice = asked !== undefined && Object.values(asked).some((value) => value !== undefined) ? asked : undefined;
     const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {

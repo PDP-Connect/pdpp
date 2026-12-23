@@ -30,7 +30,7 @@ const opened = (url: string, terms: string): OpenedReview => ({
 
 type Mode = "marked" | "unmarked" | "tab moved" | "tab taken first" | "approval refused" | "approval kept" | "first page refuses" | "no final page" | "refused on the way";
 
-async function review(mode: Mode, decision: "approve" | "decline", mock: { method: typeof test.mock.method }) {
+async function review(mode: Mode, decision: "approve" | "decline", mock: { method: typeof test.mock.method }, asked?: Record<string, never>) {
   const calls: string[] = [];
   const first = opened(entry, "First page");
   const last = opened(final, "Final page");
@@ -76,7 +76,7 @@ async function review(mode: Mode, decision: "approve" | "decline", mock: { metho
     assert.equal(url, `${origin}/read/session-fixture`, "the final page is read on the session of the first");
     return Response.json({ reviewDigest: "digest" });
   });
-  const read = await authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run }).review?.(entry, undefined, callback);
+  const read = await authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run }).review?.(entry, asked, callback);
   const answer = await read?.finish(decision, read.revision);
   return { calls, page: read?.renderedHtml, earlier: read?.earlierSteps?.length ?? 0, location: answer?.headers.get("location") ?? "", status: answer?.status };
 }
@@ -86,6 +86,8 @@ test("an owner who changes nothing is read and answered on the final page", asyn
   assert.equal(approved.page, "Final page");
   assert.deepEqual(approved.calls, ["stage approve", "approve on final"]);
   assert.match(approved.location, /code=c/u);
+  // A choice that names nothing is the same owner.
+  assert.equal((await review("marked", "approve", t.mock, {})).page, "Final page");
 });
 
 test("a decline is taken on the final page", async (t) => {
