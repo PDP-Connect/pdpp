@@ -387,7 +387,8 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
         sourceId: await parts.sourceId(),
         terms,
         ...(values && { values }),
-        ...(parts.ownerInstance && { instanceId: await parts.ownerInstance() }),
+        // The instance to name is the run owner's own; another owner's request names none, so their review offers theirs.
+        ...(ownerIdentity !== "secondOwner" && parts.ownerInstance && { instanceId: await parts.ownerInstance() }),
       }),
   });
 }
