@@ -374,6 +374,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly request?: (request: Request) => Promise<Response>;
   /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
   readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
+  /** One request with several details, for a product whose own credential covers several grants (Core 1333). */
+  readonly companionAuthorization?: import("./authorization.ts").CompanionAuthorization;
   /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
   /**
    * Whether the credentials the suite itself issued are kept as digests, read from the product's stored state by the run

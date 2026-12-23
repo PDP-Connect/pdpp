@@ -32,7 +32,7 @@ import { admissionClass, declarationDocumentMember } from "../seed/declaration-s
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
-import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview, CompanionAuthorization } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
@@ -67,6 +67,8 @@ const readsByReview = (run: KitRun | undefined): run is KitRun => {
 };
 
 export interface KitAuthorizationParts {
+  /** One request with several details (several-grants-from-kit.ts), when the kit's owner page takes it. */
+  readonly companionAuthorization?: CompanionAuthorization;
   /** Open, with the suite's client registered. */
   readonly journey: AuthorizationJourney;
   readonly metadataUrl: string;
@@ -566,6 +568,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],
     client: target,
+    ...(parts.companionAuthorization && { companionAuthorization: parts.companionAuthorization }),
     ...(parts.otherClient && { otherClient: parts.otherClient }),
     ...(parts.hostedClients && { hostedClients: parts.hostedClients }),
     ...((parts.eligibility || parts.revisions) && {

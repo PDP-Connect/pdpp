@@ -16,7 +16,10 @@ import type {
   TokenOwnerChoice,
   TokenRoute,
 } from "../harness/families/tokens.ts";
+import type { CompanionAuthorization } from "../harness/families/authorization.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
+import { REVOCATION_PROPAGATION } from "./lifecycle-case.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { basicCredentials, type ClientProof, provenForm } from "../harness/kit/client-proof.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
@@ -807,6 +810,17 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
       "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
       ""
     );
+  }
+  if (answer.error === undefined && family.companionAuthorization) {
+    const shared = await sharedGrants(family, family.companionAuthorization);
+    if (shared.length > 1 && new Set(shared).size === shared.length) {
+      return observed(
+        "A request with two Core data-access details, approved by the owner",
+        true,
+        "Both tokens were bound to their own grant; the product's own credential for two details covered two separate grants.",
+        ""
+      );
+    }
   }
   const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
   if (companion?.kind === "declared" && companion.coveredGrants > 1) {
@@ -5302,15 +5316,48 @@ const revocationAdvertised = defineCase(
   undefined
 );
 
+/** The grants one credential covers after the owner approved two details of one request. */
+async function sharedGrants(family: TokenLifecycleFamily, companion: CompanionAuthorization): Promise<readonly string[]> {
+  const approved = { detail: object(family.ordinaryDetail), approve: true };
+  const outcomes = await companion.authorize([approved, approved]);
+  return (outcomes ?? []).flatMap(({ grantIds }) => grantIds);
+}
+
 // Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
 // with that input for every record the case cites.
 const sharedCredentialEnding = defineCase(
   "AS-26",
   "token-family-shared-credential-ending",
-  async () =>
-    needsInput(
-      "Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential"
-    ),
+  async (family) => {
+    const companion = family.companionAuthorization;
+    if (companion?.credential === undefined) {
+      return needsInput(
+        "Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential"
+      );
+    }
+    const source = "One of two grants that share a credential, ended by its owner";
+    const [first, second] = await sharedGrants(family, companion);
+    if (first === undefined || second === undefined) {
+      return unresolved(source, "Two approved details that yielded two grants under one credential");
+    }
+    const states = () => Promise.all([companion.read(first), companion.read(second), companion.credential?.(second)]);
+    const before = await states();
+    if (before.some((state) => state !== "active") || !(await companion.end(first))) {
+      return unresolved(source, "Two active grants, an active credential that covers both, and the owner's ending of one");
+    }
+    // The ending may take the bounded time Core gives it; the other grant and the credential must hold throughout.
+    let [ended, kept, credential] = await states();
+    if (ended === "active" && kept === "active" && credential === "active") {
+      await waitForCaseWallClock(REVOCATION_PROPAGATION.waitMs);
+      [ended, kept, credential] = await states();
+    }
+    if (ended === "active" || kept === "ended" || credential === "ended") {
+      return observed(source, false, "", "The chosen grant did not end, or ending it also ended the other grant or the shared credential.");
+    }
+    return ended === "ended" && kept === "active" && credential === "active"
+      ? observed(source, true, "The chosen grant ended; the other grant and the shared credential stayed active.", "")
+      : unresolved(source, "A decided lifecycle answer for both grants and a decided introspection of the credential");
+  },
   ["S10-revocation-7"],
   "every-record"
 );

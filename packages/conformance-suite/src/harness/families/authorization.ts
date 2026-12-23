@@ -302,6 +302,8 @@ export interface CompanionAuthorization {
   end: (grantId: string) => Promise<boolean | null>;
   /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. */
   read: (grantId: string) => Promise<"active" | "ended" | null>;
+  /** Whether the credential that covers the grant is still active by the product's own introspection; null when it does not say. */
+  credential?: (grantId: string) => Promise<"active" | "ended" | null>;
 }
 
 /**

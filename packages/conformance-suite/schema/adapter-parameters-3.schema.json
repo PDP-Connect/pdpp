@@ -4724,7 +4724,8 @@
             "decision.dropFields",
             "decision.timeBounds",
             "decision.pickInstances",
-            "decision.afterPicks"
+            "decision.afterPicks",
+            "decision.declineDetails"
           ]
         },
         {

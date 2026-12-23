@@ -20,6 +20,7 @@ import { heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-co
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
+import type { CompanionAuthorization } from "./authorization.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import { inspectStoredCredentials } from "./token-storage.ts";
@@ -39,6 +40,8 @@ export interface KitTokensParts {
    */
   readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string; readonly instanceId?: string };
   readonly queryBase: string;
+  /** One request with several details (several-grants-from-kit.ts), when the kit's owner page takes it. */
+  readonly companionAuthorization?: CompanionAuthorization;
   /** The owner's ending of one grant, when the product declares a route for it. */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
   /** The product's answer to a token question under the owner's credential, when the kit declares an `introspect` route. */
@@ -133,6 +136,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   };
   return {
     kind: "tokens",
+    ...(parts.companionAuthorization && { companionAuthorization: parts.companionAuthorization }),
     limits: [
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],

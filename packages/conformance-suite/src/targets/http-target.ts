@@ -53,7 +53,9 @@ import { type InProcessResponse, type PdppResponse, request } from "../harness/h
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
+import type { CompanionAuthorization } from "../harness/families/authorization.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
+import { severalGrantsFromKit } from "../harness/families/several-grants-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
@@ -881,7 +883,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), declarationSnapshot: () => this.seededDeclarationIdentity, ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), declarationSnapshot: () => this.seededDeclarationIdentity, ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...severalGrantsOf(this.config.kit, journey), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${publishedFailure(error)}\n`);
         this.journey = undefined;
@@ -1035,6 +1037,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit, mintValues),
               ...introspectOf(kit, mintValues),
+              ...severalGrantsOf(kit, journey, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
@@ -1807,6 +1810,16 @@ function introspectOf(
 ): { readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }> } {
   const introspect = kitIntrospect(kit, mintValues);
   return introspect ? { introspect } : {};
+}
+
+/** One request with several details, for a kit whose owner page declines single details of it. */
+function severalGrantsOf(
+  kit: KitRun,
+  journey: AuthorizationJourney,
+  mintValues?: () => Promise<TemplateValues>
+): { readonly companionAuthorization?: CompanionAuthorization } {
+  const companionAuthorization = severalGrantsFromKit({ run: kit, journey, ...endGrantOf(kit, mintValues), ...introspectOf(kit, mintValues) });
+  return companionAuthorization ? { companionAuthorization } : {};
 }
 
 function endGrantOf(

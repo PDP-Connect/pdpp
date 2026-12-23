@@ -1113,8 +1113,11 @@ disabled control that would have to change stops the task, and on `click` too, a
 page has no such control. `["each", list, name, commands]` repeats `commands` once for each item of a list the case
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
-the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
+the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. An `approve` task may repeat over
+`decision.declineDetails` (one item per declined detail, with its `{index}` in the request, from 0) when the product reviews
+several details of one request together and issues one credential for the approved ones: the suite then runs the checks of a
+credential that covers several grants. Only decision tasks that
+narrow take the other lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
 any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait, capture or `open`: the kit
 cannot type, click or navigate before the capture, except that `["open", by, control, target]` presses a control again until a list the page keeps closed shows (the owner's apps page keeps each source's grants behind "Show apps"). `["offered", by, selector]` lets a task go on only when the page offers that control: a page that does not offer it ends the task as not offered, and the owner's action goes by the kit's route for it (`grantEnd`, `grantErase`). `["capture", name, selector, "text" | "render" | "content" | "lines"]` (a CSS selector; `lines` is the text of every element the selector matches, one line each)
