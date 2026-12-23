@@ -103,7 +103,11 @@ const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean; 
 function matchesEndpoint(reply: PdppResponse, endpoint: string | undefined) {
   const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
   const expected = URL.parse(endpoint ?? "");
-  return !!actual && !!expected && actual.origin === expected.origin && actual.pathname === expected.pathname;
+  if (!(actual && expected && actual.origin === expected.origin)) return false;
+  // A `*` segment in the expected path stands for one segment of the address (the grant a route names).
+  const segments = actual.pathname.split("/");
+  const wanted = expected.pathname.split("/");
+  return segments.length === wanted.length && wanted.every((part, index) => part === segments[index] || (part === "*" && segments[index] !== ""));
 }
 
 export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecycleGrant) {
