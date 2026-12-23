@@ -65,6 +65,8 @@ export interface ResourceKitParts {
    * against the discovery documents in both directions): the deployment is Core-only, and the suite's own family is it.
    */
   readonly coreOnlyDeployment?: true;
+  /** The kit's declaration answers that the deployment implements extensions of its own. */
+  readonly implementsExtensions?: true;
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
@@ -97,13 +99,14 @@ export interface ResourceKitParts {
 export function resourceStatementsOfKit(
   bases: Readonly<Record<string, string>>,
   declaration: Readonly<Record<string, unknown>> | undefined
-): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes" | "coreOnlyDeployment"> {
+): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes" | "coreOnlyDeployment" | "implementsExtensions"> {
   const items = declaration?.items;
   const profiles = items && typeof items === "object" ? (items as Record<string, { answer?: unknown } | undefined>)["extension-profiles"] : undefined;
   const issuer = bases.as?.replace(/\/+$/u, "");
   return {
     ...(issuer && { authorizationServerInventory: [issuer] }),
     ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
+    ...(profiles?.answer === true && { implementsExtensions: true as const }),
     ...(profiles?.answer === false && (!Array.isArray(declaration?.profiles) || declaration.profiles.length === 0) && { coreOnlyDeployment: true as const }),
   };
 }
@@ -262,6 +265,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.openSharedOwnerServer && { openSharedOwnerServer: kit.openSharedOwnerServer }),
     ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
+    ...(kit?.implementsExtensions && { implementsExtensions: true as const }),
     ...(kit?.coreOnlyDeployment && {
       // The inventory is the kit's own (no profile installed); the registered-evidence configuration is one this kit does not offer.
       openExtensionDeployment: async (configuration: "core-only" | "registered-evidence") => {

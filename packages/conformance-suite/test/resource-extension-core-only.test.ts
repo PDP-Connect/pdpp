@@ -99,3 +99,49 @@ test("8.L2060d fails when client stream metadata gains a member outside Core's c
   });
   assert.equal(result?.outcome, "fail", JSON.stringify(result));
 });
+
+/** A server whose kit answers that it implements extensions of its own, and offers no other configuration. */
+async function ownOutcome(prefix: string, published: object | undefined, edit: (body: string, url: URL) => string = (body) => body) {
+  const peer = await startResourceStandIn();
+  const front = await resourceFront(peer, {
+    reply: (body, url) =>
+      published && url.pathname.includes("oauth-protected-resource")
+        ? JSON.stringify({ ...(JSON.parse(body) as object), capabilities: published })
+        : edit(body, url),
+  });
+  try {
+    const { openExtensionDeployment: _none, ...rest } = front.family;
+    const family = { ...rest, fixture: front.family.fixture, implementsExtensions: true as const } as ResourcesFamily;
+    const [result] = await runFamilyAssertions(byPrefix(prefix), { families: { resources: family } });
+    return result;
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+const SEARCH = { lexical_retrieval: { supported: true } };
+
+test("a server that publishes extensions of its own is held to Core's shapes and limits by its ordinary answers", async () => {
+  for (const prefix of ["8.L2060c/", "8.L2060d/"]) {
+    const result = await ownOutcome(prefix, SEARCH);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("a server that publishes extensions of its own fails when one adds a member Core does not allow", async () => {
+  const tombstone = await ownOutcome("8.L2060c/", SEARCH, (body, url) =>
+    url.searchParams.has("changes_since") ? withExtraMember(body, "profile_hint", (row) => row.deleted === true) : body
+  );
+  assert.equal(tombstone?.outcome, "fail", JSON.stringify(tombstone));
+  const metadata = await ownOutcome("8.L2060d/", SEARCH, (body) => {
+    const doc = JSON.parse(body) as Record<string, unknown>;
+    return doc.object === "stream_metadata" ? JSON.stringify({ ...doc, profile_hint: true }) : body;
+  });
+  assert.equal(metadata?.outcome, "fail", JSON.stringify(metadata));
+});
+
+test("a kit that answers it implements extensions is not judged as such when its metadata names none", async () => {
+  const result = await ownOutcome("8.L2060c/", undefined);
+  assert.equal(result?.outcome, "not-run", JSON.stringify(result));
+});

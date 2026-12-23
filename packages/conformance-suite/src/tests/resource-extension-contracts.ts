@@ -119,6 +119,9 @@ const REGISTERED_EVIDENCE_CONTROL = "control:openExtensionDeployment.registered-
  * stays undecided unless its own published metadata names no extension profile (see `corePublishedOnly`).
  */
 async function registeredDeployment(target: ResourcesFamily) {
+  if (target.implementsExtensions && !target.openExtensionDeployment) {
+    return undefined;
+  }
   try {
     return await deployment(target, "registered-evidence");
   } catch (error) {
@@ -137,6 +140,56 @@ async function registeredDeployment(target: ResourcesFamily) {
  * shows none, and records the leg it could not settle on `seen` otherwise.
  */
 async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
+  const publication = await publicationOf(family, seen);
+  if (publication && publication.names.length > 0) {
+    seen.lacks(
+      reason.control(
+        "openExtensionDeployment.registered-evidence",
+        `The deployment publishes extension profiles (${JSON.stringify(publication.names)}) but offers no deployment with the registered evidence profile`
+      )
+    );
+    return undefined;
+  }
+  return publication?.exchanges;
+}
+
+/**
+ * The deployment as it is measured, when its kit answers that it implements extensions of its own. Core 2060 limits what
+ * any extension may change, so the ordinary answers of a server whose published metadata names extensions decide it.
+ */
+async function ownExtensionsPublished(family: ResourcesFamily, seen: Observation) {
+  const publication = await publicationOf(family, seen);
+  if (publication && publication.names.length === 0) {
+    seen.lacks(
+      reason.fixture(
+        "installed-profile-mismatch",
+        "The kit answers that the deployment implements extensions, and its published metadata names none"
+      )
+    );
+    return undefined;
+  }
+  return publication?.exchanges;
+}
+
+/** The deployment without the registered evidence profile: the measured one, or the Core-only one the kit opens. */
+async function ordinaryDeployment(target: ResourcesFamily) {
+  const own = target.implementsExtensions === true && !target.openExtensionDeployment;
+  const { family, close } = own
+    ? { family: target, close: () => Promise.resolve() }
+    : await deployment(target, "core-only");
+  return {
+    family,
+    close,
+    published: (seen: Observation) => (own ? ownExtensionsPublished(family, seen) : corePublishedOnly(family, seen)),
+    label: own ? "Own extensions active" : "Core-only",
+    where: own ? "a deployment whose published metadata names extensions of its own" : NO_PROFILE,
+  };
+}
+
+const NO_PROFILE = "a deployment whose published metadata names no extension profile";
+
+/** The extension profiles both published metadata documents name, with their exchanges. */
+async function publicationOf(family: ResourcesFamily, seen: Observation) {
   const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
   if (isNonDecision(metadata.status)) {
     seen.unresolved("The deployment's protected resource metadata");
@@ -158,17 +211,7 @@ async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
     );
     return undefined;
   }
-  const published = publishedExtensions(document, asDocument);
-  if (published.length > 0) {
-    seen.lacks(
-      reason.control(
-        "openExtensionDeployment.registered-evidence",
-        `The deployment publishes extension profiles (${JSON.stringify(published)}) but offers no deployment with the registered evidence profile`
-      )
-    );
-    return undefined;
-  }
-  return [metadata, asMetadata] as const;
+  return { names: publishedExtensions(document, asDocument), exchanges: [metadata, asMetadata] as const };
 }
 
 export async function exerciseProfile(
@@ -480,13 +523,10 @@ const discovery = defineCase(
  * Core's members, and no read served an evidence item whose shape could be widened.
  */
 async function coreTombstoneShape(target: ResourcesFamily) {
-  const { family, close } = await deployment(target, "core-only");
+  const { family, close, published: publishedBy, where } = await ordinaryDeployment(target);
   try {
-    const seen = new Observation(
-      "Exact Core response shapes of a deployment that publishes no extension profile",
-      true
-    );
-    const published = await corePublishedOnly(family, seen);
+    const seen = new Observation(`Exact Core response shapes of ${where}`, true);
+    const published = await publishedBy(seen);
     const write = family.controls?.write;
     if (!write) {
       seen.lacks(
@@ -537,13 +577,13 @@ async function coreTombstoneShape(target: ResourcesFamily) {
     }
     seen.expect(
       equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE),
-      "The metadata publishes no extension profile, the live record served no evidence item, and the client tombstone kept exactly Core's members.",
+      "The live record served no evidence item, and the client tombstone kept exactly Core's members.",
       "The client tombstone carried members outside Core's exact shape.",
       [...published, first, next]
     );
     return seen.sampledOutcome(
       "8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
-      "Client tombstone of a record deleted by its producer, in a deployment whose published metadata names no extension profile; no evidence item was served"
+      `Client tombstone of a record deleted by its producer, in ${where}; no evidence item was served`
     );
   } finally {
     await close();
@@ -705,20 +745,21 @@ const projection = defineCase(
   "profile-preserves-frozen-projection-and-required-refusals",
   ["8.L2060d"],
   async (target) => {
-    const plain = await deployment(target, "core-only");
+    const plain = await ordinaryDeployment(target);
     try {
       const enabled = await registeredDeployment(target);
       try {
         const seen = new Observation(
           enabled
             ? "The same frozen grant boundaries in Core-only and profile-enabled deployments"
-            : "The frozen grant boundaries of a deployment that publishes no extension profile",
+            : `The frozen grant boundaries of ${plain.where}`,
           true
         );
         // Core 2060: an extension "does not let a resource server exceed a projection limit ... or skip any rule that
         // requires it to reject input". A deployment with no extension profile is held to the same limits by Core itself,
-        // so its own answers decide them once its published metadata shows that none is installed.
-        const published = enabled ? undefined : await corePublishedOnly(plain.family, seen);
+        // so its own answers decide them once its published metadata shows that none is installed. A deployment that
+        // publishes extensions of its own is the one Core 2060 speaks of.
+        const published = enabled ? undefined : await plain.published(seen);
         if (!(enabled || published)) {
           return seen.outcome();
         }
@@ -734,7 +775,7 @@ const projection = defineCase(
           : undefined;
         const core = await projectionArm(plain.family, seen);
         const companion = enabled ? await projectionArm(enabled.family, seen) : undefined;
-        const arms = [["Core-only", core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
+        const arms = [[plain.label, core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
         for (const [label, arm] of arms) {
           const { metadataBefore, metadata, permitted, ungranted, filter, unknown, frozen, fields, name, id, title } =
             arm;
@@ -796,7 +837,7 @@ const projection = defineCase(
           "8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
           enabled
             ? "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member"
-            : "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in a deployment whose published metadata names no extension profile"
+            : `Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in ${plain.where}`
         );
       } finally {
         await enabled?.close();

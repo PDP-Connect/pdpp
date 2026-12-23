@@ -817,6 +817,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture | TargetEvidenceProfileFixture>;
   /**
+   * The kit's declaration answers that this deployment implements extensions of its own, so the measured deployment is
+   * one with extensions active. Its published metadata, not this answer, names them.
+   */
+  readonly implementsExtensions?: true;
+  /**
    * Provision the requested disposable configuration through normal deployment controls.
    * The complete installed profile set comes from the operator's inventory, independent of resource metadata.
    */
