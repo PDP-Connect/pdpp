@@ -5769,7 +5769,8 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   const wanted = [first.id, second.id];
   const answer = await arrange("Owner action ending two grants of one client", () => endMany(wanted, "keep"));
   family.capture.ownerEnding(answer.status, answer.body);
-  const result = object(object(answer.body).result);
+  // The rows are the answer itself or its `result` member: Core states what the result says, not where it stands.
+  const result = object(object(answer.body).result ?? answer.body);
   const listed = rows(result.grants).map(object);
   if (!(Array.isArray(result.grants) && typeof result.complete === "boolean")) {
     return unresolved("Owner action answer", "A decoded result with a complete flag and a result for each grant");

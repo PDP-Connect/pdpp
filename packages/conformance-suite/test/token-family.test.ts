@@ -1574,27 +1574,29 @@ test("AS-25 stays unresolved when the unauthenticated delete gets no decided rep
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("AS-44h fails when a grant the owner action reported recorded still reads back as active", async () => {
-  const caseId = "AS-44h/token-family-per-grant-results";
-  const results = await runWithFetchRewrite(
-    caseId,
-    async () => undefined,
-    (family) => ({
-      ...family,
-      controls: {
-        ...family.controls,
-        // A test control that reports both grants recorded without ending them, as a product with this defect would.
-        endGrants: async (grantIds) => ({
-          status: 200,
-          body: { result: { complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) } },
-        }),
-      },
-    }),
-    true
-  );
-  const result = results.find((candidate) => candidate.caseId === caseId);
-  assert.equal(result?.outcome, "fail", JSON.stringify(result ?? results));
-});
+for (const [name, shape] of [
+  ["in a result member", (result: unknown) => ({ result })],
+  ["as the answer itself", (result: unknown) => result],
+] as const) {
+  test(`AS-44h fails when a grant the owner action reported recorded, ${name}, still reads back as active`, async () => {
+    const caseId = "AS-44h/token-family-per-grant-results";
+    const results = await runWithFetchRewrite(
+      caseId,
+      async () => undefined,
+      (family) => ({
+        ...family,
+        controls: {
+          ...family.controls,
+          // A test control that reports both grants recorded without ending them, as a product with this defect would.
+          endGrants: async (grantIds) => ({ status: 200, body: shape({ complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) }) }),
+        },
+      }),
+      true
+    );
+    const result = results.find((candidate) => candidate.caseId === caseId);
+    assert.equal(result?.outcome, "fail", JSON.stringify(result ?? results));
+  });
+}
 
 test("D3-3 counts a recovery reply as positive only when it returns a grant or a permitted lifecycle answer", () => {
   assert.equal(recoveryResponseIsPositive({ access_token: "t", token_type: "Bearer" }), false);

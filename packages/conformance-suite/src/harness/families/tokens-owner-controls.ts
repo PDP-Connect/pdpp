@@ -82,7 +82,12 @@ export function kitTokenOwnerControls(
         if (disposition !== "keep") {
           throw stop.control("grantEnd.many.delete", "One owner action that ends several grants and erases what the client holds");
         }
-        const reply = await sendAsOwner(routes.grantsEnd as RouteTemplate, { grantId: grantIds[0], grantIds, disposition: "keep" });
+        const reply = await sendAsOwner(routes.grantsEnd as RouteTemplate, {
+          grantId: grantIds[0],
+          grantIds,
+          disposition: "keep",
+          dispositions: Object.fromEntries(grantIds.map((grantId) => [grantId, "keep"])),
+        });
         return { status: reply.status, body: reply.json };
       }
     : undefined;
