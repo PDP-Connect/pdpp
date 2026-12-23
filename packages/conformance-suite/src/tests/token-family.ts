@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
+import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { restoreStage } from "../harness/restore-timeline.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
@@ -319,7 +320,9 @@ export async function oauth(
   let lastRedemption: Record<string, string> | undefined;
   /** An owner-approved authorization code with the form that redeems it, nothing redeemed yet. */
   async function authorize(details: readonly unknown[], choice?: TokenOwnerChoice): Promise<Record<string, string>> {
-    const expiryChoice = client.id === family.expiryClient?.id ? family.expiryClientChoice?.() : undefined;
+    // A recovery request asks for no new grant, so the owner's decision on it has no end date to choose.
+    const recovery = details.some((detail) => object(detail).type === LIFECYCLE_RECOVERY);
+    const expiryChoice = client.id === family.expiryClient?.id && !recovery ? family.expiryClientChoice?.() : undefined;
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
