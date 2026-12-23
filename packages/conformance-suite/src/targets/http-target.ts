@@ -50,13 +50,13 @@ import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
-import { carries, clientRevocation } from "../harness/families/flip-life-members.ts";
+import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import type { CompanionAuthorization } from "../harness/families/authorization.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { severalGrantsFromKit } from "../harness/families/several-grants-from-kit.ts";
-import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
+import { ownerSetsExpiry, shortGrantEnding, suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
@@ -1643,13 +1643,13 @@ export class HttpTargetAdapter implements TargetAdapter {
     const kit = this.config.kit;
     const seeded = this.seededStreams.find((candidate) => candidate.name === stream);
     const expiryClient = kit?.parameters.clients?.some((c) => c.name === "expiry") === true;
-    const ownerChooses = [kit?.parameters.routes?.reviewRead, kit?.parameters.routes?.reviewDecision].some((route) => route !== undefined && carries(route, "ownerExpiresAt"));
+    const ownerChooses = ownerSetsExpiry(kit);
     if (!(kit && this.members.issueGrant && seeded && (expiryClient || ownerChooses))) {
       return null;
     }
     const grant = await this.members.issueGrant({
       ...(expiryClient && { client: "expiry" }),
-      ...(ownerChooses && { ownerExpiresAt: new Date(Date.now() + 20_000).toISOString() }),
+      ...(ownerChooses && { ownerExpiresAt: shortGrantEnding() }),
       streams: [{ name: seeded.name, fields: [...seeded.fields] }],
     });
     if (!grant) {

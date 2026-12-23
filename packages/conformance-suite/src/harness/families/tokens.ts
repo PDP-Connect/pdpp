@@ -414,6 +414,11 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    */
   readonly expiryClient?: TokenLifecycleFamily["client"];
   /**
+   * The end the owner sets for each grant of `expiryClient`, on a target where the owner's review sets it and not the
+   * registration. Absent when the target gives that client a short lifetime by itself.
+   */
+  readonly expiryClientChoice?: () => TokenOwnerChoice;
+  /**
    * The kit's second client (`client2`), held under the id its grants name: for a client registered by a hosted
    * metadata document that id is the document's URL, and its redirect is the one the document lists. A recovery
    * asked as this client is sent as it. Absent when the kit registers no second client the suite can act as.

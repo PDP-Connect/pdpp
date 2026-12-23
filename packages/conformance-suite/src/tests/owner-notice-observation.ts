@@ -83,6 +83,27 @@ function durations(text: string): readonly number[] {
   });
 }
 
+const DUTY = new RegExp(`${STOP_USE.source}|${DELETION.source}`, "giu");
+
+/**
+ * The parts of a section that speak of one duty. One sentence can state both ("must stop using it as soon as it can and
+ * delete it within 30 days"), so each duty's words run from its verb to the other duty's, and a period belongs only to
+ * the duty whose words hold it. Words before the first duty belong to that duty; a section that names neither is one part.
+ */
+function wordsAbout(text: string, pattern: RegExp): string {
+  const verbs = [...text.matchAll(DUTY)];
+  if (verbs.length === 0) return text;
+  return text
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .flatMap((sentence) => {
+      const found = [...sentence.matchAll(DUTY)];
+      return found.map(({ index, 0: verb }, at) =>
+        pattern.test(verb) ? sentence.slice(at === 0 ? 0 : index, found[at + 1]?.index) : ""
+      );
+    })
+    .join("\n");
+}
+
 function durationFact(
   entries: readonly (readonly [string, string])[],
   pattern: RegExp,
@@ -91,9 +112,10 @@ function durationFact(
 ): boolean | undefined {
   const noted = entries.filter(([label, text]) => pattern.test(label) || pattern.test(text));
   const values = [...new Set(noted.flatMap(([, text]) => durations(text)))];
+  const stated = [...new Set(noted.flatMap(([, text]) => durations(wordsAbout(text, pattern))))];
   // An independently normalized fact can resolve the amount in unfamiliar wording,
-  // but cannot overrule an explicitly contradictory amount from the same section.
-  if (values.length === 1 && !values.includes(expected) && noted.some(([, text]) => WRONG_WINDOW.test(text))) {
+  // but cannot overrule an explicitly contradictory amount for the same duty.
+  if (stated.length === 1 && !stated.includes(expected) && noted.some(([, text]) => WRONG_WINDOW.test(text))) {
     return false;
   }
   return structured === undefined ? values.includes(expected) || undefined : structured === expected;

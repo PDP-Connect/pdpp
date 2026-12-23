@@ -104,3 +104,15 @@ test("a standing reading's reader is named in the evidence", async () => {
   assert.equal(result.outcome, "pass");
   assert.match(result.outcome === "pass" ? (result.evidence?.[0]?.source ?? "") : "", /independent review agent/u);
 });
+
+test("a period belongs to the duty whose words hold it, also when one sentence states both duties", async () => {
+  const outcome = async (sentence: string) =>
+    (await deleteNoticeReviewed({ statements: [`${sentence} It may keep other data until its retention limit.`] }, "grant-1")).outcome;
+  // "30 days" is the deletion period here; the sentence states no period for stopping.
+  assert.equal(await outcome("The app must stop using the data as soon as it can and delete it within 30 days."), "not-run");
+  assert.equal(await outcome("The app must stop using the data within 48 hours and delete it within 30 days."), "not-run");
+  // Protected risk: a wrong period for either duty still fails.
+  assert.equal(await outcome("The app must stop using the data within 5 days and delete it within 30 days."), "fail");
+  assert.equal(await outcome("Within 5 days the app must stop using the data, and delete it as soon as it can."), "fail");
+  assert.equal(await outcome("The app must stop using the data as soon as it can and delete it within 60 days."), "fail");
+});

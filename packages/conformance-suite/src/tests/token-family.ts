@@ -319,6 +319,7 @@ export async function oauth(
   let lastRedemption: Record<string, string> | undefined;
   /** An owner-approved authorization code with the form that redeems it, nothing redeemed yet. */
   async function authorize(details: readonly unknown[], choice?: TokenOwnerChoice): Promise<Record<string, string>> {
+    const expiryChoice = client.id === family.expiryClient?.id ? family.expiryClientChoice?.() : undefined;
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
@@ -351,7 +352,7 @@ export async function oauth(
       for (const [name, value] of Object.entries(query)) {
         owner.searchParams.set(name, value);
       }
-      location = await family.approve(owner.href, choice, { state, redirectUri: client.redirectUri });
+      location = await family.approve(owner.href, choice ?? expiryChoice, { state, redirectUri: client.redirectUri });
     } else {
       established(
         !choice,

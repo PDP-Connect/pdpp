@@ -22,6 +22,7 @@ import { ProductAnswer } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { CompanionAuthorization } from "./authorization.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
+import { carries } from "./flip-life-members.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import { inspectStoredCredentials } from "./token-storage.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
@@ -183,6 +184,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
     // owner's browser returns to the same listener as for every client of the kit.
     ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
+    ...(ownerSetsExpiry(parts.run) && { expiryClientChoice: () => ({ expiresAt: shortGrantEnding() }) }),
     // The kit's second client, held by the hosted client-document URL its grants name as its client id, with the
     // redirect its document lists, so a recovery of its grants can be asked as that client.
     ...optional("otherClient", otherClientOf(journey)),
@@ -209,6 +211,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
   };
+}
+
+/** About 20 s from now, in whole seconds: time to redeem and read once, and a short wait for the ending. */
+export const shortGrantEnding = (): string => `${new Date(Date.now() + 20_000).toISOString().slice(0, 19)}Z`;
+
+/** Whether the owner's review of this kit takes the grant's end (`{ownerExpiresAt}`). */
+export function ownerSetsExpiry(run: KitRun | undefined): boolean {
+  const routes = run?.parameters.routes;
+  return [routes?.reviewRead, routes?.reviewDecision].some((route) => route !== undefined && carries(route, "ownerExpiresAt"));
 }
 
 function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
