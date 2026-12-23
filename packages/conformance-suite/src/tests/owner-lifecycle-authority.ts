@@ -16,6 +16,7 @@ import {
   decodedAnswer,
   issue,
   issuedArtifact,
+  lifecycle,
   list,
   needOwnerEvidence,
   object,
@@ -158,6 +159,29 @@ function whenQueriesNotLimited(admitted: readonly PdppResponse[]): AssertionOutc
   };
 }
 
+/** The verdict when a long burst of queries of one grant meets no limit; undefined when the AS limits them or has its own control. */
+export async function lifecycleQueriesUnlimited(
+  open: NonNullable<Parameters<FamilyCase<"tokens">["run"]>[0]["openOwnerLifecycle"]>
+): Promise<AssertionOutcome | undefined> {
+  const opened = await open();
+  try {
+    const { ownerHistory } = opened;
+    if (!ownerHistory || ownerHistory.enableQueryLimit) return undefined;
+    const query = await lifecycle(opened);
+    const grant = await issue(opened);
+    const admitted: PdppResponse[] = [];
+    while (admitted.length < QUOTA_PROBE_LIMIT) {
+      // biome-ignore lint/performance/noAwaitInLoops: a burst of one client, one query after another.
+      const reply = await decidingRun(() => query(grant));
+      if (!status(reply, grant.grantId, "active", "permitted")) return undefined;
+      admitted.push(reply);
+    }
+    return whenQueriesNotLimited(admitted);
+  } finally {
+    await opened.close();
+  }
+}
+
 async function quotaWithoutControl(input: {
   readonly fixture: OwnerHistoryFixture;
   readonly query: Query;
@@ -181,9 +205,6 @@ async function quotaWithoutControl(input: {
     } else {
       aAdmitted.push(reply);
     }
-  }
-  if (!aLimited && aAdmitted.every((reply) => status(reply, a.grantId, "active", "permitted"))) {
-    return { "7.21-21b": whenQueriesNotLimited(aAdmitted) };
   }
   const limitedAt = fixture.now();
   const interval = aLimited ? advertisedInterval(aLimited, start) : Number.NaN;

@@ -1,14 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { CaseChannelError } from "../harness/case-channel-client.ts";
-import { stop } from "../harness/case-stop.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { CaseVerdict, FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
-import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
+import { lifecycleQueriesUnlimited, OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
 import { needOwnerEvidence } from "./owner-lifecycle-kit.ts";
 
 // The same lifecycle query quota case (7.21-21b) on a throwaway server whose clock is moved forward inside its own
@@ -47,13 +45,19 @@ async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
   if (!realWait) {
     throw new Error(`The real-wait case ${REAL_WAIT_CASE} is missing.`);
   }
+  // The long-lived tokens of the case below matter only for the wait after an HTTP 429, and a product may have no setting
+  // for them. Whether it limits the queries at all is asked first, on the product as it is.
+  const unlimited = await lifecycleQueriesUnlimited(open);
+  if (unlimited) {
+    return { byRecord: { "7.21-21b": unlimited } };
+  }
   let control = "preload";
   const verdict = await realWait.run({
     ...family,
     openOwnerLifecycle: async (options) => {
-      const { fixture, shortTokens } = await openForQuota(open, options);
+      const fixture = await open(options);
       ({ control } = fixture.movableClock);
-      return shortTokens ? { ...fixture, advanceTo: needsLongTokens } : fixture;
+      return fixture;
     },
   });
   // The label is the one the isolated-control cases carry (lifecycle-durability.ts); its fields are shared by both shapes.
@@ -61,27 +65,6 @@ async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
     movedClockWording(verdict) as unknown as CaseVerdict,
     `movable clock (${control}); measured with the server's clock moved forward, the real one-hour wait is a separate confirmation run`
   ) as unknown as CaseResult;
-}
-
-type OpenMovable = NonNullable<TokensFamily["openOwnerLifecycleMovableClock"]>;
-
-/**
- * The long access tokens matter only where the AS limits queries, because only then does the case go on to the next
- * interval. A product with no setting for them is opened as it is: whether it limits queries at all is asked first.
- */
-async function openForQuota(open: OpenMovable, options: Parameters<OpenMovable>[0]) {
-  try {
-    return { fixture: await open(options), shortTokens: false };
-  } catch (error) {
-    if (error instanceof CaseChannelError && error.publicCode === "restart-configuration-refused") {
-      return { fixture: await open(), shortTokens: true };
-    }
-    throw error;
-  }
-}
-
-function needsLongTokens(): never {
-  throw stop.control("configuration.lifetimes.accessToken", "An access-token lifetime longer than the advertised retry interval, to query the same grants again after it");
 }
 
 /** The real-wait case says no clock moved; here the server's clock was moved forward inside its process. */
