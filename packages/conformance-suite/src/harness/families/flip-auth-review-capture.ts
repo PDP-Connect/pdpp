@@ -261,6 +261,8 @@ export async function readOpenReview(
     read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
       ? { status: 400, body: plainObject(read.reply.json) }
       : undefined;
+  // The same route refusing the choice the owner made: the review of that choice does not exist, and its answer says why.
+  const refusedChoice = finalChoice !== undefined && read !== undefined && refusesChoice(read) ? read.reply : undefined;
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
     for (const command of onePage.commands) {
@@ -314,7 +316,8 @@ export async function readOpenReview(
     // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no
     // bound as a value. When the kit's page task read that wording, the route's `time_constraint` is the bound it states:
     // the signed adapter read the window the same way. A review whose page showed no time wording takes no bound.
-    const window = timeExplanation ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
+    // A page of several streams words each window beside its stream: the kit then names `stream.{stream}.time`.
+    const window = timeExplanation ?? get(`stream.${name}.time`) ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
     return {
       ...(window && { time_constraint: window }),
       name, fields, instance_ids: instanceIds,
@@ -438,8 +441,13 @@ export async function readOpenReview(
     declarationVersion: text(returned.declarationVersion),
     sourceKind: text(returned.sourceKind),
     ...(refusal !== undefined && { refusal }),
+    ...(refusedChoice !== undefined && { refusedChoice }),
   };
 }
+
+/** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
+export const refusesChoice = ({ reply }: RouteReply): boolean =>
+  reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
 
 /** An issued grant ID is read only from a successful Core token response. */
 export function grantOfToken(status: number, body: unknown): Record<string, unknown> | undefined {

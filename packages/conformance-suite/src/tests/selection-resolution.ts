@@ -2617,9 +2617,10 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      // Members whose value is undefined count as omitted; every other member must match in both directions.
+      // A member with no value (undefined, or null in a product's own artifact) counts as omitted; every other member must
+      // match in both directions.
       const presented = (shownOrArtifact: Readonly<Record<string, unknown>> | undefined) =>
-        Object.fromEntries(Object.entries(shownOrArtifact ?? {}).filter(([, value]) => value !== undefined));
+        Object.fromEntries(Object.entries(shownOrArtifact ?? {}).filter(([, value]) => value !== undefined && value !== null));
       const reviewedDisplay = presented(shown.clientDisplay);
       if (Object.keys(reviewedDisplay).length === 0) {
         return fail("Owner review rendered no requester metadata although the registered client supplied it.");

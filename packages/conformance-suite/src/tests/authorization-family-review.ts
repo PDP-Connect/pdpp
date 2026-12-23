@@ -217,6 +217,26 @@ export async function capture(family: AuthorizationFamily, response: Response, n
 
 type Exchange = Awaited<ReturnType<typeof capture>>;
 
+/**
+ * A sign-in redirect may repeat the request it came from in its return address. Two trials that send different details on
+ * purpose then differ by the client's own words, which tell the client nothing. Only the exact text the client sent is set
+ * aside, at any depth of URL encoding up to two; anything the product adds beside it is still compared.
+ */
+export function withoutOwnDetails<E extends Pick<Exchange, "headers">>(exchange: E, sent: readonly unknown[]): E {
+  const { location } = exchange.headers;
+  if (location === undefined) {
+    return exchange;
+  }
+  const encodings = (value: string) => [encodeURIComponent(value), new URLSearchParams({ v: value }).toString().slice(2)];
+  const raw = JSON.stringify(sent);
+  const once = encodings(raw);
+  const forms = [...once.flatMap(encodings), ...once, raw].sort((a, b) => b.length - a.length);
+  return {
+    ...exchange,
+    headers: { ...exchange.headers, location: forms.reduce((text, form) => text.replaceAll(form, "own-details"), location) },
+  };
+}
+
 /** Alternating delimiters (even indexes) and value tokens (odd indexes). */
 const VALUE_TOKENS = /([A-Za-z0-9_.~-]+)/u;
 /** Token positions that differ between two answers to the same request; `all` when the answers do not even share a shape. */
@@ -407,7 +427,7 @@ async function comparison(
     ? await client.follow(handle, undefined, "signed-out")
     : await client.direct([requestDetail], {}, undefined, "signed-out");
   const stagedMs = performance.now() - before;
-  const prior = await capture(family, pending, "interaction");
+  const prior = withoutOwnDetails(await capture(family, pending, "interaction"), [requestDetail]);
   const consumed = handle ? await capture(family, await client.follow(handle, undefined, "signed-out")) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.

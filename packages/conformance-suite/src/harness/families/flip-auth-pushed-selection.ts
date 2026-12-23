@@ -44,7 +44,7 @@ import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, readsOpenReview, refusesChoice, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -98,10 +98,6 @@ export function pushedOwnerCallback(
     redirect: { location: registered.href, registeredUri: redirectUri },
   };
 }
-
-/** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
-const refusesChoice = ({ reply }: RouteReply): boolean =>
-  reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
 
 /** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
 export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
@@ -353,10 +349,15 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // A choice staged on the page is read on the final review it led to. A page that could not make the choice, or that
         // already sent the owner back, left no final review: the case reads the review the request opened.
         const final = staged?.opened.outcome.kind === "awaiting-decision" ? { outcome: staged.opened.outcome, choice: staged.finalChoice } : undefined;
-        const review = await readOpenReview(run, owner, final?.outcome ?? outcome, text(plainObject(named).id), narrowingQuery, final?.choice);
+        // A choice the page has no control for is made on the product's owner routes: the review of it is the one they state.
+        const onRoute =
+          final === undefined && staged !== undefined && routeChoice !== undefined && readsOpenReview(run) && pageCannotCarryChoice(staged.opened.outcome)
+            ? { values: routeChoice }
+            : undefined;
+        const review = await readOpenReview(run, owner, final?.outcome ?? outcome, text(plainObject(named).id), narrowingQuery, final?.choice ?? onRoute);
         return {
           review: {
-            shown: review.terms,
+            shown: onRoute && review.artifact ? review.artifact : review.terms,
             ...(review.earlierSteps.length > 0 && { earlierSteps: review.earlierSteps }),
             ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
@@ -370,6 +371,21 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             // The terms the review revision binds are the ones the review route read under that digest.
             ...(review.artifact && review.revision !== undefined && review.revision !== "" && { revision: review.artifact }),
             approve: async () => {
+              if (final !== undefined && review.refusedChoice !== undefined) {
+                // The page left out part of the choice and the product refuses the whole of it: approving that page would be another
+                // choice. When the choice cannot become a grant at all, the owner's one decision left is to decline.
+                const declined = selection !== undefined && choiceFallsShort(selection, details)
+                  ? await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: undefined, sourceAlias: review.sourceAlias }, "deny")
+                  : undefined;
+                const sentBack = arrivalFromRoute(declined?.arrival, state);
+                const error = sentBack?.get("error") ?? undefined;
+                return {
+                  outcome: sentBack === undefined || error === undefined
+                    ? answerOfRoute(review.refusedChoice, run.parameters.ownerTermRefusal)
+                    : { status: 302, body: Object.fromEntries(sentBack), errorCode: error, redirect: { ...redirectOf(values.redirectUri, sentBack), provenance: "owner-route" as const } },
+                  ...(await pairedIssuanceReads(issuedBefore, listing)),
+                };
+              }
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams, routed.retention) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.

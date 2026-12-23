@@ -16,9 +16,10 @@ import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const REDIRECT = "http://127.0.0.1:9/callback";
 const details = [{ type: "https://pdpp.dev/data-access", source: { id: "src" }, streams: [{ name: "items" }, { name: "other" }] }];
+const requiresOther = [{ ...details[0], streams: [{ name: "items" }, { name: "other", necessity: "required" }] }];
 const onlyItems = { streams: [{ name: "items" }] };
 
-async function chooseItems(mode: "marked" | "unmarked" | "no-control" | "cannot be met" | "stopped") {
+async function chooseItems(mode: "marked" | "unmarked" | "no-control" | "cannot be met" | "stopped" | "below minimum") {
   const calls: string[] = [];
   let state = "";
   const server = createServer((incoming, outgoing) => {
@@ -32,11 +33,12 @@ async function chooseItems(mode: "marked" | "unmarked" | "no-control" | "cannot 
       }
       if (incoming.url?.startsWith("/review/")) {
         calls.push(`read ${incoming.url.slice("/review/".length)}`);
+        if (mode === "below minimum") return answer(403, { error: { code: "access_denied", message: "Below a required minimum." } });
         return answer(200, { reviewDigest: "digest" });
       }
       if (incoming.url === "/decide") {
         calls.push(`route ${body}`);
-        if (mode === "cannot be met" || mode === "stopped") {
+        if (mode === "cannot be met" || mode === "stopped" || mode === "below minimum") {
           return body.includes('"deny"')
             ? outgoing.writeHead(302, { location: `${REDIRECT}?${new URLSearchParams({ error: "access_denied", state })}` }).end()
             : answer(400, { error: { code: "invalid_details", message: "Not a selection this server holds." } });
@@ -108,7 +110,7 @@ async function chooseItems(mode: "marked" | "unmarked" | "no-control" | "cannot 
       shownRefusal: async () => (mode === "cannot be met" ? { via: "owner-page" } : undefined),
     } as unknown as PushedOwner;
     const members = pushedSelectionMembers({ run, owner: async () => owner, sourceId: async () => "src", selectionSource: async () => ({ instanceId: "inst", declaredFields: () => ["id"] }) as never });
-    const submitted = await (await members?.selectionFixture())?.submit(details);
+    const submitted = await (await members?.selectionFixture())?.submit(mode === "below minimum" ? requiresOther : details);
     const chosen = await submitted?.choose?.(mode === "cannot be met" || mode === "stopped" ? undefined : (onlyItems as never));
     assert.ok(chosen && "review" in chosen);
     const approved = await chosen.review.approve?.();
@@ -138,6 +140,13 @@ it("sends a choice the page has no control for to the decision route, and decide
 it("sends the client the owner's decline when the page and the route both refuse to approve", async () => {
   const { calls, error, status } = await chooseItems("cannot be met");
   assert.deepEqual(calls.filter((call) => call.startsWith("route ")).map((call) => /"decision":"(\w+)"/u.exec(call)?.[1]), ["approve", "deny"]);
+  assert.deepEqual({ error, status }, { error: "access_denied", status: 302 });
+});
+
+it("declines, and approves nothing, when the product refuses the review of a choice that cannot become a grant", async () => {
+  const { calls, error, status } = await chooseItems("below minimum");
+  assert.equal(calls.some((call) => call.startsWith("decide ")), false);
+  assert.deepEqual(calls.filter((call) => call.startsWith("route ")).map((call) => /"decision":"(\w+)"/u.exec(call)?.[1]), ["deny"]);
   assert.deepEqual({ error, status }, { error: "access_denied", status: 302 });
 });
 
