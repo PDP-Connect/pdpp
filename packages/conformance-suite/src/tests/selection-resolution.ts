@@ -2918,6 +2918,7 @@ export const SELECTION_RESOLUTION_CASES = [
           }
           if (
             decision.outcome.ownerPageRefusal === undefined &&
+            !decision.outcome.refusedOnPage &&
             !denied(decision.outcome, "invalid_authorization_details")
           ) {
             return inconclusive(

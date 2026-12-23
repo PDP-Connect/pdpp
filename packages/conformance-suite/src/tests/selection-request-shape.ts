@@ -138,10 +138,13 @@ function redirectRefusal(redirect: NonNullable<SelectionOutcome["redirect"]>, st
   );
 }
 
-/** A client-bound terminal refusal, not an owner decision route's redirect hint. */
+/**
+ * A client-bound terminal refusal, not an owner decision route's redirect hint. When the page itself refused the request and
+ * the owner declined on the route, that route's redirect is the one the client receives.
+ */
 export function terminalSelectionRefusal(outcome: SelectionOutcome, code: string): boolean {
   const observed = outcome.redirect;
-  if (!observed || observed.provenance === "owner-route" || !redirectRefusal(observed, outcome.status, code)) {
+  if (!observed || (observed.provenance === "owner-route" && !outcome.refusedOnPage) || !redirectRefusal(observed, outcome.status, code)) {
     return false;
   }
   const states = URL.parse(observed.location)?.searchParams.getAll("state");

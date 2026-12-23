@@ -416,6 +416,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let routeOnly = narrowed !== undefined || conditioned !== undefined;
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
+              let declinedAfterPageRefusal = false;
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
               const unanswered = callback === undefined && plan === undefined && !pageCannotCarry;
               const pageRefuses = unanswered && decided.outcome.kind === "stuck" && (await owner.shownRefusal()) !== undefined;
@@ -431,7 +432,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 // "Authorization privacy boundary"), and the client learns of it when the owner goes back.
                 if (viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && (pageRefuses || (selection !== undefined && choiceFallsShort(selection, details)))) {
                   const declined = await decideOnRoute(run, owner, open, "deny");
-                  if (declined?.arrival !== undefined) viaRoute = declined;
+                  if (declined?.arrival !== undefined) {
+                    viaRoute = declined;
+                    declinedAfterPageRefusal = pageRefuses;
+                  }
                 }
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
@@ -452,6 +456,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                     status: 302,
                     body: Object.fromEntries(callback),
                     ...(error !== null && { errorCode: error }),
+                    ...(declinedAfterPageRefusal && error !== null && { refusedOnPage: true as const }),
                     redirect: {
                       ...redirectOf(values.redirectUri, callback),
                       ...(routeOnly && { provenance: "owner-route" as const }),

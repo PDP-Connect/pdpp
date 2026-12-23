@@ -849,6 +849,11 @@ export interface SelectionOutcome {
    * `reason` is the page's own text and `url` the page it served.
    */
   readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
+   * Set when the product's page refused to let the owner approve this request, and the owner then declined it: the rest of
+   * the outcome is what the client received for that decline. The refusal itself is the product's answer to the request.
+   */
+  readonly refusedOnPage?: true;
   /** Set when the 409 stale_review answered the owner's proposed term in the words the kit declares for refusing a term (`ownerTermRefusal`): a refusal, not the review having moved on. */
   readonly ownerTermRefused?: true;
   /**

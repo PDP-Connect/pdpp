@@ -133,7 +133,7 @@ async function rejectedInReview(
       return inconclusive("Approval returned no observed client result.", shown);
     }
     ({ outcome } = decision);
-    ownerPageRefused = outcome.ownerPageRefusal !== undefined;
+    ownerPageRefused = outcome.ownerPageRefusal !== undefined || outcome.refusedOnPage === true;
     shown.push(...capturedExchanges(outcome));
   }
   const body =

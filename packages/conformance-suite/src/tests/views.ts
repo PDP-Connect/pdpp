@@ -209,7 +209,7 @@ async function undefinedViewInReview(adapter: TargetAdapter): Promise<CaseVerdic
   }
   const { outcome } = decision;
   const refusedHere = outcome.status >= 400 && !isProductAnswerNonDecision(outcome.status);
-  if (outcome.ownerPageRefusal !== undefined || (refusedHere && outcome.errorCode !== "access_denied") || terminalSelectionRefusal(outcome, SELECTION_ERROR)) {
+  if (outcome.ownerPageRefusal !== undefined || outcome.refusedOnPage || (refusedHere && outcome.errorCode !== "access_denied") || terminalSelectionRefusal(outcome, SELECTION_ERROR)) {
     return pass(shown);
   }
   // The owner approved and the client still received access_denied and no code: the AS refused. Core 1228 has the AS give the

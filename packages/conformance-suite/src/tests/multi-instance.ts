@@ -958,7 +958,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
             return stuck;
           }
           const expectedAlone = alone[slot] ?? [];
-          const seenAlone = result.pages.flatMap((page) => page.ids);
+          // Other cases write to this stream too: the order is judged on the rows this case wrote.
+          const seenAlone = result.pages.flatMap((page) => page.ids).filter((id) => expectedAlone.includes(id));
           if (result.stoppedAt) {
             return inconclusive(NO_NEXT_CURSOR_SKIP);
           }
@@ -982,7 +983,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         recordIdentity(first, "\u{10000}"),
         recordIdentity(second, "a"),
       ];
-      const seen = result.pages.flatMap((page) => page.ids);
+      // Other cases write to this stream too: the order is judged on the rows this case wrote.
+      const seen = result.pages.flatMap((page) => page.ids).filter((id) => expected.includes(id));
       const wrong = (result.stoppedAt ? seen : expected).some((_id, index) => seen[index] !== expected[index]);
       if (wrong || (!result.stoppedAt && seen.length !== expected.length)) {
         return fail(
