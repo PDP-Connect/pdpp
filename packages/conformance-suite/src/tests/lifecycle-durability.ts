@@ -64,6 +64,7 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 import { forRecord } from "./lifecycle-record-verdict.ts";
+import { supersededRevocationUndecided } from "./lifecycle-revocation.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -1722,11 +1723,17 @@ const packageCase = (
 async function packageDisconnect(
   fixture: LifecycleFixture,
   bundle: LifecyclePackageFixture
-): Promise<PdppResponse | null> {
+): Promise<{ readonly status: number | null; readonly json?: unknown; readonly headers?: Headers } | null> {
   const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   const endpoint = object(metadata.json).pdpp_package_disconnect_endpoint;
-  if (metadata.status !== 200 || typeof endpoint !== "string") {
+  if (metadata.status !== 200) {
     return null;
+  }
+  if (typeof endpoint !== "string") {
+    // Core 2781: a revocation of the refresh token conveys the owner's choice for every grant that its family or package covers.
+    return bundle.refreshToken && fixture.revokeToken
+      ? { status: await fixture.revokeToken(bundle.refreshToken, "refresh_token", { disposition: "delete" }) }
+      : null;
   }
   return await request(fixture.metadataUrl, endpoint, {
     method: "POST",
@@ -1751,7 +1758,7 @@ async function checkPartialDisconnect(
   fixture: LifecycleFixture,
   query: LifecycleClient,
   bundle: LifecyclePackageFixture,
-  response: PdppResponse | null
+  response: Awaited<ReturnType<typeof packageDisconnect>>
 ): Promise<CaseVerdict | undefined> {
   const [a, b] = bundle.children;
   const result = object(response?.json);
@@ -1760,7 +1767,7 @@ async function checkPartialDisconnect(
   if (
     response?.status !== 503 ||
     result.error !== "temporarily_unavailable" ||
-    !response.headers.get("retry-after") ||
+    !response.headers?.get("retry-after") ||
     rows.length !== 2 ||
     !rows.some((row) => row.grant_id === a.grantId && row.status === "pending") ||
     !rows.some((row) => row.grant_id === b.grantId && row.status === "recorded")
@@ -1788,7 +1795,7 @@ const pause = waitForCaseWallClock;
  * P1a without the clock: the child's ending and the later package delete are separated by a short real pause, and
  * every ending is judged against the answer's own times (Core 2783: 200 only when every requested ending is durable).
  */
-async function packageDeleteIncludesEndedChild(
+export async function packageDeleteIncludesEndedChild(
   fixture: LifecycleFixture,
   query: LifecycleClient,
   bundle: LifecyclePackageFixture
@@ -1812,6 +1819,9 @@ async function packageDeleteIncludesEndedChild(
   }
   await pause(REAL_PAUSE_MS);
   const result = await packageDisconnect(fixture, bundle);
+  if (result !== null && result.status === null) {
+    return inconclusive("The client's delete for the whole package got no answer that decides it.");
+  }
   if (result?.status !== 200 || !endedByAssessment(entry(await query(b), b), "revoked", "erase")) {
     return fail("Authenticated delete did not complete for both children.");
   }
@@ -1819,6 +1829,74 @@ async function packageDeleteIncludesEndedChild(
   return endedByAssessment(endedAnswer, "revoked", "erase") && time(endedAnswer.ended_at) === time(keptAnswer.ended_at)
     ? pass()
     : fail("The ended child was skipped or its original ending was replaced.");
+}
+
+/**
+ * P1a's variant through the client's ordinary revocation (Core 2781, 2783), for an AS that advertises no package endpoint.
+ * The write that ends the active child fails once. The request is then not complete (503), each child has its earlier
+ * answer or its whole result, and the retry completes both without a change of the first ending or of a recorded instruction.
+ */
+export async function interruptedFamilyDelete(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  bundle: LifecyclePackageFixture
+): Promise<CaseVerdict> {
+  const [a, b] = bundle.children;
+  if (!(bundle.refreshToken && fixture.revokeToken && fixture.failNextChildWrite && fixture.observeChildWriteInterruption)) {
+    return lifecycleControlGap(
+      fixture,
+      ["revokeToken", "failNextChildWrite", "observeChildWriteInterruption"],
+      "No client revocation of a credential that covers two grants, with a witnessed failure of one write."
+    );
+  }
+  const { acknowledged } = await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" });
+  const kept = entry(await query(a), a);
+  if (!(acknowledged && endedByAssessment(kept, "revoked", "permitted") && matches(entry(await query(b), b), "active", "permitted"))) {
+    return notRun(
+      reason.fixture("package-with-revoked-and-active-children", "The fixture did not establish a package with one revoked and one active child.")
+    );
+  }
+  await pause(REAL_PAUSE_MS);
+  await fixture.failNextChildWrite(b.grantId);
+  const interrupted = await packageDisconnect(fixture, bundle);
+  const witness = await fixture.observeChildWriteInterruption();
+  if (witness?.grantId !== b.grantId) {
+    return notRun(reason.fixture("independently-witnessed-interrupted-write", "No independent witness that the write for the active child failed."));
+  }
+  if (interrupted?.status !== 503) {
+    return interrupted === null || interrupted.status === null
+      ? inconclusive("The interrupted delete got no answer.")
+      : fail(`The client's delete was answered HTTP ${interrupted.status}, not 503, although the write for one grant had failed.`);
+  }
+  const firstEnding = (answer: WireObject) => time(answer.ended_at) === time(kept.ended_at);
+  const between = [entry(await query(a), a), entry(await query(b), b)] as const;
+  const erased = between.map((answer) => endedByAssessment(answer, "revoked", "erase"));
+  if (
+    !((erased[0] || endedByAssessment(between[0], "revoked", "permitted")) && firstEnding(between[0])) ||
+    !(erased[1] || matches(between[1], "active", "permitted"))
+  ) {
+    return fail("After the interrupted delete a grant had neither its earlier answer nor its whole result.");
+  }
+  await pause(REAL_PAUSE_MS);
+  // The second request is a retry of the first; the third repeats a request that is complete.
+  const answers: (readonly [WireObject, WireObject])[] = [];
+  for (const step of ["retry", "repeat"] as const) {
+    const reply = await packageDisconnect(fixture, bundle);
+    if (reply === null || supersededRevocationUndecided(reply.status)) {
+      return inconclusive(`The ${step} of the client's delete got no answer that decides it.`);
+    }
+    const now = [entry(await query(a), a), entry(await query(b), b)] as const;
+    if (reply.status !== 200 || !now.every((answer) => endedByAssessment(answer, "revoked", "erase")) || !firstEnding(now[0])) {
+      return fail(`The ${step} did not give both grants the delete, or it replaced the ended child's first ending.`);
+    }
+    const earlier = answers.at(-1) ?? between.map((answer, i) => (erased[i] ? answer : now[i]));
+    if (!now.every((answer, i) => sameInstruction(earlier[i] as WireObject, answer))) {
+      return fail(`The ${step} changed an instruction that was already recorded.`);
+    }
+    answers.push(now);
+    await pause(REAL_PAUSE_MS);
+  }
+  return pass();
 }
 
 const PARTIAL_RESULT_NEED = reason.control(
@@ -1847,6 +1925,9 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
       }
       if (!partial) {
         return packageDeleteIncludesEndedChild(fixture, query, bundle);
+      }
+      if (typeof object((await request(fixture.metadataUrl, fixture.metadataUrl)).json).pdpp_package_disconnect_endpoint !== "string") {
+        return interruptedFamilyDelete(fixture, query, bundle);
       }
       const [a, b] = bundle.children;
       await fixture.advanceTo(T0 + HOUR);

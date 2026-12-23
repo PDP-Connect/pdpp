@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { stop } from "../case-stop.ts";
-import { request } from "../http.ts";
+import { type PdppResponse, request } from "../http.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { productSourceId } from "../journey/api-approval.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
@@ -16,6 +16,7 @@ import { pushedStartUrl } from "../journey/pushed-request.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import type { CompanionAuthorization, CompanionDetailOutcome } from "./authorization.ts";
+import type { TokenLifecycleFamily } from "./tokens.ts";
 
 const FORM = "application/x-www-form-urlencoded";
 /** The list an `approve` page task repeats over to decline a detail: one item per declined detail, `{ index }` from 0. */
@@ -72,7 +73,7 @@ export function severalGrantsFromKit(parts: {
     request(url, "", { method: "POST", headers: { "content-type": FORM }, body: new URLSearchParams(form).toString() });
 
   return {
-    async authorize(choices) {
+    async authorize(choices, seen) {
       const { id: clientId, redirectUri } = journey.client();
       const state = randomBytes(12).toString("base64url");
       const verifier = randomBytes(32).toString("base64url");
@@ -127,6 +128,7 @@ export function severalGrantsFromKit(parts: {
       if (issued.status !== 200 || token === undefined) {
         throw new ProductAnswer("issueGrant", { status: issued.status, body: issued.json, ...(issued.evidence && { exchange: issued.evidence }) });
       }
+      seen?.(issued);
       const outcomes = detailOutcomes(choices, rows(body.authorization_details));
       for (const { grantIds } of outcomes ?? []) {
         for (const grantId of grantIds) credentialOf.set(grantId, token);
@@ -161,4 +163,18 @@ export function severalGrantsFromKit(parts: {
       },
     }),
   };
+}
+
+/** The token reply for one approval of the same ordinary detail twice, when the product gave two grants one credential. */
+export async function sharedGrantsReply(
+  family: Pick<TokenLifecycleFamily, "companionAuthorization" | "ordinaryDetail">
+): Promise<PdppResponse | null> {
+  const companion = family.companionAuthorization;
+  const approved = { detail: family.ordinaryDetail, approve: true };
+  let reply: PdppResponse | null = null;
+  const outcomes = await companion?.authorize([approved, approved], (answer) => {
+    reply = answer;
+  });
+  const [first, second] = (outcomes ?? []).flatMap(({ grantIds }) => grantIds);
+  return first !== undefined && second !== undefined && first !== second && companion?.sharesCredential?.(first, second) === true ? reply : null;
 }

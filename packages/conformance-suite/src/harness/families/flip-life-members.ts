@@ -36,6 +36,11 @@ export interface LifecycleRouteParts {
    * attached to the first instance. Without this hook a single-owner fixture cannot supply a second owner.
    */
   readonly issueOtherOwnerGrant?: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
+  /**
+   * One approval of two details that the product gave one credential for: its token reply. Null when the product did not
+   * issue two grants under one credential.
+   */
+  readonly issueShared?: () => Promise<PdppResponse | null>;
   readonly run: KitRun;
   /**
    * Where the ordinary protocol steps go: the records read on the resource server (`queryBase`) and the authorization
@@ -327,6 +332,39 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     };
   };
 
+  const issuePackage = (issueShared: NonNullable<LifecycleRouteParts["issueShared"]>): NonNullable<ProductLifecycleMembers["issuePackage"]> => async () => {
+    const reply = await issueShared();
+    if (reply === null) return null;
+    const answeredAt = Date.now();
+    const token = plainObject(reply.json);
+    const accessToken = text(token.access_token);
+    const refreshToken = text(token.refresh_token);
+    const lifetime = typeof token.expires_in === "number" && Number.isFinite(token.expires_in) ? token.expires_in * 1000 : Number.POSITIVE_INFINITY;
+    const children = (Array.isArray(token.authorization_details) ? token.authorization_details : []).map((element) => {
+      const grant = plainObject(plainObject(element).grant);
+      const grantId = text(grant.grant_id);
+      const clientId = text(plainObject(grant.client).client_id);
+      if (accessToken === undefined || grantId === undefined || clientId === undefined) {
+        throw stop.fixture("package-grants", "The access token, and the id and client of each grant, in the token reply for several grants");
+      }
+      const expiresAt = instantOf(grant.expires_at) ?? Number.POSITIVE_INFINITY;
+      for (const credential of [accessToken, refreshToken]) {
+        if (credential !== undefined) clientOfToken.set(credential, clientId);
+      }
+      issuedGrantSteps.set(grantId, `fixture issuePackage (fixture ${serial})`);
+      return { accessToken, clientId, expiresAt, grantId, issuedGrant: grant, tokenExpiresAt: Math.min(answeredAt + lifetime, expiresAt), tokenRequest: reply.evidence.request };
+    });
+    const [first, second] = children;
+    if (accessToken === undefined || first === undefined || second === undefined || children.length !== 2) return null;
+    return {
+      accessToken,
+      children: [first, second],
+      tokenRequest: reply.evidence.request,
+      tokenResponseBody: reply.json,
+      ...(refreshToken !== undefined && { refreshToken }),
+    };
+  };
+
   const ownerEnd: NonNullable<ProductLifecycleMembers["ownerEnd"]> = async (grants, dispositions) => {
     // An ending of no grant sends nothing: acknowledging it would read as an ending the product accepted.
     if (grants.length === 0) {
@@ -447,6 +485,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     ...(tokenDisable ? { disableToken } : {}),
     ...(securityEnd ? { securityRevoke } : {}),
     ...(grantEnd || grantErase ? { issue } : {}),
+    ...(parts.issueShared && { issuePackage: issuePackage(parts.issueShared) }),
     ...(grantEnd || grantErase ? { ownerEnd } : {}),
     ...(grantErase ? { ownerErase } : {}),
     ...narrowing,

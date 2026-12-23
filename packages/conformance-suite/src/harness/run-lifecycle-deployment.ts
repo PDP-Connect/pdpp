@@ -503,7 +503,19 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       };
       if (inner.revokeToken && (abilities.fault || abilities.crash)) {
         const revoke = inner.revokeToken;
-        const send: typeof revoke = abilities.fault ? async (...request) => await released(() => revoke(...request)) : revoke;
+        const send: typeof revoke = abilities.fault
+          ? async (...request) => {
+              const grantId = childWrite.armed;
+              return await released(async () => {
+                if (grantId !== undefined) {
+                  // The client names a credential, not grants, so the first ending this one request writes is the one that fails.
+                  await channel.fault("child-write-arm", "1");
+                  childWrite = { sent: { grants: [grantId], grantId, position: 0 } };
+                }
+                return await revoke(...request);
+              });
+            }
+          : revoke;
         fixture.revokeToken = async (...request) => {
           const plan = revocationCrash;
           revocationCrash = undefined;

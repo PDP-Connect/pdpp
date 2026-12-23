@@ -294,9 +294,10 @@ export interface CompanionDetailOutcome {
 }
 
 export interface CompanionAuthorization {
-  /** Resolve and review both entries together, then correlate each terminal result to its requested position. */
+  /** Resolve and review both entries together, then correlate each terminal result to its requested position. `seen` gets the token reply. */
   authorize: (
-    details: readonly { readonly detail: Readonly<Record<string, unknown>>; readonly approve: boolean }[]
+    details: readonly { readonly detail: Readonly<Record<string, unknown>>; readonly approve: boolean }[],
+    seen?: (reply: import("../http.ts").PdppResponse) => void
   ) => Promise<readonly CompanionDetailOutcome[] | null>;
   /** End only the selected grant with its lifecycle control; null/false is not evidence that it ended. */
   end: (grantId: string) => Promise<boolean | null>;
