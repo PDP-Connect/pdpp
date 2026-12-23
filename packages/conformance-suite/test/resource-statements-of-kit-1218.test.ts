@@ -8,7 +8,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resourceFamilyFromReads, resourceStatementsOfKit } from "../src/harness/resource-family-reads.ts";
+import type { PdppResponse } from "../src/harness/http.ts";
+import { companionTokenProbe, resourceFamilyFromReads, resourceStatementsOfKit } from "../src/harness/resource-family-reads.ts";
 
 describe("what a kit states about the resource's issuers and token kinds", () => {
   it("names the kit's authorization server as the issuer inventory, without a trailing slash", () => {
@@ -22,6 +23,21 @@ describe("what a kit states about the resource's issuers and token kinds", () =>
     assert.deepEqual(resourceStatementsOfKit({}, answered(false)).profileTokenKindProbes, []);
     assert.equal(resourceStatementsOfKit({}, answered(true)).profileTokenKindProbes, undefined);
     assert.equal(resourceStatementsOfKit({}, undefined).profileTokenKindProbes, undefined);
+  });
+
+  it("reads a stated companion token kind with the credential the run's own two-detail request gives", async () => {
+    const run = { parameters: { companionToken: { kind: "package", path: "/streams" } } } as Parameters<typeof companionTokenProbe>[0];
+    const reply = { json: { access_token: "shared" } } as unknown as PdppResponse;
+    const probeWith = (issue: (() => Promise<PdppResponse | null>) | undefined) => {
+      const [probe] = companionTokenProbe(run, () => issue).profileTokenKindProbes ?? [];
+      assert.ok(probe && typeof probe.token === "function");
+      assert.deepEqual([probe.kind, probe.path], ["package", "/streams"]);
+      return probe.token();
+    };
+    assert.equal(await probeWith(async () => reply), "shared");
+    assert.equal(await probeWith(async () => null), undefined);
+    assert.equal(await probeWith(undefined), undefined);
+    assert.deepEqual(companionTokenProbe({ parameters: {} } as typeof run, () => undefined), {});
   });
 
   it("reaches the family the cases read", async () => {

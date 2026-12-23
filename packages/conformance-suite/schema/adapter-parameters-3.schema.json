@@ -3638,6 +3638,16 @@
         }
       }
     },
+    "companionToken": {
+      "description": "The profile token kind of the credential that one request with several approved details gives (Core 1333), and a protected read, relative to the query base, that this credential may make. State it when the resource server accepts that kind and no other kind beyond `client` and `owner`: the suite holds the advertised `pdpp_token_kinds_supported` against it and makes the read with a credential the run obtained.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "path"],
+      "properties": {
+        "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "path": { "type": "string", "pattern": "^/[^?#]*$", "maxLength": 512 }
+      }
+    },
     "producerReceipt": {
       "description": "Where the product's reply to one submitted record (the `ingest` route) says what the producer decided, so the suite can tell an accepted record from a duplicate, a conflicting re-delivery and a refusal. `outcome` and `flag` are plain paths into the reply; `accepted` and `duplicate` are the `outcome` values for a stored record and for a re-delivery that changed nothing; `conflict` is the value of `flag` (else of `outcome`) that marks a re-delivery with different data. Whether a record was stored is read back through Core, never taken from this reply.",
       "type": "object",

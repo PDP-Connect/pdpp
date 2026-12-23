@@ -4,9 +4,9 @@
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, type PdppResponse } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type {
   DeclarationAcceptance,
   OwnerSelection,
@@ -20,6 +20,7 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
@@ -571,6 +572,34 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return { ...lead, reason: { ...lead.reason, text: joined } } as typeof lead;
 }
 
+/**
+ * Not applicable when the AS gave one credential that covers two approved grants: the rule it conditions ("Without such
+ * a credential") then does not arise. The two grants and the shared credential are read from the product's own answers.
+ */
+async function companionCredentialSeen(
+  issue: (() => Promise<PdppResponse | null>) | undefined,
+  recordId: string
+): Promise<CaseVerdict | undefined> {
+  const reply = await issue?.();
+  const { trigger } = requirementRecord(recordId);
+  if (!reply || trigger.kind !== "core-condition") {
+    return;
+  }
+  return notApplicable(
+    "Core line 1333: this AS gives a companion credential that covers several grants, so a request may carry more than one detail.",
+    {
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "One request with two data-access details, each approved by the owner",
+          observation: `The AS issued two grants with their own ids and one credential that covers both (HTTP ${reply.status}).`,
+        },
+      ],
+    },
+    [reply.evidence]
+  );
+}
+
 function requestShape(
   scope: CaseScope,
   name: string,
@@ -579,7 +608,9 @@ function requestShape(
   variants: readonly ShapeVariation[],
   additionalControls: readonly (readonly unknown[])[] = [],
   /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
-  records?: Readonly<Record<string, readonly number[]>>
+  records?: Readonly<Record<string, readonly number[]>>,
+  /** The rule holds only for an AS with no companion credential over several grants (Core 1333): the record that says so. */
+  onlyWithoutCompanion?: string
 ): ConformanceCase {
   const scopeId = scope.requirementId ?? scope.clauseId;
   return {
@@ -605,6 +636,10 @@ function requestShape(
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
+      }
+      if (onlyWithoutCompanion !== undefined && control === undefined) {
+        const absent = await companionCredentialSeen(adapter.issueSharedGrants, onlyWithoutCompanion);
+        if (absent) return absent;
       }
       const judged: { readonly value: CaseVerdict; readonly exchanges: readonly Evidence[] }[] = [];
       for (const variation of variants) {
@@ -709,7 +744,9 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     "Without a companion credential, one Core data-access detail reaches review and two valid Core details are refused.",
     [detail([plain])],
     [{ label: "two individually valid Core details", withChange: [detail([plain]), detail([optionalStream])] }],
-    [[detail([optionalStream])]]
+    [[detail([optionalStream])]],
+    undefined,
+    "7.0-1"
   ),
   requestShape(
     { clauseId: "6.11-4" },

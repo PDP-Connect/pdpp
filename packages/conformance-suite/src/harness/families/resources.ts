@@ -941,7 +941,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly profileTokenKindProbes?: readonly {
     readonly kind: string;
     readonly path: string;
-    readonly token: string;
+    /** The bearer, or how the run obtains one; undefined when this deployment gave none. */
+    readonly token: string | (() => Promise<string | undefined>);
   }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;

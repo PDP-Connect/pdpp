@@ -68,7 +68,7 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId, sourceAliasOf } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { companionTokenProbe, type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
@@ -997,6 +997,7 @@ export class HttpTargetAdapter implements TargetAdapter {
                 }),
               }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
+              ...companionTokenProbe(kit, () => (this as TargetAdapter).issueSharedGrants),
               ...ownerGrantListOfKit(kit),
               ...servedSourcesOfKit(kit, () => (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.streams.primary),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? sourceAliasOf(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),

@@ -5,7 +5,7 @@ import type { ControlObservationsV1 } from "../controls/v1.ts";
 import { decidingRun } from "./case-exchanges.ts";
 import { stop } from "./case-stop.ts";
 import type { ResourceFailureKind, ResourceFailureProbe, ResourceGrant, ResourcesFamily } from "./families/resources.ts";
-import { request } from "./http.ts";
+import { type PdppResponse, request } from "./http.ts";
 import { baseValues, type KitRun, routeContext } from "./kit/kit-config.ts";
 import { callRoute, expandAddress, jsonPath } from "./kit/route-template.ts";
 import type { OperatorDiagnosticControl } from "./case-channel-client.ts";
@@ -106,6 +106,20 @@ export function resourceStatementsOfKit(
     ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
     ...(profiles?.answer === false && (!Array.isArray(declaration?.profiles) || declaration.profiles.length === 0) && { coreOnlyDeployment: true as const }),
   };
+}
+
+/** The one profile token kind a kit states (`companionToken`), read with a credential the run's own two-detail request gives. */
+export function companionTokenProbe(
+  run: Pick<KitRun, "parameters">,
+  issuer: () => (() => Promise<PdppResponse | null>) | undefined
+): Pick<ResourceKitParts, "profileTokenKindProbes"> {
+  const stated = run.parameters.companionToken;
+  if (!stated) return {};
+  const token = async () => {
+    const reply = (await issuer()?.())?.json as { access_token?: unknown } | null | undefined;
+    return typeof reply?.access_token === "string" ? reply.access_token : undefined;
+  };
+  return { profileTokenKindProbes: [{ ...stated, token }] };
 }
 
 /**

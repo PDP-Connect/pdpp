@@ -1903,6 +1903,13 @@ export interface TargetAdapter {
   readonly selectionCapabilitiesArePrivate?: { readonly source: string };
 
   /**
+   * Two details the owner approved in one request, which gave two grants that one companion credential covers (Core
+   * 1333). The token reply that carried the credential, or null when this deployment gave no such credential. A target
+   * whose kit declares no way to ask for one leaves the member out.
+   */
+  readonly issueSharedGrants?: () => Promise<PdppResponse | null>;
+
+  /**
    * The seeded source capabilities used in selection probes are public and
    * independent of any owner's connected sources or accepted declarations.
    */

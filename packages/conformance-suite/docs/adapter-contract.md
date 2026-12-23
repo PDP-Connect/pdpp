@@ -642,6 +642,11 @@ stored record and for an unchanged re-delivery, and `conflict` the `flag` value 
 suite reads whether a record is stored through Core, never from this reply.
 Each operator stream also declares an optional number `amount` and string `unit`: for the projection-meaning rule (Core 4.3-8) the suite writes one record that holds both, and has the owner approve one client grant that names the unit and one that leaves it out.
 
+Profile token kinds. `companionToken` (`kind`, `path`) states the one token kind beyond `client` and `owner` that the resource
+server accepts: the credential that one request with several approved details gives. The suite asks for such a credential,
+reads `path` with it and without a credential, and holds `pdpp_token_kinds_supported` against the kind (Core 2045). A product
+with no such kind answers `extension-profiles` false and declares nothing here.
+
 HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
 lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
 client grant over that instance on the product's own pages, and reads the list itself over a socket that keeps the trailer

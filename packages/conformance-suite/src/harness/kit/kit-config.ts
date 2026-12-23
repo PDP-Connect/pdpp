@@ -222,6 +222,11 @@ export interface KitParameters {
     readonly outcome: string;
   };
   /**
+   * The profile token kind of the credential one request with several approved details gives (Core 1333), and a protected
+   * read, relative to the query base, that this credential may make. The kit's complete list of non-Core token kinds.
+   */
+  readonly companionToken?: { readonly kind: string; readonly path: string };
+  /**
    * The deployment's owner-ending interfaces (Core 1576): each interface the owner ends a grant through, the ones the kit's
    * routes drive (`use`), those the product serves elsewhere that no owner chooses on (`separate`), and what pins the list to
    * the product's code (`evidence`, the unit test that fails when a route that ends grants is in neither list).

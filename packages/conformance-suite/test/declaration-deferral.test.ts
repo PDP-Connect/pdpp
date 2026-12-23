@@ -638,3 +638,20 @@ test("legacy field minima keep both the missing callback and unobserved request 
   assert.match(record?.detail ?? "", /an undeclared minimum field.*matched OAuth refusal callback with no code/iu);
   assert.match(record?.detail ?? "", NO_OBSERVATION);
 });
+
+test("the one-detail rule is Not applicable only when the AS gave one credential over two approved grants (Core 1333)", async () => {
+  const kase = legacyCase("AS-24/core-request-allows-only-one-data-access-detail");
+  const review = () => ({ outcome: { status: 200 }, review: { reviewObserved: true, approve: async () => ({ outcome: { status: 302 } }), deny: async () => ({ outcome: { status: 302, errorCode: "access_denied" } }) } });
+  const fixture = {
+    submit: async (details: readonly unknown[]) =>
+      details.length === 1 ? review() : { outcome: { status: 400, errorCode: "invalid_authorization_details", body: { error: "invalid_authorization_details" } } },
+  } as unknown as SelectionFixture;
+  const run = (issueSharedGrants?: () => Promise<unknown>) =>
+    kase.run({ adapter: { selectionFixture: async () => fixture, ...(issueSharedGrants && { issueSharedGrants }) } } as never);
+  const seen = await run(async () => ({ status: 200, evidence: { note: "token reply" } }));
+  assert.equal(seen.outcome, "not-applicable");
+  assert.equal("applicability" in seen && seen.applicability.condition?.coreLine, 1333);
+  const refused = await run();
+  assert.equal(refused.outcome, "pass", JSON.stringify(refused));
+  assert.equal((await run(async () => null)).outcome, "pass");
+});

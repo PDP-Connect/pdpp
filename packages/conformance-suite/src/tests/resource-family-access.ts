@@ -2365,8 +2365,13 @@ async function observeProfileTokenKinds(
     "The metadata advertised a token kind not defined by any implemented profile.",
     [metadata]
   );
-  for (const { kind, path, token } of probes) {
+  for (const { kind, path, token: bearer } of probes) {
     // biome-ignore lint/performance/noAwaitInLoops: the two receipts are for this profile and use the same test resource.
+    const token = typeof bearer === "string" ? bearer : await bearer();
+    if (token === undefined) {
+      seen.unresolved(`A credential of the profile token kind ${kind}, obtained from this deployment`);
+      continue;
+    }
     const denied = await seen.get(family, path);
     const served = await seen.get(family, path, { token });
     if (!isAuthorizationRefusal(denied) || served.status < 200 || served.status >= 300) {
