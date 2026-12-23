@@ -1890,8 +1890,8 @@ export async function interruptedFamilyDelete(
       return fail(`The ${step} did not give both grants the delete, or it replaced the ended child's first ending.`);
     }
     const earlier = answers.at(-1) ?? between.map((answer, i) => (erased[i] ? answer : now[i]));
-    if (!now.every((answer, i) => sameInstruction(earlier[i] as WireObject, answer))) {
-      return fail(`The ${step} changed an instruction that was already recorded.`);
+    if (!now.every((answer, i) => sameInstruction(earlier[i] as WireObject, answer) && time(answer.ended_at) === time((earlier[i] as WireObject).ended_at))) {
+      return fail(`The ${step} changed an instruction or an ending that was already recorded.`);
     }
     answers.push(now);
     await pause(REAL_PAUSE_MS);
