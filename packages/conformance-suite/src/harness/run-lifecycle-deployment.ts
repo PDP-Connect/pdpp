@@ -597,6 +597,8 @@ function parseChildWrite(output: string, sent: ChildWriteSent) {
   const { grantId, precedingGrantId, instanceId, together } = seen as Record<string, unknown>;
   // No earlier result is a finding only when the launcher says the store undid the whole action; else it was not observed.
   const undone = precedingGrantId === null && together === true;
+  // An answer that names an earlier result and says the action was undone contradicts itself.
+  if (together === true && !undone) return null;
   if (typeof grantId !== "string" || !(typeof precedingGrantId === "string" || undone) || typeof instanceId !== "string") return null;
   return grantId === sent.grantId ? { grantId, precedingGrantId: undone ? null : (precedingGrantId as string), instanceId } : null;
 }

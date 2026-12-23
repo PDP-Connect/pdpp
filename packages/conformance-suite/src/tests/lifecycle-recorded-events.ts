@@ -400,7 +400,9 @@ function undoneViewFailure(
   initial: ReturnType<typeof ownerGrantStages>,
   now: ReturnType<typeof ownerGrantStages>
 ): CaseVerdict | undefined {
-  return now.length === initial.length && now.every((stage, i) => stage === "pending" || stage === initial[i])
+  // A view that offers the choice and one that states no stage both say the grant has no result yet.
+  const open = (stage: (typeof now)[number]) => (stage === "offered" ? undefined : stage);
+  return now.length === initial.length && now.every((stage, i) => stage === "pending" || open(stage) === open(initial[i]))
     ? undefined
     : fail("The owner view showed a result for a grant although the interrupted action was undone as a whole.");
 }

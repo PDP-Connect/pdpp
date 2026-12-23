@@ -278,6 +278,10 @@ test("the run arms a write failure for the grant it names by that grant's place 
     await fixture.ownerEnd(["g1", "g2", "g3"], {});
     assert.deepEqual(await fixture.observeChildWriteInterruption(), seen);
   }
+  witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7", together: true });
+  await fixture.failNextChildWrite("g2", "interrupt");
+  await fixture.ownerEnd(["g1", "g2", "g3"], {});
+  assert.equal(await fixture.observeChildWriteInterruption(), null, "an answer that contradicts itself witnesses nothing");
   // An armed grant that leads the ending has no earlier grant whose record could be witnessed: the case stops, never guesses.
   await fixture.failNextChildWrite("g1");
   assert.equal(await notRunCode(() => fixture.ownerEnd(["g1", "g2"], {})), "control:lifecycleDeployment.open.failNextChildWrite");
