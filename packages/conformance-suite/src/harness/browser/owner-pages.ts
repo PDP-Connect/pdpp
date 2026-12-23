@@ -331,6 +331,8 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 const WAIT_MS = 10_000;
 /** How long the control a task presses is given to show: a server that compiles or loads the page late is slow, not silent. */
 const CONTROL_WAIT_MS = 30_000;
+/** How long a refusal the page shows is left for the control still to come before the page is read as final. */
+const REFUSED_MS = 1_500;
 /** How long a control pressed until its target shows is given: the page may not have taken over yet. */
 const OPEN_MS = 90_000;
 /** How many times the page's own "Try again" is pressed in its failed state. */
@@ -487,7 +489,8 @@ async function runCommand(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion>,
   settled = false,
-  beforeClick?: () => Promise<DecisionWitness>
+  beforeClick?: () => Promise<DecisionWitness>,
+  refusalNotice?: string
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -538,7 +541,7 @@ async function runCommand(
         await page.evaluate(`${controlFound}.click()`);
         lastPress = Date.now();
       }
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
     return;
   }
@@ -548,7 +551,13 @@ async function runCommand(
   const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : CONTROL_WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
+  let refusedAt: number | undefined;
   while (!(await exists())) {
+    const refused = refusalNotice !== undefined && (await page.evaluate<boolean>(`${finder("css", refusalNotice)} !== null`));
+    refusedAt = refused ? (refusedAt ?? Date.now()) : undefined;
+    if (refusedAt !== undefined && !optional && Date.now() - refusedAt > REFUSED_MS) {
+      throw new SuiteStepError("The page shows a refusal in place of the declared control.", ` Selector: ${selector}.`);
+    }
     if (Date.now() > deadline) {
       if (optional) return;
       throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector)}`);
@@ -628,6 +637,7 @@ export async function runCommands(
   captured: Record<string, CapturedRegion> = {},
   beforeFinalClick?: () => Promise<DecisionWitness>,
   decisionReturned?: () => boolean,
+  refusalNotice?: string,
 ): Promise<void> {
   // An unsplit script must never play any part of a choice marked for a separate final review.
   if (containsFinalReviewMarker(commands)) {
@@ -652,7 +662,7 @@ export async function runCommands(
       );
     }
     const startedAt = Date.now();
-    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined);
+    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice);
     if (final >= 0 && index < final) assertPending();
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
@@ -702,6 +712,8 @@ async function playOwnerInner(options: {
   /** The origins the product declared. A page on any other origin gets no command and no secret. */
   readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
+  /** Where the product's pages state a refusal, when the kit says: a control the page then lacks is not waited for. */
+  readonly refusalNotice?: string;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
@@ -820,6 +832,7 @@ async function playOwnerInner(options: {
             }
           : undefined,
         task.task === decision && decisionEvidence ? returned : undefined,
+        options.refusalNotice,
       );
     } catch (error) {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);
@@ -879,7 +892,7 @@ export async function stageOwnerFinalReview(
     const { watchWrites } = await import("./flip-pages-owner-browser.ts");
     const watch = watchWrites(page, origins);
     try {
-      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned);
+      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned, options.refusalNotice);
     } finally {
       await watch.settle().catch(() => undefined);
       watch.stop();

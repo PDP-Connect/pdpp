@@ -599,6 +599,7 @@ export class AuthorizationJourney {
       origins: declaredOrigins(this.run),
       page,
       returned,
+      ...(this.run.parameters.refusalNotice !== undefined && { refusalNotice: this.run.parameters.refusalNotice }),
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
       ...(startUrl !== undefined && { startUrl }),
@@ -905,6 +906,7 @@ export class AuthorizationJourney {
       origins: declaredOrigins(run),
       page,
       returned: () => arrivalForRequest() !== undefined,
+      ...(run.parameters.refusalNotice !== undefined && { refusalNotice: run.parameters.refusalNotice }),
       ...(decision !== "deny" && {
         decisionEvidence: {
           streams: selection.map(({ name }) => name),
