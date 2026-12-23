@@ -371,12 +371,13 @@ const lifecycleAuthentication = lifecycleCase(
   // only an expired token. Nothing moves a clock.
   async (fixture, query) => {
     const foreign = await fixture.issue({ client: "fixture-b" });
+    // Both comparison grants are issued first: the short grant's clock runs from its own issuance.
+    const uncovered = await fixture.issue({ client: REAL_EXPIRY_CLIENT });
     const issued = await issueShortGrant(fixture);
     if (!isShortGrant(issued)) {
       return issued;
     }
     const { grant, deadline } = issued;
-    const uncovered = await fixture.issue({ client: REAL_EXPIRY_CLIENT });
     if (
       !(uncovered && foreign) ||
       grant.clientId !== uncovered.clientId ||
