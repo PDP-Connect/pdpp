@@ -490,6 +490,11 @@ export type OwnerSelectionResult =
          * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
          * offers no explanation, and omit the hook when its availability is unobservable. */
         readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
+        /**
+         * The date wording the owner's page showed for the request, given when the choice was made on the product's review
+         * route because the page has no control for it: that route's terms are not text the owner read.
+         */
+        readonly pageTimeExplanation?: string;
         readonly shown: SelectionReviewTerms;
         readonly artifact?: SelectionReviewTerms;
         /** The display values the review route says it chose, with their languages (AS-34). */

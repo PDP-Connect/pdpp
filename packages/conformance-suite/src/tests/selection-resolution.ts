@@ -1706,7 +1706,7 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.productAnswered("selectionFixture.submit", "The date-bound explanation was not captured.")
         );
       }
-      const { timeExplanation } = review.review.shown;
+      const timeExplanation = review.review.shown.timeExplanation ?? review.review.pageTimeExplanation;
       const witness = decisive(review.submitted);
       // Core 5.6-9 asks for the declared meaning and nothing else about the wording. The exact-line check stands; when
       // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.

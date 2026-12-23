@@ -358,6 +358,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         return {
           review: {
             shown: onRoute && review.artifact ? review.artifact : review.terms,
+            ...(onRoute && review.terms?.timeExplanation && { pageTimeExplanation: review.terms.timeExplanation }),
             ...(review.earlierSteps.length > 0 && { earlierSteps: review.earlierSteps }),
             ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
