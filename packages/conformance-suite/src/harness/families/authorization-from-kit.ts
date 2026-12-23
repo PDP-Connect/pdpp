@@ -42,6 +42,7 @@ import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type Fin
 import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
+import { statusChannelsFromKit } from "./status-channels.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
@@ -254,12 +255,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const reviewedRevisionPath = parts.run?.parameters.routes?.reviewRead?.returns?.declarationVersion;
   // The callback a review entry ended in, by the answer that reports it.
   const returnedArrivals = new WeakMap<object, URLSearchParams>();
+  const statusChannels = parts.run && statusChannelsFromKit(parts.run);
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
   // The product's own review page of each entry it opened, by the entry's address. A request URI may be used once
   // (RFC 9126 section 4), so an owner who reads the same pending request again reloads that page, not the entry.
   const reviewPages = new Map<string, string>();
   const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
-    serialized(reviewChain, () => reviewOnce(entered, choice, expected));
+    serialized(reviewChain, () => reviewOnce(entered, choice, expected).finally(() => statusChannels?.readWhilePending(entered)));
   const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
     // A choice that names nothing is an owner who changes nothing.
     const choice = asked !== undefined && Object.values(asked).some((value) => value !== undefined) ? asked : undefined;
@@ -637,6 +639,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).
     ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),
     ...(parts.run?.parameters.privacyStatusChannels && { privacyStatusChannels: parts.run.parameters.privacyStatusChannels }),
+    ...(statusChannels && { observePrivacyStatus: statusChannels.observe }),
     request,
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.

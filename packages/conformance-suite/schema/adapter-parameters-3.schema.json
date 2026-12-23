@@ -841,7 +841,7 @@
       }
     },
     "privacyStatusChannels": {
-      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
+      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. A channel with `poll` is read by the suite itself before, during and after the owner's review, as the client would, after one `register` call when it names one. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -872,6 +872,17 @@
                   "target",
                   "suite"
                 ]
+              },
+              "register": {
+                "$ref": "#/$defs/route"
+              },
+              "poll": {
+                "$ref": "#/$defs/route"
+              },
+              "minimumIntervalMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
               }
             }
           }

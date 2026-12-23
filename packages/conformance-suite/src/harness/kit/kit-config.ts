@@ -332,7 +332,19 @@ export interface KitParameters {
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
   /** The product's inventory of client-visible transaction-status channels, from its route registry. */
-  readonly privacyStatusChannels?: { readonly source: string; readonly channels: readonly { readonly name: string; readonly missingObservationOwner: "target" | "suite" }[] };
+  readonly privacyStatusChannels?: {
+    readonly source: string;
+    readonly channels: readonly {
+      readonly name: string;
+      readonly missingObservationOwner: "target" | "suite";
+      /** Sent once per request before the first read, when the channel needs a handle (`{requestUri}` names the request). */
+      readonly register?: RouteTemplate;
+      /** The client's read of the request's state; names what `register` returned, `{requestUri}` or `{requestHandle}`. */
+      readonly poll?: RouteTemplate;
+      /** The shortest time the channel allows between two reads of one request. */
+      readonly minimumIntervalMs?: number;
+    }[];
+  };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }
