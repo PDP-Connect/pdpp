@@ -329,7 +329,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
       throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
     }
-    if (finalChoice && !digest) {
+    // A request for no data (lifecycle recovery) has a last page of its own and no review the route could read; an owner
+    // who changes nothing decides on that page, and the case sees that no revision was read.
+    if (finalChoice && !plain && !digest) {
       throw stop.control("owner-review", "The final-review command needs reviewRead to return the final review's revision.");
     }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
@@ -416,7 +418,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
-        if (finalChoice && revision !== undefined && revision !== digest) {
+        if (finalChoice && revision !== undefined && revision !== (digest ?? "")) {
           throw stop.control("owner-review", "The final-review decision needs reviewDecision to carry a different revision.");
         }
         // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed

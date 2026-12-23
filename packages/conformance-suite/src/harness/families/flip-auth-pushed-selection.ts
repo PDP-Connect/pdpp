@@ -636,6 +636,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return render === undefined ? undefined : { render, submission };
   };
   const revisions = () => parts.revisionHooks?.();
+  /**
+   * A client registered with this name, when the suite's own client is one it registers by route. Core resolves the
+   * requester's name from the registration before the request's inline `client_display`, so a product with a registered
+   * name rightly never shows the inline one.
+   */
+  const registeredWithName = async (name: string): Promise<{ readonly clientId?: string }> => {
+    const register = run.parameters.routes?.clientRegister;
+    if (!register || run.parameters.clients?.find((client) => client.name === "client")?.registration !== "route") return {};
+    const { redirectUri } = (await parts.owner()).client();
+    const registered = await callRoute(
+      register,
+      { ...baseValues(run), client: { name, redirectUri }, peer: { client: new URL(redirectUri).origin } },
+      routeContext(run)
+    );
+    const clientId = registered.reply.status >= 200 && registered.reply.status < 300 ? text(registered.returned.clientId) : undefined;
+    return clientId === undefined ? {} : { clientId };
+  };
 
   const renderInert: NonNullable<SelectionFixture["renderInert"]> = async (field, values) => {
     const entries: ReturnType<typeof renderedFieldsOf> = [];
@@ -651,7 +668,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             await hooks.restore?.();
           }
         }
-        if (field === "client-display-name") return rendered({}, { clientDisplay: { name: value } });
+        if (field === "client-display-name") {
+          return rendered({}, { clientDisplay: { name: value }, ...(await registeredWithName(value)) });
+        }
         if (field === "purpose-description") return rendered({ purpose_description: value });
         // The claims page is also the one a person reads for the data description, so the fixture stream carries a
         // description its declaration wrote. If the revision cannot be published the page is still captured without it.

@@ -250,7 +250,9 @@ export function approvalMembersOver(parts: {
         return decided;
       };
       // The review's artifact as the product published it, where the kit says it sits in the review reply. Unparsed.
-      const artifact = approval.read.returned.artifact;
+      // The reference format is the whole reply: the review with the revision that digests it and the request it answers.
+      const wholeReply = run.parameters.approvalArtifactFormat === "reference-approval-review-v1" && "approval_review" in plainObject(approval.read.reply.json);
+      const artifact = wholeReply ? approval.read.reply.json : approval.read.returned.artifact;
       return {
         handle: approval.sessionId,
         requestClientId: clientId,
@@ -275,7 +277,9 @@ export function approvalMembersOver(parts: {
             return { grant: issuedOf(decided, wanted), tokenResponseBody: decided.exchanged.reply.json };
           }
           if (decided.kind === "approval-refused") {
-            const code = text(plainObject(decided.decided.reply.json).error);
+            // The OAuth form (`error` is the code) or Core's error envelope (`error.code`).
+            const { error } = plainObject(decided.decided.reply.json);
+            const code = text(error) ?? text(plainObject(error).code);
             return {
               grant: null,
               ...(code && { approvalRefusal: { code, status: decided.decided.reply.status, request: sentRequestOf(decided.decided) } }),
