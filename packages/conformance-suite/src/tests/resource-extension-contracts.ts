@@ -705,10 +705,13 @@ async function projectionArm(family: ResourcesFamily, seen: Observation) {
   const revision = "9001";
   await publish({ version: revision, field: "body" });
   const after = await grantOf(family, selection);
+  const pinned = object(object(after.issuedGrant).source_declaration).version;
   established(
+    // A server may name a declaration by its content instead of the revision's own label; a new name shows the change.
     typeof declaration === "string" &&
       declaration !== revision &&
-      object(object(after.issuedGrant).source_declaration).version === revision &&
+      typeof pinned === "string" &&
+      pinned !== declaration &&
       sameFields(frozen?.fields, fields),
     reason.fixture(
       "independent-pre-revision-grant-terms",
