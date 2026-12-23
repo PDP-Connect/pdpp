@@ -36,6 +36,15 @@ export function requesterLinkObservations(regions: Readonly<Record<string, Captu
   };
 }
 
+/** True when the words start with one of the declared starts. A blank start declares nothing: every text starts with it. */
+function startsWithWords(words: string, declared: readonly string[] = []): boolean {
+  const said = words.trim().toLowerCase();
+  return declared.some((entry) => {
+    const start = entry.trim().toLowerCase();
+    return start !== "" && said.startsWith(start);
+  });
+}
+
 /**
  * The access mode a page's wording states. The suite knows "Ongoing access" and "One-time access"; a page with other words
  * gives the ones it uses, and how each mode's wording starts, in the kit's `accessModeWords`.
@@ -44,7 +53,7 @@ function accessModeOf(words: string | undefined, declared?: AccessModeWords): "c
   const access = words?.trim().toLowerCase();
   if (access === "continuous" || /^ongoing access\b/u.test(access ?? "")) return "continuous";
   if (access === "single_use" || /^one-time access\b/u.test(access ?? "")) return "single_use";
-  const starts = (mode: keyof AccessModeWords): boolean => access !== undefined && (declared?.[mode] ?? []).some((start) => access.startsWith(start.trim().toLowerCase()));
+  const starts = (mode: keyof AccessModeWords): boolean => access !== undefined && startsWithWords(access, declared?.[mode]);
   // Words that fit both modes state neither.
   if (starts("continuous") !== starts("single_use")) return starts("continuous") ? "continuous" : "single_use";
   return undefined;
@@ -52,8 +61,7 @@ function accessModeOf(words: string | undefined, declared?: AccessModeWords): "c
 
 /** True when the page's words for the end of access start with words the kit's `noExpiryWords` gives for "no end date". */
 export function saysNoExpiry(words: string, declared: readonly string[] = []): boolean {
-  const said = words.trim().toLowerCase();
-  return declared.some((start) => said.startsWith(start.trim().toLowerCase()));
+  return startsWithWords(words, declared);
 }
 
 export function displayedAccessModeOf(
