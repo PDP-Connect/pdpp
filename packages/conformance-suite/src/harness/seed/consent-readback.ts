@@ -31,16 +31,19 @@ export function displayValuesOf(value: unknown): DeclarationLabel[] | undefined 
   return rows.length === value.length ? rows : undefined;
 }
 
+/** The wording of earlier steps that a record keeps in a list of its own, beside the display values of the final review. */
+export function earlierDisplayOf(record: Readonly<Record<string, unknown>>): DeclarationLabel[] {
+  return displayValuesOf(record.earlier_display_values) ?? displayValuesOf(record.earlierDisplayValues) ?? [];
+}
+
 /** The display values a retained consent record (`grantConsent` reply body) recorded, wherever it states them. */
 export function retainedDisplayOf(body: unknown): DeclarationLabel[] | undefined {
   const record = plainObject(body);
-  const evidence = plainObject(record.evidence);
-  return (
-    displayValuesOf(record.display_values) ??
-    displayValuesOf(record.displayValues) ??
-    displayValuesOf(evidence.display_values) ??
-    displayValuesOf(evidence.displayValues)
-  );
+  for (const holder of [record, plainObject(record.evidence)]) {
+    const shown = displayValuesOf(holder.display_values) ?? displayValuesOf(holder.displayValues);
+    if (shown) return [...shown, ...earlierDisplayOf(holder)];
+  }
+  return undefined;
 }
 
 /** Conditions an answer represents as Core-enforced (`core_conditions` and its camelCase spellings), if it states any. */

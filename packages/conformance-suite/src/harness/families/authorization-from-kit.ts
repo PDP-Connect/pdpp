@@ -37,7 +37,7 @@ import { type DeclarationRevisionMembers, type EligibilityMembers, identityClien
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
-import { ownerGrantsListing } from "../seed/consent-readback.ts";
+import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
@@ -397,12 +397,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           if (!grantId || !digest) return null;
           const record = await retainedRecord(grantId, read?.sourceAlias);
           if (bindRetainedOwnerFloor(record, grantId, digest) === null) return null;
-          const values = record?.display_values;
-          if (!Array.isArray(values)) return null;
-          return values.flatMap((entry) => {
-            const { id, value, language } = plainObject(entry);
-            return typeof id === "string" && typeof value === "string" ? [{ member: id, language: typeof language === "string" ? language : null, text: value }] : [];
-          });
+          return retainedDisplayOf(record) ?? null;
         },
       }),
       finish: async (decision, revision) => {

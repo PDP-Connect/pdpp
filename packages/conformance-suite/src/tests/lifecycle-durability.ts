@@ -2281,10 +2281,16 @@ const distinctWithdrawal = lifecycleCase(
     const evidence = [kept.evidence, erased.evidence];
     const keptUnavailable = isNonDecision(kept.status);
     const erasedUnavailable = isNonDecision(erased.status);
+    // Core 1731: a grant keeps its first ending. One that expired with its window stays `expired` and only takes the choice.
+    const alreadyExpired = endsWithWindow(single);
+    const erasedAsChosen = () =>
+      alreadyExpired
+        ? windowClosed(entry(erased, single), single, "erase")
+        : endedWithinRequest(entry(erased, single), "revoked", "erase", sentAt, receivedAt);
     if (
       !(keptUnavailable || endedWithinRequest(entry(kept, continuous), "revoked", "permitted", sentAt, receivedAt)) ||
-      !(erasedUnavailable || endedWithinRequest(entry(erased, single), "revoked", "erase", sentAt, receivedAt)) ||
-      (!(keptUnavailable || erasedUnavailable) &&
+      !(erasedUnavailable || erasedAsChosen()) ||
+      (!(keptUnavailable || erasedUnavailable || alreadyExpired) &&
         time(entry(kept, continuous).ended_at) !== time(entry(erased, single).ended_at))
     ) {
       return fail(failure, evidence);

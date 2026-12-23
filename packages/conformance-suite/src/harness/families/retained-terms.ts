@@ -7,6 +7,7 @@
 // review's own, admitted only when the record's digest is the approval's digest. A record bound to another digest returns
 // terms that carry nothing of the approval, which the cases read as changed. Never a copy of the review without a record.
 
+import { earlierDisplayOf } from "../seed/consent-readback.ts";
 import type { AuthorizationReviewTerms } from "./authorization.ts";
 
 type Json = Record<string, unknown>;
@@ -32,6 +33,7 @@ function membersTheRecordKeeps(evidence: Json): Partial<AuthorizationReviewTerms
     ...(Object.keys(object(client.display)).length > 0 ? { clientDisplay: object(client.display) } : {}),
     ...(text(client.display_name) ? { requesterLabel: String(client.display_name) } : {}),
     ...(name ? { declarationLabel: name } : {}),
+    ...(evidence.earlier_display_values !== undefined ? { earlierDeclarationLabels: earlierDisplayOf(evidence) } : {}),
     ...(text(terms.id) && text(terms.version) ? { recipientTerms: { id: String(terms.id), version: String(terms.version) } } : {}),
   } as Partial<AuthorizationReviewTerms>;
 }
