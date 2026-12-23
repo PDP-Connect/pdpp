@@ -277,8 +277,10 @@ export async function readOpenReview(
     }
   }
   const purposeCode = get("purposeCode");
-  const said = (key: "purposeDescription" | "requesterLabel"): string | undefined => get(key) ?? saidIn(get(`${key}.sentence`), returned[key]);
-  const purpose = said("purposeDescription");
+  const inSentence = (key: "purposeDescription" | "requesterLabel"): string | undefined => saidIn(get(`${key}.sentence`), returned[key]);
+  // A page can put the whole sentence ("This app says: …") in the region a kit names for the purpose: the exact value the
+  // sentence holds is the purpose, and the region's own text counts only when no sentence holds it.
+  const purpose = inSentence("purposeDescription") ?? get("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
   const accessMode = accessModeOf(get("accessMode"), run.parameters.accessModeWords);
   const displayedAccessMode = displayedAccessModeOf(regions?.accessMode, run.parameters.accessModeWords);
@@ -301,7 +303,7 @@ export async function readOpenReview(
           ? artifact.expiresAt
           : undefined;
   const retention = retentionOf(get("retention"));
-  const requesterLabel = said("requesterLabel");
+  const requesterLabel = get("requesterLabel") ?? inSentence("requesterLabel");
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
   // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
   // badge shows none (null); a page that was not read leaves it unread.

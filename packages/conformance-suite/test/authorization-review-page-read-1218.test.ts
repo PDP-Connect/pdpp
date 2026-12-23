@@ -251,6 +251,24 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
+  it("reads the purpose a sentence of the page holds, not the sentence around it", async () => {
+    const live = await product();
+    try {
+      const shownFor = async (extra: Readonly<Record<string, CapturedRegion>>) => {
+        const { journey } = journeyOn(live.origin, PAGE, extra);
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.shown?.purposeDescription;
+      };
+      const sentence = { found: true, text: "This app says: “Back up my notes.”" };
+      assert.equal(await shownFor({ purposeDescription: sentence, "purposeDescription.sentence": sentence }), "Back up my notes.");
+      // A page that shows another purpose keeps its own words, so the case that compares them still sees the difference.
+      const other = { found: true, text: "This app says: “Sell my notes.”" };
+      assert.equal(await shownFor({ purposeDescription: other, "purposeDescription.sentence": other }), other.text);
+    } finally {
+      await live.close();
+    }
+  });
+
   it("reads the retention the page states, even when a note runs on from it with no separator", async () => {
     const live = await product();
     try {
