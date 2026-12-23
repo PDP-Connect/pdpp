@@ -43,6 +43,7 @@ import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { statusChannelsFromKit } from "./status-channels.ts";
+import { declarationPointerProbeFromKit } from "./declaration-pointer.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
@@ -527,8 +528,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // views); it is not something the product served back and never stands in for `declarations.read`.
   const submitDocument = parts.run && declarationDocumentMember({ run: parts.run, session: () => journey.signedInOwner() });
   const seeded = parts.selection && "seeded" in parts.selection ? parts.selection.seeded : undefined;
+  const pointerProbe = parts.run && declarationPointerProbeFromKit(parts.run, () => journey.client());
   const declarations: AuthorizationFamily["declarations"] | undefined =
-    seeded === undefined && submitDocument === undefined
+    seeded === undefined && submitDocument === undefined && pointerProbe === undefined
       ? undefined
       : {
           admit: async (document: unknown, protectedResource?: string) => {
@@ -538,6 +540,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          ...(pointerProbe && { pointerProbe }),
           ...(submitDocument && parts.run && ((bases: KitRun["bases"]) => ({ servedResource: () => servedResourceOf(bases) }))(parts.run.bases)),
           ...(seeded?.readRetainedDeclaration && { readSelection: seeded.readRetainedDeclaration }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
