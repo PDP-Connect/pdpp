@@ -484,7 +484,7 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
 }
 
 /** When the page last changed as far as a task's commands can tell: the task began, a control appeared or one was pressed. */
-interface PageChange { at: number }
+interface PageChange { at: number; /** A control was typed into or clicked, so a page load may follow. */ acted?: true }
 
 type DecisionWitness = string | { readonly url: string; readonly documentEpoch: number };
 
@@ -604,6 +604,7 @@ async function runCommand(
         el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`
     );
     change.at = Date.now();
+    change.acted = true;
   } else if (action === "check" || action === "uncheck") {
     const wanted = action === "check";
     const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
@@ -620,6 +621,7 @@ async function runCommand(
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
+    change.acted = true;
     if (!beforeClick) {
       page.pressing();
       await page.evaluate(`${find}.click()`);
@@ -640,12 +642,16 @@ async function runCommand(
 }
 
 /**
+ * True for a page command after which no page load is waited for: it waits for, reads or ticks a control, or (`open`)
+ * has already waited for what its press shows.
+ */
+export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "capture-render", "offered", "check", "uncheck", "open"].includes(command[0]);
+
+/**
  * Run a task's commands in order, checking before each one that the browser is still on an origin the product
  * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
+ * The answer says whether any command typed or clicked: when none did, no page load is on its way.
  */
-/** True for a page command that cannot start a page load: it waits for, reads or ticks a control. */
-export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "capture-render", "offered", "check", "uncheck"].includes(command[0]);
-
 export async function runCommands(
   page: BrowserPage,
   commands: readonly PageCommand[],
@@ -656,7 +662,7 @@ export async function runCommands(
   beforeFinalClick?: () => Promise<DecisionWitness>,
   decisionReturned?: () => boolean,
   refusalNotice?: string,
-): Promise<void> {
+): Promise<boolean> {
   // An unsplit script must never play any part of a choice marked for a separate final review.
   if (containsFinalReviewMarker(commands)) {
     throw new SuiteStepError("A final-review marker requires a separate final review before running this task.");
@@ -690,6 +696,7 @@ export async function runCommands(
     if (took >= 1000) console.error(`[owner-pages] ${command[0]} took ${took} ms`);
     if (command[0] === "wait") settled = true;
   }
+  return change.acted === true;
 }
 
 /** Only the count of cookies is public, never their names or values. */
@@ -830,8 +837,9 @@ async function playOwnerInner(options: {
     if (task.task !== "sign-in") {
       captures.push({ url, task: task.task, phase: "before", html });
     }
+    let acted: boolean;
     try {
-      await runCommands(page, commands, origins, secrets, values, captured,
+      acted = await runCommands(page, commands, origins, secrets, values, captured,
         task.task === decision && decisionEvidence
           ? async () => {
               const requirePending = () => {
@@ -859,8 +867,9 @@ async function playOwnerInner(options: {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);
     }
     if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
-    // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.
-    if (!commands.every(startsNoNavigation)) {
+    // A task that only waits for, reads, opens or ticks controls starts no navigation, nor does one whose optional controls
+    // were all absent, so there is no load to wait for.
+    if (acted && !commands.every(startsNoNavigation)) {
       await page.waitForLoadAfterPress();
       const deadline = Date.now() + (task.task === decision ? DECISION_WAIT_MS : 2000);
       // A form can answer at its own address: once that answer has loaded, the page has moved although its address has not.
