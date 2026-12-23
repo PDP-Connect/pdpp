@@ -165,7 +165,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     const { deviceCode, verificationUri } = returned;
     if (typeof deviceCode !== "string" || typeof verificationUri !== "string") return undefined;
     await approve(verificationUri);
-    const metadata = await request(`${run.bases.as}/.well-known/oauth-authorization-server`, run.bases.as ?? "");
+    const metadata = await request(run.bases.as ?? "", "/.well-known/oauth-authorization-server");
     const endpoint = (metadata.json as { token_endpoint?: unknown } | undefined)?.token_endpoint;
     if (typeof endpoint !== "string") return undefined;
     const redeem = async () => {
