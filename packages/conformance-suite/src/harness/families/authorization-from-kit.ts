@@ -429,7 +429,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           return retainedDisplayOf(record) ?? null;
         },
       }),
-      finish: async (decision, revision) => {
+      // The owner has one tab: a decision waits for a review being opened on it, and no review opens during it.
+      finish: (decision, revision) => serialized(reviewChain, async () => {
         const decided =
           // The page sends only the revision it showed. Another revision (a stale one) goes to the product's decision route, as the owner's call.
           read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
@@ -510,7 +511,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (decision === "approve" && digest !== undefined && digest !== "" && revision === digest &&
             !played.arrival.has("error") && code !== null && code !== "") approvedCode = code;
         return new Response(null, { status: 302, headers: { location: callback } });
-      },
+      }),
     };
   };
   // The product's own admission, over the kit's `declarationDocumentSubmit` route: the exact document a case wrote, and the
