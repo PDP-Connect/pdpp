@@ -445,6 +445,12 @@ export interface LifecycleFixture {
    * directory's, which is where the product creates it). Never read from the product's own words.
    */
   historyStorageDevices?: () => Promise<HistoryStorageDevices | null>;
+  /**
+   * Take the store the AS keeps its authorization history in out of its reach while it runs, without changing what the
+   * store holds, and put it back. The AS then cannot compute an answer from ordered state (Core 1739).
+   */
+  interruptHistoryReads?: () => Promise<void>;
+  repairHistoryReads?: () => Promise<void>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** The independent durable log and acknowledgement capture for this particular synthetic terminal event. */

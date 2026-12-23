@@ -214,7 +214,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   },
   "7-1739-3": {
     caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
-    sample: "A lifecycle query for a live grant during terminal-history loss.",
+    sample: "A lifecycle query for a live grant while its history is lost or, on a server that declares no such loss detected, cannot be read.",
   },
   "P2-1": { caseIds: ["AS-26/P2-package-sibling-remains-readable"] },
   "P2-2": { caseIds: ["AS-26/P2-package-sibling-remains-readable"] },

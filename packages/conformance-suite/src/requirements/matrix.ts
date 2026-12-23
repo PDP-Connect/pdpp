@@ -7297,6 +7297,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
+      "AS-44/erased-grant-gets-no-positive-assessment",
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
     ],
     gapNote:

@@ -85,6 +85,7 @@ export const LIFECYCLE_PROOFS = [
   ["pending-lifecycle-write-rechecks-ordered-authority", "decide-from-arrival-state"],
   ["D1-stale-replica-never-promotes-obsolete-advance-election", "stale-replica-promotes-election"],
   ["D1-4-stale-replica-returns-authoritative-instruction-or-unavailable", "stale-replica-promotes-election"],
+  ["erased-grant-gets-no-positive-assessment", "forget-acknowledged-instruction-on-reopen"],
   ["acknowledged-instruction-survives-disposable-service-reopen", "forget-acknowledged-instruction-on-reopen"],
   ["terminal-currency-evidence-failure-prevents-acknowledgement", "ack-without-currency-evidence"],
   ["compaction-preserves-unresolved-erasure-and-recovery-bindings", "compaction-drops-legally-retained-history"],

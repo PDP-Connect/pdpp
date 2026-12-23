@@ -420,6 +420,13 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               return false;
             }
           },
+          // Section 4.12 `history-store-fault` and `history-store-repair`: the history the running product cannot read, and can again.
+          interruptHistoryReads: async () => {
+            await channel.fault("history-store-fault");
+          },
+          repairHistoryReads: async () => {
+            await channel.fault("history-store-repair");
+          },
           // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
           // after the next terminal-event request answers is made as before.
           failNextTerminalEvidenceWrite: async () => {

@@ -43,6 +43,7 @@ import {
   recorded,
   refreshExchange,
   restoreFromBackup,
+  restorePathGate,
   time,
   endsWithWindow,
   windowClosed,
@@ -1472,12 +1473,62 @@ export async function loseNewestHistory(
 /** The owner stages that say a terminal event is recorded: an applied delete is shown at one of these, never as pending. */
 const RECORDED_OR_LATER: ReadonlySet<string> = new Set(["recorded", "sent", "receipt-reported", "completed"]);
 
+/**
+ * Core 1814: a lost history the deployment does not declare detected is a limitation of it, not a failure. A kit that can
+ * lose and give back the history takes the case whatever it declares. One that cannot, and declares the path undetected,
+ * leaves the case at that declaration.
+ */
+const undetectedHistoryLoss = (fixture: LifecycleFixture, deployment: LifecycleDeployment): CaseVerdict | undefined =>
+  fixture.loseHistory && fixture.restoreAuthoritativeHistory
+    ? undefined
+    : deployment.detectedRestorePaths && restorePathGate(deployment, "history-loss");
+
+/**
+ * Core 1739: "When the AS cannot compute an answer from ordered state, it returns HTTP 503 `temporarily_unavailable` with
+ * `Retry-After`." The rule needs no lost history: a history the AS cannot read for a while leaves it just as unable to
+ * compute. The operator takes the store the history is kept in out of the AS's reach, asks, and puts it back; the same
+ * question answered before and after shows that the store was what the answer depended on.
+ */
+async function unreadableHistoryAnswer(fixture: LifecycleFixture, query: LifecycleClient): Promise<CaseVerdict> {
+  const { interruptHistoryReads, repairHistoryReads } = fixture;
+  if (!(interruptHistoryReads && repairHistoryReads)) {
+    return lifecycleControlGap(fixture, ["interruptHistoryReads", "repairHistoryReads"], "No history the operator can take out of the AS's reach and put back.");
+  }
+  const grant = await fixture.issue({});
+  const allowed = async () => grant !== null && matches(entry(await query(grant), grant), "active", "permitted");
+  if (!(grant && (await allowed()))) {
+    return notRun(reason.fixture("live-grant-before-history-fault", "No live grant or working assessment before the fault."));
+  }
+  await interruptHistoryReads();
+  let answer: PdppResponse;
+  try {
+    answer = await decidingRun(() => query(grant));
+  } finally {
+    await repairHistoryReads();
+  }
+  if (!(await allowed())) {
+    return inconclusive("The lifecycle query did not answer for the live grant again once its history could be read.", [answer.evidence]);
+  }
+  if (answer.status === 0) {
+    return inconclusive("The lifecycle query got no HTTP answer while the history could not be read.", [answer.evidence]);
+  }
+  return answer.status === 503 && object(answer.json).error === "temporarily_unavailable" && answer.headers.get("retry-after")
+    ? pass([answer.evidence])
+    : fail("While its history could not be read, the lifecycle query did not answer HTTP 503 temporarily_unavailable with Retry-After.", [
+        answer.evidence,
+      ]);
+}
+
 const historyLoss = disruptiveCase(lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
   "adapter-observed",
   async (fixture, query, deployment, _metadata, adapter) => {
+    const undetected = undetectedHistoryLoss(fixture, deployment);
+    if (undetected) {
+      return { ...undetected, byRecord: { "7-1739-3": await unreadableHistoryAnswer(fixture, query) } } as CaseVerdict;
+    }
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
       return lifecycleControlGap(
@@ -1596,6 +1647,10 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
   "D4. While history is unavailable, an owner action the AS cannot record durably is not acknowledged, or is applied before the first recovered answer.",
   "adapter-observed",
   async (fixture, query, deployment, _metadata, adapter) => {
+    const undetected = undetectedHistoryLoss(fixture, deployment);
+    if (undetected) {
+      return undetected;
+    }
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, failNextPendingActionWrite, observePendingActionWriteFailure } =
       fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && failNextPendingActionWrite && observePendingActionWriteFailure)) {

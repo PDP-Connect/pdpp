@@ -122,7 +122,9 @@ export type LifecycleDefect =
   | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
   | "discard-recorded-grants-on-partial-write"
-  | "retry-rewrites-recorded-erasure";
+  | "retry-rewrites-recorded-erasure"
+  | "answer-from-unreadable-history"
+  | "unreadable-history-without-retry-after";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -272,6 +274,7 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let historyUnreadable = false;
       let failPending = false;
       let pendingWriteFailed = false;
       let servingInstance = "primary";
@@ -648,8 +651,9 @@ export function createLifecycleDeployment(
         const dataGrant = grantWithToken(token);
         const recoveryScope = recovered.get(token);
         const grant = history.get(id);
-        if (!current()) {
-          answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
+        if (!current() || (historyUnreadable && defect !== "answer-from-unreadable-history")) {
+          const told = defect !== "unreadable-history-without-retry-after";
+          answer(503, { error: "temporarily_unavailable" }, told ? { "Retry-After": "3600" } : {});
           return;
         }
         if (disabled.has(token) || !(dataGrant || recoveryScope)) {
@@ -1168,6 +1172,12 @@ export function createLifecycleDeployment(
         },
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
+        },
+        async interruptHistoryReads() {
+          historyUnreadable = true;
+        },
+        async repairHistoryReads() {
+          historyUnreadable = false;
         },
         async servingInstance() {
           return servingInstance;
