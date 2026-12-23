@@ -1955,6 +1955,8 @@ export interface TargetAdapter {
     readonly expectedData?: Readonly<Record<string, unknown>>;
     readonly id: string;
     readonly instanceId: string;
+    /** The owner's read parameters for this fixture, where it is of another source than the adapter's usual one. */
+    readonly query?: Readonly<Record<string, string>>;
     readonly stream: string;
     readonly token: string;
   } | null>;

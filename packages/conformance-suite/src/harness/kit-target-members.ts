@@ -32,6 +32,7 @@ import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
 import { envelopeConsentFromKit } from "./families/flip-envelope-consent.ts";
 import type { AuthorizationJourney } from "./journey/authorization-journey.ts";
 import type { LegacyFixtures } from "./seed/legacy-fixtures.ts";
+import { otherSourceSingleRead } from "./seed/single-source-read.ts";
 // flip:hosted
 import { hostedClientMembers } from "./families/flip-hosted-clients.ts";
 // flip:passive
@@ -84,6 +85,17 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
     singleInstanceClientReadFixture: async () => (await (await legacy())?.singleInstanceClientReadFixture?.()) ?? null,
     singleInstanceOwnerReadFixture: async () => (await (await legacy())?.singleInstanceOwnerReadFixture?.()) ?? null,
     sparseProjectionFixture: async () => (await (await legacy())?.sparseProjectionFixture?.()) ?? null,
+  };
+}
+
+/** The seed's own single-instance read, else the kit's other source, of which the owner has one instance. */
+function singleInstanceOwnerRead(parts: Pick<KitTargetMemberParts, "run" | "session" | "queryBase">, legacy: () => Promise<LegacyFixtures | undefined>) {
+  const seeded = fixtureMembers(legacy).singleInstanceOwnerReadFixture;
+  return async () => {
+    const own = await seeded();
+    if (own) return own;
+    const queryBase = parts.queryBase?.();
+    return queryBase ? await otherSourceSingleRead({ run: parts.run, queryBase, session: parts.session }) : null;
   };
 }
 
@@ -151,6 +163,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),
     ...(parts.legacy && fixtureMembers(parts.legacy)),
+    ...(parts.legacy && { singleInstanceOwnerReadFixture: singleInstanceOwnerRead(parts, parts.legacy) }),
     // A product that mints the owner's credential for one source names no second owner subject: one more request to its own mint
     // route is the exchange a second-subject leg that does not apply cites.
     ...(run.parameters.routes?.ownerTokenMint && run.parameters.routes.instanceRegister && {

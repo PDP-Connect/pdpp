@@ -357,6 +357,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         );
       }
       const { stream, id, instanceId, token } = fixture;
+      const scoped = fixture.query ?? query;
       const expectedFields = Object.entries(fixture.expectedData ?? {});
       if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
         return notRun(
@@ -369,14 +370,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const explicit = await requestCore(adapter.baseUrl, endpoint, {
         token,
-        query: { ...query, instance_id: instanceId },
+        query: { ...scoped, instance_id: instanceId },
       });
       if (!readsSeededRecord(explicit, fixture, expectedFields)) {
         return inconclusive("The explicit selector did not return the owner fixture record with its seeded data.", [
           explicit.evidence,
         ]);
       }
-      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query: scoped });
       const evidence = [explicit.evidence, omitted.evidence];
       const interruption = multiInstanceNonDecision(
         omitted.status,
