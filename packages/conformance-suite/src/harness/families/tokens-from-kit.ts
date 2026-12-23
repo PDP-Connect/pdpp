@@ -154,7 +154,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     });
   };
   /** The device flow as the client and the owner play it: request, the owner's approval on the product's pages, exchange. */
-  const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string) => {
+  const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => {
     const route = run.parameters.routes?.deviceAuthorization;
     if (!route) return undefined;
     const { returned } = await callRoute(
@@ -164,7 +164,14 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     );
     const { deviceCode, verificationUri } = returned;
     if (typeof deviceCode !== "string" || typeof verificationUri !== "string") return undefined;
-    await approve(verificationUri);
+    // An end date is the owner's to set on the review route; the device flow has no callback to come back to.
+    if (choice?.expiresAt === undefined) await approve(verificationUri);
+    else {
+      const sessionId = sessionOfLocation(run, verificationUri, verificationUri);
+      if (sessionId === undefined) return undefined;
+      const review = await reviewBySession({ run, sessionId, session: await journey.signedInOwner(), choice: { expiresAt: choice.expiresAt } });
+      await review.finish("approve", review.revision);
+    }
     const metadata = await request(run.bases.as ?? "", "/.well-known/oauth-authorization-server");
     const endpoint = (metadata.json as { token_endpoint?: unknown } | undefined)?.token_endpoint;
     if (typeof endpoint !== "string") return undefined;
@@ -198,7 +205,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
-    ...(parts.run?.parameters.routes?.deviceAuthorization && { deviceGrant: (details: readonly unknown[], clientId: string) => deviceGrant(parts.run as KitRun, details, clientId) }),
+    ...(parts.run?.parameters.routes?.deviceAuthorization && { deviceGrant: (details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => deviceGrant(parts.run as KitRun, details, clientId, choice) }),
     ...((parts.endGrant || parts.interruption) && {
       controls: {
         ...(parts.endGrant && { endGrant: parts.endGrant }),

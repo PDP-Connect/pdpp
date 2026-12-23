@@ -376,7 +376,7 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * A grant issued through the product's device flow, its device code already exchanged once: `redeem` exchanges the same
    * code again. Absent when the kit names no device authorization request.
    */
-  readonly deviceGrant?: (details: readonly unknown[], clientId: string) => Promise<
+  readonly deviceGrant?: (details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => Promise<
     | { readonly grantId: string; readonly expiresInSeconds?: number; readonly accessToken?: string; readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }> }
     | undefined
   >;

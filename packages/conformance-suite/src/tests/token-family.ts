@@ -3041,7 +3041,7 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
     : "undecided";
-  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id).catch(() => undefined) : undefined;
+  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id, family.expiryClientChoice?.()).catch(() => undefined) : undefined;
   let deviceEnded: Decision | undefined;
   // The exchange may not say how long the token lasts; the server's introspection of it does.
   const exp = device?.accessToken ? tokenObservation(await family.introspect(device.accessToken).catch(() => undefined)).body.exp : undefined;
