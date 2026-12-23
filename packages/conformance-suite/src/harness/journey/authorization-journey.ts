@@ -682,7 +682,38 @@ export class AuthorizationJourney {
         body: { error: decided.error, ...(decided.description && { error_description: decided.description }) },
       });
     }
-    return decided.grant;
+    return await this.withEveryHandle(selection, options, decided.grant);
+  }
+
+  readonly #handles = new Map<string, Map<string, string>>();
+  /**
+   * A grant that lists several instances of a stream does not say which handle names which one. Core fixes the handle for
+   * one issuer, subject and client, so an ordinary grant to the same client that lists the instance alone tells it. It is
+   * asked for once for each client and instance, and only when the product's handles are not the ones the request named.
+   */
+  private async withEveryHandle(
+    selection: readonly ResourceStreamSelection[],
+    options: Pick<AuthorizeOptions, "sourceId" | "client">,
+    grant: ResourceGrant
+  ): Promise<ResourceGrant> {
+    const key = JSON.stringify([options.client?.id ?? this.clientId, options.sourceId]);
+    const known = this.#handles.get(key) ?? new Map<string, string>();
+    this.#handles.set(key, known);
+    for (const [instance, handle] of Object.entries(grant.handles ?? {})) known.set(instance, handle);
+    const learn = async (stream: ResourceStreamSelection, instance: string): Promise<string | undefined> => {
+      if (!known.has(instance)) {
+        const alone = await this.decide([{ name: stream.name, fields: stream.fields, instanceIds: [instance] }], {
+          sourceId: options.sourceId,
+          ...(options.client && { client: options.client }),
+          decision: "approve",
+        }).catch(() => undefined);
+        const handle = alone?.kind === "granted" ? alone.grant.handles?.[instance] : undefined;
+        if (handle !== undefined) known.set(instance, handle);
+      }
+      return known.get(instance);
+    };
+    const handles = await fanInHandles(selection, grant, learn);
+    return Object.keys(handles).length === 0 ? grant : { ...grant, handles: { ...grant.handles, ...handles } };
   }
 
   /**
@@ -1111,6 +1142,39 @@ export function grantedHandles(
   }
   const named = [...found].filter((entry): entry is [string, string] => entry[1] !== null);
   return named.length === 0 ? undefined : Object.fromEntries(named);
+}
+
+/**
+ * The handle of each instance of the streams that were granted with several. A handle `learn` gives counts only when the
+ * grant lists it; the last instance of a stream has the one handle that is left. Nothing is matched by position.
+ */
+export async function fanInHandles(
+  selection: readonly ResourceStreamSelection[],
+  grant: Pick<ResourceGrant, "issuedGrant">,
+  learn: (stream: ResourceStreamSelection, instance: string) => Promise<string | undefined>
+): Promise<Readonly<Record<string, string>>> {
+  const rows = object(grant.issuedGrant).streams;
+  const found: Record<string, string> = {};
+  for (const stream of selection) {
+    const row = (Array.isArray(rows) ? rows : []).map(object).find(({ name }) => name === stream.name);
+    const listed = Array.isArray(row?.instance_ids) ? row.instance_ids.filter((id): id is string => typeof id === "string") : [];
+    if (stream.instanceIds.length < 2 || listed.length !== stream.instanceIds.length || stream.instanceIds.every((id) => listed.includes(id))) {
+      continue;
+    }
+    const left = new Set(listed);
+    const mine: Record<string, string> = {};
+    for (const [at, instance] of stream.instanceIds.entries()) {
+      const last = at === stream.instanceIds.length - 1 && left.size === 1;
+      // biome-ignore lint/performance/noAwaitInLoops: one owner approves one request at a time.
+      const handle = last ? [...left][0] : (found[instance] ?? (await learn(stream, instance)));
+      if (handle === undefined || !left.delete(handle)) {
+        break;
+      }
+      mine[instance] = handle;
+    }
+    if (left.size === 0) Object.assign(found, mine);
+  }
+  return found;
 }
 
 /** Evaluate the page just before the final approval action, never the first screen. */
