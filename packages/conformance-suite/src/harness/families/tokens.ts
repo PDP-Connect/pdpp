@@ -40,6 +40,12 @@ const fields = (value: unknown): Readonly<Record<string, unknown>> | undefined =
     ? (value as Readonly<Record<string, unknown>>)
     : undefined;
 
+/** The rows of one owner action are the answer itself or its `result` member: Core states what they say, not where. */
+export const ownerEndingResult = (body: unknown): Readonly<Record<string, unknown>> | undefined => {
+  const answer = fields(body);
+  return fields(answer?.result) ?? answer;
+};
+
 const present = (condition: boolean): string => (condition ? "present" : "absent");
 
 /** One run owns its capture buffer. Evidence projects onto fixed route names and wire shape only. */
@@ -103,7 +109,7 @@ export class TokenFamilyCapture {
 
   /** The owner action's own answer: only whether it decoded to a result with a per-grant list. */
   ownerEnding(status: number, body: unknown): void {
-    const result = fields(fields(body)?.result);
+    const result = ownerEndingResult(body);
     const listed = Array.isArray(result?.grants) ? result.grants.length : undefined;
     this.exchanges.push({
       route: "Owner action ending grants",

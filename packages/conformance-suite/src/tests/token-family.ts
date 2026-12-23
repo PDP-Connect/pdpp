@@ -17,7 +17,7 @@ import type {
   TokenRoute,
 } from "../harness/families/tokens.ts";
 import type { CompanionAuthorization } from "../harness/families/authorization.ts";
-import { TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { ownerEndingResult, TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import { REVOCATION_PROPAGATION } from "./lifecycle-case.ts";
 import { unavailableMember } from "../harness/family.ts";
@@ -5769,8 +5769,7 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   const wanted = [first.id, second.id];
   const answer = await arrange("Owner action ending two grants of one client", () => endMany(wanted, "keep"));
   family.capture.ownerEnding(answer.status, answer.body);
-  // The rows are the answer itself or its `result` member: Core states what the result says, not where it stands.
-  const result = object(object(answer.body).result ?? answer.body);
+  const result = object(ownerEndingResult(answer.body));
   const listed = rows(result.grants).map(object);
   if (!(Array.isArray(result.grants) && typeof result.complete === "boolean")) {
     return unresolved("Owner action answer", "A decoded result with a complete flag and a result for each grant");

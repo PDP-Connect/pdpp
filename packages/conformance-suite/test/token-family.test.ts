@@ -1598,6 +1598,27 @@ for (const [name, shape] of [
   });
 }
 
+test("AS-44h passes when both rows stand in the answer itself and both grants read back as ended", async () => {
+  const caseId = "AS-44h/token-family-per-grant-results";
+  const results = await runWithFetchRewrite(
+    caseId,
+    async () => undefined,
+    (family) => ({
+      ...family,
+      controls: {
+        ...family.controls,
+        endGrants: async (grantIds, disposition) => {
+          for (const id of grantIds) await family.controls?.endGrant?.(id, disposition);
+          return { body: { complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) }, status: 200 };
+        },
+      },
+    }),
+    true
+  );
+  const result = results.find((candidate) => candidate.caseId === caseId);
+  assert.equal(result?.outcome, "pass", JSON.stringify(result ?? results));
+});
+
 test("D3-3 counts a recovery reply as positive only when it returns a grant or a permitted lifecycle answer", () => {
   assert.equal(recoveryResponseIsPositive({ access_token: "t", token_type: "Bearer" }), false);
   assert.equal(recoveryResponseIsPositive({ authorization_details: [{ type: "https://pdpp.dev/data-access" }] }), true);
