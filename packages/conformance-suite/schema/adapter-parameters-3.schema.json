@@ -4530,7 +4530,9 @@
               "instanceIds",
               "sourceIds",
               "instructionId",
-              "instructionAcceptedAt"
+              "instructionAcceptedAt",
+              "attemptId",
+              "pollingCode"
             ]
           },
           "additionalProperties": {
