@@ -1277,7 +1277,11 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           }
           const point = points[index] as number | "acknowledged";
           const grant = grants[index] as LifecycleGrantFixture;
-          if (!(await reachesStagedState(query, grant, "window_closed"))) {
+          // A product may end a one-time grant with its own read window: the closed grant then reads `expired` (Core 1726).
+          const closed = grant.expiresAt <= closesAt + 1000 ? "expired" : "window_closed";
+          const stillClosed = (answer: ReturnType<typeof entry>, held: "permitted" | "erase") =>
+            matches(answer, closed, held, ...(closed === "expired" ? [time(answer.ended_at)] : []));
+          if (!(await reachesStagedState(query, grant, closed))) {
             return isolatedControl(
               shortSweep(
                 samples,
@@ -1311,12 +1315,12 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           let state: InRequestSample["state"];
           if (!decodedLifecycle(found)) {
             state = "undecoded";
-          } else if (matches(found, "window_closed", "permitted")) {
+          } else if (stillClosed(found, "permitted")) {
             state = "untouched";
           } else {
             // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
             const endedOrClosed =
-              matches(found, "window_closed", "erase") || matches(found, "revoked", "erase", time(found.ended_at));
+              stillClosed(found, "erase") || matches(found, "revoked", "erase", time(found.ended_at));
             state = endedOrClosed
               ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
               : "ended-with-other-values";

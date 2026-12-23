@@ -195,7 +195,8 @@ const becomesImmediate = lifecycleCase(
           : effectiveAt > elected.acceptedAt) &&
         effectiveAt < deadline &&
         matches(first, "revoked", "erase", effectiveAt) &&
-        matchesInstruction(first, elected, effectiveAt)
+        // Core 3058: an erasure asked for now is effective when it is accepted; an election made earlier, when the grant ends.
+        matchesInstruction(first, elected, noElection ? elected.acceptedAt : effectiveAt)
       )
     ) {
       return fail(
@@ -248,7 +249,7 @@ const becomesImmediate = lifecycleCase(
     if (
       !(
         matches(retried, "revoked", "erase", effectiveAt) &&
-        matchesInstruction(retried, elected, effectiveAt) &&
+        matchesInstruction(retried, elected, noElection ? elected.acceptedAt : effectiveAt) &&
         matches(entry(newGrantReply, next), "active", "permitted")
       )
     ) {

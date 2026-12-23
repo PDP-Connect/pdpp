@@ -351,7 +351,7 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         )
       );
       const before = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
-      const listBefore = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      const listBefore = await readLocal(family, facet, ownerUnknown, spoiled, { list: true, query: family.ownerReadScope ?? {} });
       established(
         served(family, before.response, cast.instances.first, cast.titles.sharedFirst) &&
           decodedListReply(listBefore.response) &&
@@ -364,7 +364,7 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         reason.control("identities.owner.renewedAtStart", "A new owner bearer from the start that followed the change, as the kit says each start issues")
       );
       const after = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
-      const listAfter = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      const listAfter = await readLocal(family, facet, ownerUnknown, spoiled, { list: true, query: family.ownerReadScope ?? {} });
       decide(
         ownerUnknown,
         after,
