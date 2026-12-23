@@ -14,6 +14,7 @@ import { caseChannelClient } from "../src/harness/case-channel-client.ts";
 import { isStop } from "../src/harness/case-stop.ts";
 import { kitLocalIntrospection } from "../src/harness/kit/local-introspection.ts";
 import { request } from "../src/harness/http.ts";
+import { CaseStop } from "../src/harness/stop.ts";
 import { openCaseChannel, type ChannelContext } from "../src/run/case-channel.ts";
 import type { InstanceView } from "../src/run/executor.ts";
 
@@ -272,7 +273,7 @@ describe("the fault action of the case channel", () => {
     const r = await run(async () => ({ outcome: "not-offered", stdout: "" }));
     try {
       await assert.rejects(r.client.storedFault?.("format-disk", "g1") as Promise<unknown>, /closed list/u);
-      await assert.rejects(r.client.storedFault?.("kind-case", "g1") as Promise<unknown>, /offers no stored-state fault/u);
+      await assert.rejects(r.client.storedFault?.("kind-case", "g1") as Promise<unknown>, (error: unknown) => error instanceof CaseStop && error.outcome.reason.code === "control:launcher.fault.kind-case");
     } finally {
       await r.close();
     }

@@ -13,6 +13,7 @@ import { request } from "node:http";
 import { recordClockMove, resetProductClock } from "./browser/product-clock.ts";
 import { CaseRecoveryError, caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
 import { restoreStage } from "./restore-timeline.ts";
+import { stop } from "./case-stop.ts";
 import { STARTUP_FAILURE_TEXT, startupFailureCode, type StartupFailureCode } from "./startup-failure.ts";
 
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
@@ -121,7 +122,7 @@ export interface CaseChannelClient {
   readonly settleClock: () => Promise<void>;
   /**
    * The launcher's `fault <name> [--arg v]` (section 4.12). The run checks the instance is stopped for the faults that change
-   * stored state, and answers the verb's stdout; a fault the kit does not offer is a CaseChannelError (status 409).
+   * stored state, and answers the verb's stdout; a fault the kit does not offer stops the case on that missing control.
    */
   readonly fault: (name: string, argument?: string) => Promise<string>;
   /** Version 3: the launcher's `fault` verb makes one stored-grant change and brings the product back; `before` and `after` are the verb's own read-back, when it printed one. */
@@ -175,13 +176,24 @@ export class CaseChannelError extends Error {
   readonly action: string;
   readonly status: number;
   readonly publicCode: StartupFailureCode | undefined;
-  constructor(action: string, status: number, message: string, publicCode?: StartupFailureCode) {
+  /** The kit's launcher does not offer the action. */
+  readonly notOffered: boolean;
+  constructor(action: string, status: number, message: string, publicCode?: StartupFailureCode, notOffered = false) {
     super(`the run could not ${action}: ${message}`);
     this.action = action;
     this.status = status;
     this.publicCode = publicCode;
+    this.notOffered = notOffered;
   }
 }
+
+/** A fault the kit does not offer is a missing control, not a failed probe: the check that needs it did not run. */
+const faultStop = (name: string) => (error: unknown): never => {
+  if (error instanceof CaseChannelError && error.notOffered) {
+    throw stop.control(`launcher.fault.${name}`, `A launcher that offers the test fault ${name} (adapter contract sections 4.12 and 6.4)`);
+  }
+  throw error;
+};
 
 /** The channel the run command opened for this process, or undefined outside a run. */
 /**
@@ -279,7 +291,8 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
               fail(new CaseChannelError(
                 action, response.statusCode ?? 0,
                 typeof value.error === "string" ? value.error : `answer ${response.statusCode}`,
-                startupFailureCode(value.code)
+                startupFailureCode(value.code),
+                value.notOffered === true
               ));
             }
           });
@@ -403,7 +416,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     },
     operatorEvents: async () => String((await call("operator-events")).text),
     storedFault: async (change, grantId, selector) => {
-      const said = await call("fault", { change, grant: grantId, ...(selector === undefined ? {} : { selector }) });
+      const said = await call("fault", { change, grant: grantId, ...(selector === undefined ? {} : { selector }) }).catch(faultStop(change));
       await booted();
       try {
         const read = JSON.parse(String(said.stdout ?? "")) as { before?: unknown; after?: unknown };
@@ -425,7 +438,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       await booted();
     },
     fault: async (name, argument) => {
-      const said = await call("fault", { name, ...(argument !== undefined && { argument }) });
+      const said = await call("fault", { name, ...(argument !== undefined && { argument }) }).catch(faultStop(name));
       if (said.credentialsChanged === true) await booted();
       return String(said.stdout ?? "");
     },

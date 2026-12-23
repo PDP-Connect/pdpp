@@ -62,9 +62,12 @@ export interface CaseChannel {
 class ChannelError extends Error {
   readonly status: number;
   readonly publicCode: StartupFailureCode | undefined;
-  constructor(status: number, message: string, options?: ErrorOptions & { readonly publicCode?: StartupFailureCode }) {
+  /** The kit's launcher does not offer the action at all: nothing about the product was tried. */
+  readonly notOffered: boolean;
+  constructor(status: number, message: string, options?: ErrorOptions & { readonly notOffered?: boolean; readonly publicCode?: StartupFailureCode }) {
     super(message, options);
     this.status = status;
+    this.notOffered = options?.notOffered === true;
     this.publicCode = options?.publicCode;
   }
 }
@@ -309,7 +312,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
         }
         const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
         if (done.outcome === "not-offered") {
-          throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+          throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`, { notOffered: true });
         }
         if (done.outcome === "failed") {
           throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
@@ -333,7 +336,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       const bootRevision = context.instance().bootRevision;
       const made = await context.fault?.([name, ...(argument === undefined ? [] : ["--arg", argument])]);
       if (made === undefined || made.outcome === "not-offered") {
-        throw new ChannelError(409, `the launcher offers no fault ${name}`);
+        throw new ChannelError(409, `the launcher offers no fault ${name}`, { notOffered: true });
       }
       if (made.outcome === "failed") {
         throw new ChannelError(409, made.message ?? `the launcher's fault ${name} failed`);
@@ -419,6 +422,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       reply(error instanceof ChannelError ? error.status : 500, {
         error: (error as Error).message,
         ...(publicCode && { code: publicCode }),
+        ...(error instanceof ChannelError && error.notOffered && { notOffered: true }),
         ...(unchanged && { changed: false }),
       });
     }
