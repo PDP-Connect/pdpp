@@ -48,6 +48,9 @@ test("a JSON error page in the Core envelope contributes its code, and an answer
   const page = (body: unknown) => journeyWith(undefined, JSON.stringify(body), []).shownRefusal();
   assert.deepEqual(await page({ error: { code: "invalid_request", type: "invalid_request_error", message: "private" } }), { via: "owner-page", code: "invalid_request" });
   assert.equal(await page({ error: { message: "private" } }), undefined);
+  // A code that is not a usable name shows no refusal: the approval simply did not finish.
+  assert.equal(await page({ error: { code: "" } }), undefined);
+  assert.equal(await page({ error: "not a code!" }), undefined);
   assert.equal(await page({ data: [] }), undefined);
 });
 

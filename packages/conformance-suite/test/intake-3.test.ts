@@ -264,11 +264,12 @@ describe("version 3 intake of the owner-history and ending routes", () => {
   it("refuses a kit that says no deletion can be chosen in advance and sends the time of the deletion", () => {
     const declaration = read("../examples/adapter-3/server/declaration.json");
     const parameters = read("../examples/adapter-3/server/parameters.json");
-    const review = (body: Record<string, unknown>) =>
+    const review = (body: Record<string, unknown>, pages: unknown = parameters.pages) =>
       reviewContract3(
         declaration,
         {
           ...parameters,
+          pages,
           absentCapabilities: { "advance-erasure": { source: "The owner can delete now only." } },
           routes: { ...parameters.routes as Json, grantErase: { as: "owner", body, method: "POST", url: "{as}/grants/{grantId}/erase" } },
         },
@@ -276,6 +277,8 @@ describe("version 3 intake of the owner-history and ending routes", () => {
       ).refusals.join("\n");
     assert.match(review({ timing: "{timing}" }), /advance-erasure contradicts routes\.grantErase/u);
     assert.doesNotMatch(review({ disposition: "delete" }), /advance-erasure/u);
+    const erase = { task: "erase", at: "{app}/access", steps: [{ click: "[data-delete='{decision.timing}']" }] };
+    assert.match(review({ disposition: "delete" }, [...(parameters.pages as Json[]), erase]), /advance-erasure contradicts a page task/u);
   });
 
   it("accepts {token} in the body of the introspection route, and nowhere else", () => {

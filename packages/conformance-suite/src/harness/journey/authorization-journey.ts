@@ -992,7 +992,8 @@ export class AuthorizationJourney {
       const shown = object(JSON.parse(raw));
       // A refusal in the OAuth form (`error` is the code) or in the Core envelope (`error.code`).
       const code = typeof shown.error === "string" ? shown.error : object(shown.error).code;
-      return typeof code === "string" ? ownerPageNotice({ code }) : undefined;
+      const notice = ownerPageNotice({ code });
+      return notice.code === undefined ? undefined : notice;
     } catch {
       return undefined;
     }

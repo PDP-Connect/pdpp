@@ -564,6 +564,9 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   if (obj(parameters.absentCapabilities)["advance-erasure"] && /\{(?:timing|advance)\}/u.test(eraseBody)) {
     bad.push("absentCapabilities advance-erasure contradicts routes.grantErase, which carries the time of the deletion");
   }
+  if (obj(parameters.absentCapabilities)["advance-erasure"] && JSON.stringify(parameters.pages ?? null).includes("{decision.timing}")) {
+    bad.push("absentCapabilities advance-erasure contradicts a page task, which chooses the time of the deletion");
+  }
   const gaps = new Set<string>();
   if (noLifetimeControl) {
     gaps.add(
