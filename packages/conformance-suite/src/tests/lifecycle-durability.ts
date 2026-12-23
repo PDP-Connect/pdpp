@@ -1987,22 +1987,47 @@ export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict 
   );
 }
 
+const COVERAGE_NOTE =
+  "The product declares no read that names one grant of a shared key. Which grants the key still covers was read from the server's authenticated introspection of the key, from which a separate resource server must enforce (Core, Token introspection).";
+
+/**
+ * Whether a shared key still reads under one of its grants, as a status. A product whose child read the kit does not
+ * declare is asked through introspection: a grant the answer lists is served, one it leaves out, or a key it reports
+ * inactive, is refused, and any other answer decides nothing.
+ */
+function packageChildReader(fixture: LifecycleFixture): LifecycleFixture["readPackageChild"] {
+  const { introspect, readPackageChild } = fixture;
+  if (readPackageChild || !introspect) {
+    return readPackageChild;
+  }
+  return async (accessToken, grantId) => {
+    const answer = object(await introspect(accessToken));
+    if (answer.active === false) {
+      return 401;
+    }
+    if (answer.active !== true || !Array.isArray(answer.authorization_details)) {
+      return 0;
+    }
+    return answer.authorization_details.some((detail) => object(object(detail).grant).grant_id === grantId) ? 200 : 403;
+  };
+}
+
 const observeWithdrawPackageChild = packageCase(
   "AS-26",
   "P2-package-sibling-remains-readable",
   "P2. Withdrawing one package child with delete leaves the sibling readable and lifecycle permitted.",
   async (fixture, query) => {
     const bundle = await fixture.issuePackage?.();
-    if (!(bundle && fixture.readPackageChild)) {
+    const readPackageChild = packageChildReader(fixture);
+    if (!(bundle && readPackageChild)) {
       return notRun(
         reason.fixture("issued-package-and-child-read", "No package issuance and resource read observation.")
       );
     }
     const [a, b] = bundle.children;
-    const { readPackageChild } = fixture;
     if (
       (await readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
-      (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200
+      (await readPackageChild(bundle.accessToken, b.grantId)) !== 200
     ) {
       return notRun(
         reason.fixture("readable-package-children", "The shared credential did not originally read both children.")
@@ -2022,7 +2047,7 @@ const observeWithdrawPackageChild = packageCase(
     const openAfterWithdrawal = served(withdrawnRead)
       ? fail("The revoked package child still read after withdrawal.")
       : undefined;
-    return await completeLifecycleVerdicts(
+    const verdict = await completeLifecycleVerdicts(
       byRecord,
       async () => {
         const withdrawn = await query(a);
@@ -2059,6 +2084,9 @@ const observeWithdrawPackageChild = packageCase(
       },
       openAfterWithdrawal
     );
+    return fixture.readPackageChild
+      ? verdict
+      : { ...verdict, observation: { kind: "protocol-visible", provenanceNote: COVERAGE_NOTE } };
   },
   {},
   { packageReply: true }

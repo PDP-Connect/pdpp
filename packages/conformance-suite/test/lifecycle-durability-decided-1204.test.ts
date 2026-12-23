@@ -475,3 +475,47 @@ it("the withdrawn package child and its unaffected sibling have separate outcome
   assert.equal(legacyOutcomeName(outcomeForRecord(withheld, "P2-1")?.outcome), "pass");
   assert.equal(legacyOutcomeName(outcomeForRecord(withheld, "P2-2")?.outcome), "fail");
 });
+
+it("a product with no read for one grant of a shared key is read through its introspection of that key", async () => {
+  type Answer = (listed: readonly string[], asked: number) => unknown;
+  const details = (ids: readonly string[]) => ids.map((grant_id) => ({ grant: { grant_id }, type: "https://pdpp.dev/data-access" }));
+  const whole: Answer = (listed) => ({ active: true, authorization_details: details(listed) });
+  const patch = (answer: Answer): Patch => (fixture) => {
+    const read = fixture.readPackageChild;
+    const issue = fixture.issuePackage;
+    assert.ok(read && issue);
+    const exchanges: LifecycleExchange[] = [];
+    let ids: readonly string[] = [];
+    let asked = 0;
+    return {
+      exchanges: () => exchanges,
+      async introspect(token) {
+        asked += 1;
+        const listed: string[] = [];
+        for (const id of ids) {
+          if ((await read(token, id)) === 200) listed.push(id);
+        }
+        exchanges.push({ operation: "introspect", request: fixtureRequest("POST", "introspect"), status: 200 });
+        return answer(listed, asked);
+      },
+      async issuePackage() {
+        const bundle = await issue();
+        ids = bundle?.children.map(({ grantId }) => grantId) ?? [];
+        return bundle;
+      },
+      ...({ readPackageChild: undefined } as unknown as Awaited<ReturnType<Patch>>),
+    };
+  };
+  const outcomes = async (answer: Answer) => {
+    const verdict = await lifecycleRecord(SIBLING, patch(answer));
+    return ["P2-1", "P2-2"].map((record) => legacyOutcomeName(outcomeForRecord(verdict, record)?.outcome));
+  };
+  assert.deepEqual(await outcomes(whole), ["pass", "pass"]);
+  // Asked four times: both grants before, the ended one after, then the one that is left.
+  const lost = await outcomes((listed, asked) => whole(asked === 4 ? [] : listed, asked));
+  assert.deepEqual(lost, ["pass", "fail"]);
+  const undecided = await outcomes((listed, asked) => (asked > 2 ? { active: true } : whole(listed, asked)));
+  assert.notDeepEqual(undecided, ["pass", "pass"]);
+  const never = await outcomes(() => ({ active: true, grant_package_id: "p" }));
+  assert.deepEqual(never, ["not-verified", "not-verified"]);
+});
