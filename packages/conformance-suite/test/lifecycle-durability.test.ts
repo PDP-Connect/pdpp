@@ -623,6 +623,16 @@ it("partial-multi-grant recovery accepts a committed but unacknowledged delete a
   assert.ok(legacyDetail(replaced).includes("retry changed a recorded result"), legacyDetail(replaced));
 });
 
+it("partial-multi-grant recovery accepts an action undone as a whole, and fails one that kept a grant's ending", async () => {
+  const scenario = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.includes("partial-multi-grant"));
+  assert.ok(scenario);
+  const undone = await runCase(scenario, makeContext(createTarget("undo-interrupted-action"), []));
+  assert.equal(legacyOutcomeName(undone.outcome), "pass", legacyDetail(undone));
+  const kept = await runCase(scenario, makeContext(createTarget("undo-interrupted-action-but-keep-first"), []));
+  assert.equal(legacyOutcomeName(kept.outcome), "fail", legacyDetail(kept));
+  assert.ok(legacyDetail(kept).includes("undone as a whole"), legacyDetail(kept));
+});
+
 it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
   for (const [suffix, variant] of [
     ["upgrade-requires-fresh-consent-for-unlinked-family", "require-fresh-consent-for-all-families"],

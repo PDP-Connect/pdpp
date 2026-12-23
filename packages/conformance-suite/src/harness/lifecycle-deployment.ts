@@ -497,11 +497,12 @@ export interface LifecycleFixture {
   /**
    * Read the actual write interruption independently of arming it. The earlier
    * grant's result must have been recorded in the same owner action before
-   * this write was interrupted. Return null if the boundary was not observed.
+   * this write was interrupted. A product that keeps the endings of one action together (one transaction) has kept
+   * no earlier result: `precedingGrantId` is then null. Return null if the boundary was not observed.
    */
   observeChildWriteInterruption?: () => Promise<{
     readonly grantId: string;
-    readonly precedingGrantId: string;
+    readonly precedingGrantId: string | null;
     readonly instanceId: string;
   } | null>;
   /** Open disposable records with the current reader, without any applicable migration for the invalid example. */

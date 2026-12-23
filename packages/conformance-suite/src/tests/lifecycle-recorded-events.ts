@@ -395,16 +395,39 @@ function interruptedViewFailure(
     : undefined;
 }
 
+/** After an action undone as a whole, each grant is as it was, or named as pending; none may read as recorded. */
+function undoneViewFailure(
+  initial: ReturnType<typeof ownerGrantStages>,
+  now: ReturnType<typeof ownerGrantStages>
+): CaseVerdict | undefined {
+  return now.length === initial.length && now.every((stage, i) => stage === "pending" || stage === initial[i])
+    ? undefined
+    : fail("The owner view showed a result for a grant although the interrupted action was undone as a whole.");
+}
+
+function undoneResults(
+  initial: ReturnType<typeof ownerGrantStages>,
+  after: ReturnType<typeof ownerGrantStages>,
+  results: readonly DisconnectResult[]
+): { readonly failure?: CaseVerdict; readonly committed: readonly boolean[] } {
+  const failure =
+    undoneViewFailure(initial, after) ??
+    (results.every(({ answer }) => matches(answer, "active", "permitted"))
+      ? undefined
+      : fail("After the durable reopen a grant had ended although the interrupted action was undone as a whole."));
+  return { ...(failure && { failure }), committed: results.map(() => false) };
+}
+
 function recoveredResults(
   acknowledged: boolean,
   before: ReturnType<typeof ownerGrantStages>,
   after: ReturnType<typeof ownerGrantStages>,
   results: readonly DisconnectResult[],
   ending: Ending
-) {
+): { readonly failure?: CaseVerdict; readonly committed: readonly boolean[] } {
   const interrupted = interruptedViewFailure(acknowledged, before);
   if (interrupted) {
-    return { failure: interrupted };
+    return { failure: interrupted, committed: [] };
   }
   const committed = results.map((result) => recordedResult(result, ending));
   if (
@@ -414,10 +437,11 @@ function recoveredResults(
   ) {
     return {
       failure: fail("The durable reopen lost an acknowledged result or exposed an invalid ending or disposition."),
+      committed,
     };
   }
   if (committed.some((isCommitted, i) => after[i] !== (isCommitted ? "recorded" : "pending"))) {
-    return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store.") };
+    return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store."), committed };
   }
   return { committed };
 }
@@ -511,7 +535,7 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     const interruption = await fixture.observeChildWriteInterruption();
     if (
       interruption?.grantId !== b.grantId ||
-      interruption.precedingGrantId !== a.grantId ||
+      (interruption.precedingGrantId !== null && interruption.precedingGrantId !== a.grantId) ||
       interruption.instanceId !== serving
     ) {
       return notRun(
@@ -529,7 +553,9 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     }
     const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     // What the owner view showed before the reopen is judged first: an observed failure outranks a missing reopen.
-    const interrupted = interruptedViewFailure(partial.acknowledged, before);
+    // A product that keeps one action's endings together undid them all: no grant has a result, before or after the reopen.
+    const undone = interruption.precedingGrantId === null;
+    const interrupted = undone ? undoneViewFailure(initial, before) : interruptedViewFailure(partial.acknowledged, before);
     if (interrupted) {
       return interrupted;
     }
@@ -545,7 +571,9 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     // Read the owner surface first. Returning an erasure through lifecycle can itself record delivery.
     const after = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     const original = await readAll();
-    const recovered = recoveredResults(partial.acknowledged, before, after, original, endedInFirst);
+    const recovered = undone
+      ? undoneResults(initial, after, original)
+      : recoveredResults(partial.acknowledged, before, after, original, endedInFirst);
     if (recovered.failure) {
       return recovered.failure;
     }

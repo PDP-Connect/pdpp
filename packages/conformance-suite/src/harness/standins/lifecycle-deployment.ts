@@ -115,6 +115,10 @@ export type LifecycleDefect =
   | "reuse-instruction-id-after-restore"
   | "reassign-pairwise-after-restore"
   | "commit-interrupted-child-write"
+  // Conforming: one action's endings are kept together, so the interrupted action leaves none of them.
+  | "undo-interrupted-action"
+  // The fault: the action is said to be undone as a whole, and the first grant's ending stays.
+  | "undo-interrupted-action-but-keep-first"
   | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
   | "discard-recorded-grants-on-partial-write"
@@ -1040,6 +1044,17 @@ export function createLifecycleDeployment(
             return defect === "ack-unrecorded-pending"
               ? { acknowledged: false, status: 200 }
               : { acknowledged: false, status: 503 };
+          }
+          if (interrupted?.interrupt && (defect === "undo-interrupted-action" || defect === "undo-interrupted-action-but-keep-first")) {
+            failedChild = undefined;
+            childWriteInterruption = { grantId: interrupted.grantId, precedingGrantId: null, instanceId: servingInstance };
+            const first = history.get(ids[0] ?? "");
+            if (first && defect === "undo-interrupted-action-but-keep-first") {
+              first.ended ??= now;
+              endedByOwner.add(first.grantId);
+              durable.set(first.grantId, copyGrant(first));
+            }
+            return { acknowledged: false, status: 503 };
           }
           for (const id of ids) {
             if (id === interrupted?.grantId) {

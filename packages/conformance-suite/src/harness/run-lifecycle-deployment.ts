@@ -594,7 +594,9 @@ function parseChildWrite(output: string, sent: ChildWriteSent) {
   if (!text) return null;
   const seen: unknown = JSON.parse(text);
   if (typeof seen !== "object" || seen === null) return null;
-  const { grantId, precedingGrantId, instanceId } = seen as Record<string, unknown>;
-  if (typeof grantId !== "string" || typeof precedingGrantId !== "string" || typeof instanceId !== "string") return null;
-  return grantId === sent.grantId ? { grantId, precedingGrantId, instanceId } : null;
+  const { grantId, precedingGrantId, instanceId, together } = seen as Record<string, unknown>;
+  // No earlier result is a finding only when the launcher says the store undid the whole action; else it was not observed.
+  const undone = precedingGrantId === null && together === true;
+  if (typeof grantId !== "string" || !(typeof precedingGrantId === "string" || undone) || typeof instanceId !== "string") return null;
+  return grantId === sent.grantId ? { grantId, precedingGrantId: undone ? null : (precedingGrantId as string), instanceId } : null;
 }
