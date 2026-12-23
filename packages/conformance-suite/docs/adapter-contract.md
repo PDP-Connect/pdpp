@@ -189,6 +189,11 @@ a template, a page task, a returned value, a discovery document, an executable's
   `deny` for the same request must give different results from different controls. This is stricter than the OpenID
   suite (D21).
 
+A kit whose product offers the device flow (RFC 8628) names it as `routes.deviceAuthorization` (`as`: `none`;
+`{clientId}`, `{authorizationDetails}` and, in the body, the `{rs}` base for the resource; `returns` `deviceCode` and
+`verificationUri`). The suite then has the owner approve on that address, exchanges the code, ends the grant and
+presents the code again (AS-44c).
+
 Six kit-trust rules state what the suite enforces on routes it drives (`src/harness/kit/route-rules.ts`,
 `reply-reading.ts`, `validateKit`, `cast-seed.ts` and the mint probe):
 

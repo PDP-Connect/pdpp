@@ -122,7 +122,7 @@ const ROUND5_VALUES = new Set([
 ]);
 const FLOW_ROUTES = new Set([
   "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "instanceCreate", "ownerTokenMint",
-  "viewChange", "instanceDisconnect", "instanceDelete",
+  "viewChange", "instanceDisconnect", "instanceDelete", "deviceAuthorization",
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
@@ -214,6 +214,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
   // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts) or on the pushed request itself.
   if (name.startsWith("request.")) return (route === "authorizeRequest" || route === "pushedRequest") && position !== "url-start";
+  // The resource a device authorization asks for (RFC 8707) is an address under the product's base, sent in the body.
+  if (name === "rs" && route === "deviceAuthorization") return position !== "header";
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
   if (name.startsWith("client.")) {
