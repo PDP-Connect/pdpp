@@ -22,8 +22,12 @@ function comparable(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).filter(([name]) => !PER_REPLY.has(name)).map(([name, member]) => [name, comparable(member)]));
 }
 
-const requestUriIn = (address: string | null | undefined): string | undefined =>
-  (address ? URL.parse(address, "http://relative.invalid")?.searchParams.get("request_uri") : undefined) ?? undefined;
+/** The request URI an address names, also when a sign-in page carries the review's address in `return_to`. */
+function requestUriIn(address: string | null | undefined): string | undefined {
+  const query = address ? URL.parse(address, "http://relative.invalid")?.searchParams : undefined;
+  if (!query) return undefined;
+  return query.get("request_uri") ?? requestUriIn(query.get("return_to"));
+}
 
 async function requestUriOf(read: AuthorizationPrivacyStatusRead): Promise<string | undefined> {
   const pushed: unknown = await read.receipt?.clone().json().catch(() => undefined);
@@ -72,8 +76,15 @@ export function statusChannelsFromKit(run: KitRun) {
     },
     async observe(name: string, status: AuthorizationPrivacyStatusRead): Promise<AuthorizationPrivacyStatusCapture | null> {
       const channel = channels.find((entry) => entry.name === name);
+      if (!channel) return null;
       const requestUri = await requestUriOf(status);
-      if (!(channel && requestUri !== undefined)) return null;
+      if (requestUri === undefined) {
+        // A request sent straight to the authorization endpoint (nothing pushed, a plain redirect back) gives the
+        // client no handle to ask with, so this channel says the same nothing in every phase.
+        if (status.receipt || status.pending.status < 300 || status.pending.status >= 400) return null;
+        const nothing = [{ handle: "none" }];
+        return { samples: nothing, ...(status.phase === "after-review" && { whileReviewPending: { phase: "review-pending" as const, samples: nothing } }) };
+      }
       const samples = await read(channel, requestUri);
       if (!samples) return null;
       const during = status.phase === "after-review" ? whilePending.get(`${name}\n${requestUri}`) : undefined;
