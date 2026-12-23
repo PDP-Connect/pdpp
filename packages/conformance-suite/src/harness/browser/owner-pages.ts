@@ -483,8 +483,11 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   }
 }
 
+/** What a page that offers one choice of several says to an owner who wants two. The product's own limit, not a failed step. */
+export const PAGE_TAKES_ONE_CHOICE = "The page lets the owner choose only one of the controls the case chose.";
+
 /** When the page last changed as far as a task's commands can tell: the task began, a control appeared or one was pressed. */
-interface PageChange { at: number; /** A control was typed into or clicked, so a page load may follow. */ acted?: true }
+interface PageChange { at: number; /** A control was typed into or clicked, so a page load may follow. */ acted?: true; /** The radio buttons this task chose. A page keeps one of a group. */ readonly chosen?: string[] }
 
 type DecisionWitness = string | { readonly url: string; readonly documentEpoch: number };
 
@@ -618,9 +621,15 @@ async function runCommand(
       await page.evaluate(`${find}.click()`);
       change.at = Date.now();
       const after = await page.evaluate<boolean>(`${find}.checked === true`);
+      if (after && (await page.evaluate<boolean>(`${find}.type === "radio"`))) change.chosen?.push(find);
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
+    // Radio buttons of one group: choosing the second lets go of the first, so going on would submit another choice than the owner's.
+    for (const earlier of change.chosen ?? []) {
+      // biome-ignore lint/performance/noAwaitInLoops: one page, read in order.
+      if (await page.evaluate<boolean>(`${earlier} !== null && ${earlier}.checked === false`)) throw new SuiteStepError(PAGE_TAKES_ONE_CHOICE);
+    }
     change.acted = true;
     if (!beforeClick) {
       page.pressing();
@@ -670,7 +679,7 @@ export async function runCommands(
   let settled = false;
   // A task whose commands press nothing the page notes (`open`) is measured from its own start.
   page.pressing();
-  const change: PageChange = { at: Date.now() };
+  const change: PageChange = { at: Date.now(), chosen: [] };
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
     throw new SuiteStepError("No required final approval click is declared for this decision task.");

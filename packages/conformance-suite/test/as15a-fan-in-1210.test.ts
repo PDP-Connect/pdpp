@@ -65,6 +65,34 @@ test("AS-15a: a product that resolves its single eligible instance still passes 
   assert.equal(found["7.2-6"]?.outcome, "pass");
 });
 
+/** A product that gives each client its own handle for a connection, which is never the owner's name for it. */
+function pairwiseHandles(readByClient: readonly string[]): AuthorizationFamily {
+  const base = standIn();
+  const list = (ids: readonly string[]) =>
+    new Response(JSON.stringify({ data: ids.map((id) => ({ id, instance_id: "any" })), has_more: false }), { status: 200, headers: { "content-type": "application/json" } });
+  return {
+    ...base,
+    instanceRecords: { client: async () => list(readByClient), owner: async () => list(["r1", "r2"]) },
+    request: async (request) => {
+      const response = await base.request(request);
+      if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) return response;
+      const body = (await response.clone().json()) as { authorization_details?: { grant?: { streams?: { instance_ids?: string[] }[] } }[] };
+      for (const row of body.authorization_details?.flatMap((each) => each.grant?.streams ?? []) ?? []) {
+        if (row.instance_ids) row.instance_ids = row.instance_ids.map((_id, index) => `client_handle_${index}`);
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+}
+
+test("AS-15a: a client's own handle for the chosen connection is judged by what it reads", async () => {
+  const same = await judged(pairwiseHandles(["r1", "r2"]));
+  assert.equal(same["AS-15a"]?.outcome, "pass", JSON.stringify(same["AS-15a"]));
+  assert.equal(same["7.2-6"]?.outcome, "pass");
+  const other = await judged(pairwiseHandles(["r9"]));
+  assert.equal(other["AS-15a"]?.outcome, "fail");
+});
+
 test("AS-15a: a product that asks for a choice among several instances is not failed (it shows no terms yet, so the case is Not verified, as before)", async () => {
   const family = standIn();
   await family.controls?.setSecondInstance?.();

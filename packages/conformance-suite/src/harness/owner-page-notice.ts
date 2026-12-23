@@ -83,6 +83,19 @@ export function ownerPageNoticeText(value: OwnerPageNotice): string {
   return `Refusal shown on the owner's page${parts.length ? ` (${parts.join("; ")})` : ""}`;
 }
 
+/** The owner's page offers several accounts and takes one for a request, so no owner can approve two in one grant. */
+export class OneAccountPerRequest extends CaseStop {
+  static readonly said = "the owner's page takes one account for one request";
+  constructor() {
+    super({
+      outcome: "not-run",
+      reason: reason.control("owner-review.pick-several-accounts", "A page on which the owner can pick two accounts for one request"),
+      evidence: [{ source: "Owner's page (UI only)", observation: `Observed: ${OneAccountPerRequest.said}.` }],
+    });
+    this.name = "OneAccountPerRequest";
+  }
+}
+
 /** A typed stop on the product's page; deliberately not ProductAnswer and no synthetic exchange. */
 export class OwnerPageRefusal extends CaseStop {
   readonly notice: OwnerPageNotice;

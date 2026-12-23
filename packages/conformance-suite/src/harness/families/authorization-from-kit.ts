@@ -30,7 +30,8 @@ import { declarationControls } from "../seed/declaration-facts.ts";
 import { servedResourceOf } from "../authorization-origins.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, registeredCode, type SentParameters } from "../product-answer.ts";
-import { OwnerPageRefusal } from "../owner-page-notice.ts";
+import { PAGE_TAKES_ONE_CHOICE } from "../browser/owner-pages.ts";
+import { OneAccountPerRequest, OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview, CompanionAuthorization } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
@@ -319,6 +320,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       if (sessionId !== undefined) return reviewBySession({ run: kit, sessionId, session: await journey.signedInOwner(), choice });
     }
     if (opened.outcome.kind === "stuck") {
+      if (picks !== undefined && picks.length > 1 && opened.outcome.reason.includes(PAGE_TAKES_ONE_CHOICE)) throw new OneAccountPerRequest();
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
         throw new OwnerPageRefusal("authorization.review", refusal);

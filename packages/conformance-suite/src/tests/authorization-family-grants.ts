@@ -23,7 +23,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { judgePairwiseEntities, pairwiseGrantDigest } from "../harness/pairwise-entity-table.ts";
-import { OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
+import { OneAccountPerRequest, OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../harness/retained-consent-binding.ts";
 import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
@@ -2156,7 +2156,7 @@ export async function secondInstanceHandle(
  * 7-1398-4 beyond the ordinary grant's one handle. The target gives the owner a second eligible instance of the fixture
  * source (setSecondInstance answers the source's instance handles as the owner's own routes list them) and the owner
  * picks both. An issued grant is judged on that stream's handles. A refusal is kept as measured: when the AS refuses the
- * two-instance pick but issues a grant for each instance picked alone, no issued stream can list more than one handle,
+ * two-instance pick (or the owner's page takes one account only) but issues a grant for each instance picked alone, no issued stream can list more than one handle,
  * so uniqueness among several handles does not arise (Core 1398: "Multiple handles authorize fan-in only when
  * explicitly listed"). The verdict names that part as not applicable and the handle checks as observed. Nothing is
  * returned (the ordinary grant's outcome stands) when the target cannot arrange two instances.
@@ -2192,6 +2192,8 @@ async function multipleInstanceHandles(
         refusal = ownerPageNoticeText(error.notice);
       } else if (error instanceof ProductAnswer && error.status >= 400 && error.status < 500) {
         refusal = `${error.member} answered HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}`;
+      } else if (error instanceof OneAccountPerRequest) {
+        refusal = OneAccountPerRequest.said;
       } else {
         throw error;
       }
@@ -3832,23 +3834,26 @@ export const AUTHORIZATION_GRANT_CASES = [
     // The instance the review named is the one the client's handle reads: a read under the client's token returns the
     // records the owner's own read finds in the connection the review named.
     let instanceBound: Part = lacks("A read under the client's handle and the owner's read of the reviewed connection");
-    if (binding) {
-      const bound = await issue(family, selection());
+    /** Undefined without a binding: the client's handle and the owner's name for a connection then have no common reading. */
+    const readsReviewedConnection = async (issued: { readonly body: Detail }): Promise<Part | undefined> => {
+      if (!binding) return undefined;
       const token = requiredObservation(
-        text(bound.body.access_token),
+        text(issued.body.access_token),
         reason.fixture("issued-grant-observation", "A client credential for the reviewed connection")
       );
       const reviewedRows = await decidingRun(async () => {
         const [client, owner] = [await binding.client(token, FIXTURE.stream), await binding.owner(FIXTURE.stream)];
         return { client: await recordKeys(client), owner: await recordKeys(owner) };
       });
-      instanceBound =
-        reviewedRows.client && reviewedRows.owner
-          ? held(
-              reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
-              `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
-            )
-          : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+      return reviewedRows.client && reviewedRows.owner
+        ? held(
+            reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
+            `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
+          )
+        : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+    };
+    if (binding) {
+      instanceBound = (await readsReviewedConnection(await issue(family, selection()))) ?? instanceBound;
     }
     if (secondInstanceReady && secondInstanceControl) {
       await secondInstanceControl();
@@ -3861,18 +3866,19 @@ export const AUTHORIZATION_GRANT_CASES = [
         noChoiceRefused = undefined;
       }
       try {
-        chosenKept =
-          instance === undefined
-            ? lacks("Previous review's eligible instance handle")
-            : held(
-                isDeepStrictEqual(
-                  stream(
-                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                  ).instance_ids,
-                  [instance]
-                ),
-                "the instance the owner chose stayed the only instance in the later grant"
-              );
+        if (instance === undefined) {
+          chosenKept = lacks("Previous review's eligible instance handle");
+        } else {
+          const later = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
+          const handles = stream(later.grant).instance_ids;
+          const kept = "the instance the owner chose stayed the only instance in the later grant";
+          // The owner's name for the connection and the client's handle for it can differ (see `binding` above): one handle
+          // that is not the owner's name is then judged by what it reads.
+          chosenKept =
+            binding && Array.isArray(handles) && handles.length === 1 && handles[0] !== instance
+              ? ((await readsReviewedConnection(later)) ?? held(false, kept))
+              : held(isDeepStrictEqual(handles, [instance]), kept);
+        }
       } catch (error) {
         if (!unshownInstanceChoice(error)) throw error;
         chosenKept = undefined;

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
-import { OPTIONAL_MS, runCommands } from "../src/harness/browser/owner-pages.ts";
+import { OPTIONAL_MS, PAGE_TAKES_ONE_CHOICE, runCommands } from "../src/harness/browser/owner-pages.ts";
 
 const URL = "http://127.0.0.1:1/review";
 
@@ -57,4 +57,41 @@ test("an optional control is found that the page draws shortly after a slow one,
   const opened = pageWith({ summary: { afterMs: 0 }, field: { afterMs: 700, pressed: "summary" } });
   await run(opened.page, [optional("missing"), ["click", "css", "#summary"], optional("field")]);
   assert.deepEqual([...opened.pressed.keys()], ["summary", "field"]);
+});
+
+test("a page that keeps one of two chosen radio buttons is not sent with the wrong choice; checkboxes and one radio are", async () => {
+  const pageOf = (type: "radio" | "checkbox") => {
+    const checked = new Set<string>();
+    let sent = false;
+    const page = {
+      evaluate: async (script: string) => {
+        const name = /querySelector\("#([a-z0-9-]+)"\)/u.exec(script)?.[1] ?? "";
+        if (script.endsWith(".click()")) {
+          if (name === "continue") sent = true;
+          else {
+            if (type === "radio") checked.clear();
+            checked.add(name);
+          }
+          return undefined;
+        }
+        if (script.includes("disabled:")) return { checked: checked.has(name), disabled: false };
+        if (script.endsWith('.type === "radio"')) return type === "radio";
+        if (script.endsWith(".checked === false")) return !checked.has(name);
+        if (script.endsWith(".checked === true")) return checked.has(name);
+        return true;
+      },
+      pressing: () => undefined,
+      url: async () => URL,
+    } as unknown as BrowserPage;
+    return { page, sent: () => sent };
+  };
+  const choose = (...names: string[]) => [...names.map((name) => ["check", "css", `#${name}`]), ["click", "css", "#continue"]];
+  const two = pageOf("radio");
+  await assert.rejects(run(two.page, choose("a", "b")), (error: Error) => error.message.includes(PAGE_TAKES_ONE_CHOICE));
+  assert.equal(two.sent(), false);
+  for (const [type, names] of [["radio", ["a"]], ["checkbox", ["a", "b"]]] as const) {
+    const fine = pageOf(type);
+    await run(fine.page, choose(...names));
+    assert.equal(fine.sent(), true);
+  }
 });
