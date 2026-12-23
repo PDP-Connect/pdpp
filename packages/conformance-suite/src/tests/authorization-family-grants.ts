@@ -38,7 +38,7 @@ import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-out
 import { isTemporaryError } from "./public-refusal-answer.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import type { DeferralObservation } from "./authorization-family-support.ts";
+import type { DeferralObservation, Sent } from "./authorization-family-support.ts";
 import { joinWithReadings, maskedText, readingPending } from "./reading-statement.ts";
 import {
   affirmsDisclosure,
@@ -3320,29 +3320,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       const sendEach = (value: readonly unknown[]) =>
         Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
       const sentControl = await sendEach([withResource(canonical)]);
-      const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
-      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
-      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
-      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
-      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
-      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
-      const ownHandle = text(
-        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
-      );
-      const otherHandle =
-        (await family.controls?.otherSourceInstance?.(family.client.id)) ??
-        (await secondInstanceHandle(family, name, fields, ownHandle));
-      const releaseSecond = async () => family.controls?.dropSecondInstance?.().catch(() => undefined);
-      const twoHandles =
-        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
-          ? await sendEach([
-              selection({
-                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
-              }),
-            ])
-          : undefined;
-      // The owner's one connection is the only choice again for every review that follows.
-      await releaseSecond();
+      // Each bad key is sent only when it is judged. The owner's browser carries one review at a time, and a pushed request
+      // lives a few minutes, so a request sent with the others could expire before its turn.
+      const sentBad: Sent[][] = [];
       const TWO_HANDLES_PROBE = badKeys.length;
       // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
       // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.
@@ -3374,20 +3354,47 @@ export const AUTHORIZATION_GRANT_CASES = [
       // spelled and only too short, so its public refusal could rest on nothing but the declaration.
       const dependent = await resourceKeyDeferrals(
         acceptance,
-        sentBad.length,
+        badKeys.length,
         (index) =>
           observeDeferral(family, sentBad[index] ?? [], sentControl, `Resource key ${index + 1}`, undefined, {
             requireNeutralClientRefusal: true,
           }),
-        async (index) => index !== 2 && (await refusedAtEntry(family, sentBad[index] ?? []))
+        async (index) => {
+          const row = await sendEach([withResource(badKeys[index] ?? "")]);
+          sentBad[index] = row;
+          return index !== 2 && (await refusedAtEntry(family, row));
+        }
       );
+      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
+      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
+      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
+      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
+      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
+      const ownHandle = text(
+        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
+      );
+      const otherHandle =
+        (await family.controls?.otherSourceInstance?.(family.client.id)) ??
+        (await secondInstanceHandle(family, name, fields, ownHandle));
+      const releaseSecond = async () => family.controls?.dropSecondInstance?.().catch(() => undefined);
+      const twoHandles =
+        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
+          ? await sendEach([
+              selection({
+                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
+              }),
+            ])
+          : undefined;
+      // The owner's one connection is the only choice again for every review that follows.
+      await releaseSecond();
       const {
         decisions,
         controlResponses,
         probeResponses: badResponses,
       } = await decideSentRefusals(
         family,
-        sentControl,
+        // Sent afresh for the same reason: the first one waited for every bad key's review.
+        await sendEach([withResource(canonical)]),
         [
           ...sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row)),
           ...(twoHandles ? [twoHandles] : []),
