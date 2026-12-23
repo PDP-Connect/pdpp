@@ -329,13 +329,14 @@ test("two listeners of one process are one deployment only while that process co
   const PORTS = [4101, 4102] as const;
   const own = { ports: PORTS, evidence: [{ source: "observed-process: fixture", observation: "One process holds both listeners." }] as const };
   const at = (port: number, address = "127.0.0.1") => ({ family: "inet", address, port });
-  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true) => {
+  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true, held?: { readonly open: readonly ReturnType<typeof at>[]; readonly later?: readonly ReturnType<typeof at>[] }) => {
     const resources = await startResourceStandIn();
     try {
       const asked = new Set<number>();
       const outbound = {
         mark: async () => 7,
-        since: async (mark: number) => { asked.add(mark); return connects; },
+        since: async (mark: number) => { asked.add(mark); return mark === 0 || !held ? connects : (held.later ?? []); },
+        ...(held && { open: async () => held.open }),
         ownListeners: async () => (owns ? own : undefined),
       };
       const families = { resources: await colocated(resources, true, outbound) };
@@ -354,6 +355,10 @@ test("two listeners of one process are one deployment only while that process co
   assert.equal((await handles([at(4101), at(5000)])).handle, "not-run");
   assert.equal((await handles([at(4101, "192.0.2.7")])).handle, "not-run");
   assert.equal((await handles([at(4101)], false)).handle, "not-run");
+  // A look for updates at the start is no question about a later token, once the process holds no such connection open.
+  assert.deepEqual(await handles([at(443, "192.0.2.7")], true, { open: [] }), { handle: "not-applicable", cached: "not-applicable", asked: [0, 7] });
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(4101)] })).handle, "not-applicable");
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(443, "192.0.2.7")] })).handle, "not-run");
 });
 
 test("8.L1957a is decided by the co-located server resolving a revoked bearer itself", async () => {

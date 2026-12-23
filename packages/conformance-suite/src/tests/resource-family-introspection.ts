@@ -15,6 +15,7 @@ import type {
   ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, request } from "../harness/http.ts";
@@ -785,7 +786,20 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
       const toItself = ({ address, port }: { readonly address: string; readonly port: number }) => LOOPBACK_ADDRESSES.has(address) && own.ports.includes(port);
       const elsewhere = all.filter((connect) => !toItself(connect));
       if (elsewhere.length > 0) {
-        return unmeasured(`it connected elsewhere: ${elsewhere.slice(0, 5).map(({ address, port }) => `${address}:${port}`).join(", ")}`);
+        const named = elsewhere.slice(0, 5).map(({ address, port }) => `${address}:${port}`).join(", ");
+        // A server may look for updates when it starts. Such a connection decides about a later token only while it is open.
+        const quiet = await quietReads(family, outbound, toItself);
+        if (typeof quiet === "string") return unmeasured(`it connected elsewhere: ${named}; ${quiet}`);
+        return {
+          askedItself: all.some(toItself),
+          evidence: [
+            ...own.evidence,
+            {
+              source: `${source}, and the connections that process held open`,
+              observation: `The process had connected elsewhere after its start (${named}). Once it held no connection open but those between its own two listeners, it issued a new client grant, served it, ended it and refused it, and it opened no connection to anything but itself in that time (DNS and the run's own client-document host excepted), so no other server decided about that token.`,
+            },
+          ],
+        };
       }
       return {
         askedItself: all.length > 0,
@@ -817,6 +831,36 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
   })().catch(() => undefined);
   measuredColocation.set(key, measured);
   return measured;
+}
+
+const QUIET_TRIES = 30;
+
+/**
+ * The grant, read, ending and refusal of `localRevokedRead` made while the process holds no connection to another server.
+ * The mark comes before the look at the open connections, so one opened in between is in the trace that is read after.
+ * Returns undefined when that was seen, else why not.
+ */
+async function quietReads(
+  family: ResourcesFamily,
+  outbound: NonNullable<ResourceIntrospectionFacet["outbound"]>,
+  toItself: (connect: { readonly address: string; readonly port: number }) => boolean
+): Promise<string | undefined> {
+  const others = <T extends { readonly address: string; readonly port: number }>(connects: readonly T[]) =>
+    connects.filter((connect) => connect.port !== DNS_PORT && !toItself(connect));
+  for (let tries = 0; tries < QUIET_TRIES; tries += 1) {
+    const mark = await outbound.mark();
+    const open = await outbound.open?.();
+    if (open === undefined) return "the launcher does not say which connections are open";
+    if (others(open).length > 0) {
+      await waitForCaseWallClock(1000);
+      continue;
+    }
+    const reads = await localRevokedRead(family);
+    if (reads.outcome !== "pass") return `the revoked read did not pass while no connection was open: ${JSON.stringify(reads).slice(0, 300)}`;
+    const during = others(await outbound.since(mark));
+    return during.length === 0 ? undefined : `it opened ${during.length} connections elsewhere during the reads`;
+  }
+  return "it always held a connection elsewhere open";
 }
 
 /**

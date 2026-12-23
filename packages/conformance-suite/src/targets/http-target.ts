@@ -670,6 +670,12 @@ export class HttpTargetAdapter implements TargetAdapter {
             if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
             return counted;
           },
+          open: async () => {
+            await trace();
+            // A launcher that offers no such fault leaves the measurement as strict as it was: every connection since the start counts.
+            const seen = await channel.fault("outbound-open").catch(() => undefined);
+            return seen === undefined ? undefined : withoutDocumentHost(JSON.parse(seen) as readonly Connect[], await documentHostAddresses());
+          },
           ownListeners: async () => {
             await trace();
             const topology = await this.boundTopology();

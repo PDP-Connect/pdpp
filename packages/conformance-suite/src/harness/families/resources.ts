@@ -433,6 +433,8 @@ export interface ResourceIntrospectionFacet {
     readonly mark: () => Promise<number>;
     readonly since: (mark: number) => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[]>;
     /** On the traced instance: the two listener ports the suite saw one process hold, with that observation. Undefined otherwise. */
+    /** The outbound connections the server's process holds open now, those to the client document host set aside; undefined when the launcher does not say. */
+    readonly open?: () => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[] | undefined>;
     readonly ownListeners?: () => Promise<{ readonly ports: readonly number[]; readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] } | undefined>;
   };
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
