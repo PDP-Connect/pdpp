@@ -101,9 +101,18 @@ test("8.L2060d fails when client stream metadata gains a member outside Core's c
 });
 
 /** A server whose kit answers that it implements extensions of its own, and offers no other configuration. */
-async function ownOutcome(prefix: string, published: object | undefined, edit: (body: string, url: URL) => string = (body) => body) {
+async function ownOutcome(
+  prefix: string,
+  published: object | undefined,
+  edit: (body: string, url: URL) => string = (body) => body,
+  search?: (path: string, peer: ResourcesFamily) => object | undefined
+) {
   const peer = await startResourceStandIn();
   const front = await resourceFront(peer, {
+    request: (url) => {
+      const found = search?.(url.pathname, peer);
+      return found && Response.json(found);
+    },
     reply: (body, url) =>
       published && url.pathname.includes("oauth-protected-resource")
         ? JSON.stringify({ ...(JSON.parse(body) as object), capabilities: published })
@@ -155,4 +164,36 @@ test("8.L2060d accepts the grant's own instance handles and a link in client str
   assert.equal(kept?.outcome, "pass", JSON.stringify(kept));
   const cursor = await ownOutcome("8.L2060d/", SEARCH, withMembers({ cursor_field: "created_at" }));
   assert.equal(cursor?.outcome, "fail", JSON.stringify(cursor));
+});
+
+/** A lexical search that answers with the named records of the primary stream, as spec-ext-lexical-search section 3 shapes them. */
+const lexical = (keys: (records: ResourcesFamily["fixture"]["cast"]["records"]) => readonly string[]) => (path: string, peer: ResourcesFamily) => {
+  if (!path.endsWith("/search")) return undefined;
+  const { records, streams } = peer.fixture.cast;
+  return {
+    object: "list",
+    has_more: false,
+    data: keys(records).map((record_key) => ({ object: "search_result", stream: streams.primary, record_key, connector_id: "fixture" })),
+  };
+};
+const OTHER = { semantic_retrieval: { supported: true } };
+
+test("S12-extensions-2 passes when the metadata announces the search the server answers, and fails when it does not", async () => {
+  const announced = await ownOutcome("S12-extensions-2/", SEARCH, undefined, lexical(({ shared }) => [shared]));
+  assert.equal(announced?.outcome, "pass", JSON.stringify(announced));
+  const hidden = await ownOutcome("S12-extensions-2/", OTHER, undefined, lexical(({ shared }) => [shared]));
+  assert.equal(hidden?.outcome, "fail", JSON.stringify(hidden));
+});
+
+test("S12-extensions-2 is not decided when the server answers no optional search", async () => {
+  const none = await ownOutcome("S12-extensions-2/", SEARCH);
+  assert.notEqual(none?.outcome, "pass", JSON.stringify(none));
+  assert.notEqual(none?.outcome, "fail", JSON.stringify(none));
+});
+
+test("S12-extensions-1 passes when the search stays inside the grant, and fails when it returns a record outside it", async () => {
+  const inside = await ownOutcome("S12-extensions-1/", SEARCH, undefined, lexical(({ shared }) => [shared]));
+  assert.equal(inside?.outcome, "pass", JSON.stringify(inside));
+  const outside = await ownOutcome("S12-extensions-1/", SEARCH, undefined, lexical(({ shared, blobbed }) => [shared, blobbed]));
+  assert.equal(outside?.outcome, "fail", JSON.stringify(outside));
 });

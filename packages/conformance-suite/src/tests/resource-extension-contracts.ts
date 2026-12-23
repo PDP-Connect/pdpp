@@ -118,12 +118,17 @@ async function deployment(target: ResourcesFamily, configuration: Configuration)
 
 const REGISTERED_EVIDENCE_CONTROL = "control:openExtensionDeployment.registered-evidence";
 
+/** The measured server runs with extensions of its own, and the kit opens no other configuration to compare it with. */
+function hasOwnExtensions(target: ResourcesFamily): boolean {
+  return target.implementsExtensions === true && !target.openExtensionDeployment;
+}
+
 /**
  * The registered-evidence deployment, or undefined when the target says it offers none. A target that offers none
  * stays undecided unless its own published metadata names no extension profile (see `corePublishedOnly`).
  */
 async function registeredDeployment(target: ResourcesFamily) {
-  if (target.implementsExtensions && !target.openExtensionDeployment) {
+  if (hasOwnExtensions(target)) {
     return undefined;
   }
   try {
@@ -177,7 +182,7 @@ async function ownExtensionsPublished(family: ResourcesFamily, seen: Observation
 
 /** The deployment without the registered evidence profile: the measured one, or the Core-only one the kit opens. */
 async function ordinaryDeployment(target: ResourcesFamily) {
-  const own = target.implementsExtensions === true && !target.openExtensionDeployment;
+  const own = hasOwnExtensions(target);
   const { family, close } = own
     ? { family: target, close: () => Promise.resolve() }
     : await deployment(target, "core-only");
@@ -480,13 +485,74 @@ async function nothingAssumedPresent(target: ResourcesFamily): Promise<Assertion
   }
 }
 
+/**
+ * The optional search operations PDPP's companion documents define, each with the resource-metadata member that announces
+ * it: lexical search (spec-ext-lexical-search section 2) and semantic retrieval (its Discovery section).
+ */
+const COMPANION_SEARCHES = [
+  { member: "lexical_retrieval", path: "/search" },
+  { member: "semantic_retrieval", path: "/search/semantic" },
+] as const;
+
+/** Each companion search asked with a client's token: whether the server serves it and whether its metadata announces it. */
+async function companionSearches(family: ResourcesFamily, seen: Observation, token: string, q: string, metadata: PdppResponse) {
+  const announced = object(object(metadata.json).capabilities);
+  return await Promise.all(
+    COMPANION_SEARCHES.map(async ({ member, path }) => {
+      const reply = await seen.get(family, path, { token, query: { q } });
+      return {
+        member,
+        reply,
+        served: reply.status === 200 && Array.isArray(object(reply.json).data),
+        announced: object(announced[member]).supported === true,
+      };
+    })
+  );
+}
+
+/** A grant of one record with two of its fields, the scope the extension cases read in and out of. */
+function oneRecordSelection(family: ResourcesFamily) {
+  const { streams, records, instances } = family.fixture.cast;
+  return [{ name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"], resources: [records.shared] }];
+}
+
+/**
+ * S12-extensions-2 on a server with extensions of its own: every optional search it serves is announced in its metadata, so a client
+ * never has to guess that it is there. At least one must be served, or the server showed no optional capability to judge.
+ */
+async function ownCapabilitiesAnnounced(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Optional searches the server answers and the capabilities its metadata announces", true);
+  const published = await ownExtensionsPublished(family, seen);
+  if (!published) return seen.outcome();
+  const [metadata] = published;
+  const { token } = await grantOf(family, oneRecordSelection(family));
+  const searches = await companionSearches(family, seen, token, family.fixture.cast.titles.sharedFirst, metadata);
+  const served = searches.filter((search) => search.served);
+  if (served.length === 0 || searches.some(({ reply }) => isNonDecision(reply.status))) {
+    return seen.unobservable(
+      reason.fixture("companion-search-served", "An optional search of a PDPP companion document that the server answers for a client")
+    );
+  }
+  const hidden = served.filter((search) => !search.announced).map(({ member }) => member);
+  seen.expect(
+    hidden.length === 0,
+    `The resource metadata announces every optional search the server answered (${served.map(({ member }) => member).join(", ")}).`,
+    `The server answered optional searches its resource metadata does not announce: ${hidden.join(", ")}.`,
+    [metadata, ...searches.map(({ reply }) => reply)]
+  );
+  return seen.sampledOutcome(
+    "S12-extensions-2/own-capabilities-are-announced",
+    "The lexical and semantic searches of PDPP's companion documents on a deployment with extensions of its own"
+  );
+}
+
 const discovery = defineCase(
   "registered-capability-is-advertised-and-independently-observed",
   ["S12-extensions-2"],
   async (target) => {
     const registered = await registeredDeployment(target);
     if (!registered) {
-      return await nothingAssumedPresent(target);
+      return hasOwnExtensions(target) ? await ownCapabilitiesAnnounced(target) : await nothingAssumedPresent(target);
     }
     const { family, close } = registered;
     try {
@@ -953,10 +1019,70 @@ async function whenNoExtensionProfile(
   }
 }
 
+/**
+ * S12-extensions-1 on a server with extensions of its own, which cannot be compared with a server without them: the grant
+ * it issues holds the approved scope and no processing permission, Core reads serve that scope and nothing else, and the
+ * optional searches it announces return no record outside it.
+ */
+async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("A restricted Core grant read on a server with its own extensions active", true);
+  const published = await ownExtensionsPublished(family, seen);
+  if (!published) return seen.outcome();
+  const [metadata] = published;
+  const { streams, records, instances, titles } = family.fixture.cast;
+  const [selection] = oneRecordSelection(family);
+  const issued = await grantOf(family, oneRecordSelection(family));
+  const raw = established(
+    issued.issuedGrant,
+    reason.fixture("actual-frozen-grant-ordinary-oauth", "The actual frozen grant from ordinary OAuth issuance")
+  );
+  const terms = needed(
+    streamOf(issued, streams.primary),
+    reason.fixture("selected-stream-frozen-authorization-context", "The selected stream in the issued grant")
+  );
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const authorization = { token: issued.token, query: instanceQuery(family, instances.first) };
+  const [allowed, excluded] = await Promise.all([
+    seen.get(family, `${path}/${encodeURIComponent(records.shared)}`, authorization),
+    seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, authorization),
+  ]);
+  const searches = (await companionSearches(family, seen, issued.token, titles.sharedFirst, metadata)).filter(
+    (search) => search.served
+  );
+  if (searches.length === 0 || [allowed, excluded].some((reply) => isNonDecision(reply.status))) {
+    return seen.unobservable(
+      reason.fixture("own-extension-exercised", "The protected reads of the grant and an optional search the server answers for its client")
+    );
+  }
+  const outside = searches.flatMap(({ reply }) => dataOf(reply)).filter(
+    (row) => row.stream !== streams.primary || row.record_key !== records.shared
+  );
+  seen.expect(
+    !Object.hasOwn(object(raw), "processing_permissions") &&
+      sameFields(terms.fields, selection?.fields ?? []) &&
+      equal(terms.resources, selection?.resources) &&
+      decodedRecordReply(allowed, records.shared) &&
+      equal(object(allowed.json).data, { id: records.shared, title: titles.sharedFirst }) &&
+      matchesResourceError(excluded, "not_found") &&
+      !Object.hasOwn(object(excluded.json), "data") &&
+      outside.length === 0,
+    "With its extensions active, the server issued the approved record and fields and no processing permission, served exactly those, and its optional search returned nothing outside them.",
+    "With its extensions active, the server changed the approved scope, served outside it, or let an optional search return a record outside it.",
+    [metadata, allowed, excluded, ...searches.map(({ reply }) => reply)]
+  );
+  return seen.sampledOutcome(
+    "S12-extensions-1/own-extensions-leave-the-grant-as-issued",
+    "One granted and one excluded record, the issued grant, and the optional searches the server answers for the same client"
+  );
+}
+
 const grantMeaning = defineCase(
   "extension-leaves-core-read-and-processing-authority-as-issued",
   ["S12-extensions-1"],
   async (target) => {
+    if (hasOwnExtensions(target)) {
+      return await ownExtensionsKeepGrant(target);
+    }
     const plain = await deployment(target, "core-only");
     try {
       let enabled: Awaited<ReturnType<typeof deployment>>;
