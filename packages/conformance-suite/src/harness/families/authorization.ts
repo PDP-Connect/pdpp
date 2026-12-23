@@ -163,6 +163,9 @@ export interface DeclarationSnapshotEvidence {
 }
 
 /** The persisted-state reader refused the state by not serving, and the target's own operator log said why. */
+/** How one stored grant leaves the supported contract: its version, its shape, or the client it is bound to. */
+export type StoredGrantFault = "unknown-version" | "unsupported-shape" | "missing-binding";
+
 export interface PersistedStateRefusal {
   readonly refusedToServe: true;
   /** The target's own diagnostic line, as its operator log carried it. */
@@ -209,6 +212,12 @@ export interface AuthorizationControls extends FamilyControls {
    * without it leaves the duty not to rebuild a missing binding fact from configuration (Core 1477) Not run.
    */
   readonly loadStateMissingBindingFact?: (grantId: string) => Promise<boolean | PersistedStateRefusal>;
+  /**
+   * For a target that versions each stored grant instead of its whole store (the kit's `persistedGrantVersions`): change
+   * the stored record of one issued grant so that it is outside every supported contract, as `example` says, start the
+   * server on it, and leave every other grant as it was written. AS-21a, AS-21b and Core 1477 are then judged by grant.
+   */
+  readonly storeGrantOutsideContract?: (grantId: string, example: StoredGrantFault) => Promise<void>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version?: string; readonly addedField: string }>;
   /**

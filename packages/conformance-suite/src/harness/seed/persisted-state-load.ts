@@ -7,7 +7,7 @@
 // A product that refuses the state by not coming up is an answer when its launcher output carries the product's own
 // diagnostic on a line that starts `operator-diagnostic: `; a start that ends without one is not credited as a refusal.
 
-import type { PersistedStateRefusal } from "../families/authorization.ts";
+import type { PersistedStateRefusal, StoredGrantFault } from "../families/authorization.ts";
 import { type CaseChannelClient, caseChannelFromEnv } from "../case-channel-client.ts";
 import { stop } from "../case-stop.ts";
 
@@ -54,4 +54,23 @@ export function persistedStateLoader(channel: () => CaseChannelClient | undefine
 /** `loadStateMissingBindingFact`: the stopped store's copy of one grant loses the member that binds it to its client. */
 export function missingBindingLoader(channel: () => CaseChannelClient | undefined = caseChannelFromEnv): (grantId: string) => Promise<Loaded> {
   return async (grantId) => await startOnDamagedState(channel, "controls.loadStateMissingBindingFact", "store-binding-absent", grantId);
+}
+
+/** The launcher's stored-record change for each way a stored grant leaves the supported contract (contract 6.4). */
+export const STORED_GRANT_CHANGE: Readonly<Record<StoredGrantFault, readonly [change: string, selector?: string]>> = {
+  "missing-binding": ["binding-absent"],
+  "unknown-version": ["grant-major", "0.9.0"],
+  "unsupported-shape": ["floor-absent"],
+};
+
+/** `storeGrantOutsideContract`: the launcher stops the product, changes the one stored grant and starts the product again. */
+export function storedGrantFault(channel: () => CaseChannelClient | undefined = caseChannelFromEnv): (grantId: string, example: StoredGrantFault) => Promise<void> {
+  return async (grantId, example) => {
+    const need = "controls.storeGrantOutsideContract";
+    const client = channel();
+    if (!client?.storedFault) throw stop.control(need, "A run channel that changes one stored grant: this run has none");
+    if (!(await client.abilities()).fault) throw stop.control(need, "A launcher with the fault verb");
+    const [change, selector] = STORED_GRANT_CHANGE[example];
+    await client.storedFault(change, grantId, selector);
+  };
 }

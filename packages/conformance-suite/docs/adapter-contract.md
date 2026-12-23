@@ -913,7 +913,7 @@ product serves it at another address than `ownerOffer`; the suite reads `ownerOf
 `lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
 it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`
 is the owner's declared recovery of a history found not current; the suite posts it only on the throwaway instance and
-reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814). `persistedGrantVersions` lists the grant-document versions the product's authorization reader supports (the persisted-reader cases, AS-21, damage one of two stored grants and judge the reader's decision for each).
+reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814). `persistedGrantVersions` lists the grant-document versions the product's authorization reader supports (the persisted-reader cases, AS-21, damage one of two stored grants and judge the reader's decision for each; the authorization-server case for AS-21a, AS-21b and Core 1477 then changes stored grants one at a time instead of the whole store).
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the

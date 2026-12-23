@@ -800,7 +800,9 @@ export function createAuthorizationStandIn(
     const existing = grants.get(clientId);
     if (params.get("grant_type") === "refresh_token" && existing) {
       const renewed = existing.refresh(params.get("refresh_token") ?? "");
-      return renewed ? json(200, renewed) : json(400, { error: "invalid_grant" });
+      // A grant whose stored copy lost its client binding is refused here as it is at introspection.
+      const unbound = renewed && "authorization_details" in renewed && renewed.authorization_details.some(({ grant }) => unboundGrants.has(grant.grant_id));
+      return renewed && !unbound ? json(200, renewed) : json(400, { error: "invalid_grant" });
     }
     const verifier = params.get("code_verifier") ?? "";
     const challenge = createHash("sha256").update(verifier).digest("base64url");

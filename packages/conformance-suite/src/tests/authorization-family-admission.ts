@@ -45,6 +45,7 @@ import {
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
+import { judgeStoredGrants } from "./authorization-stored-grant.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { worst } from "./resource-family-kit.ts";
 import { openedElementNames, renderedConsentText } from "./consent-artifact.ts";
@@ -718,6 +719,11 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     ["AS-21a", "AS-21b", "7-1477-0", "7-1477-1", "7-1477-2"],
     "invalid-persisted-state-fails-closed",
     async (family) => {
+      const storeGrant = family.controls?.storeGrantOutsideContract;
+      if (storeGrant) {
+        const asked = requiredObservation(family.introspect, reason.control("introspect", "Authenticated RS state observation"));
+        return await judgeStoredGrants(family, asked, storeGrant);
+      }
       const load = requiredObservation(
         family.controls?.loadAuthorizationState,
         reason.control("controls.loadAuthorizationState", "Isolated persisted authorization state loader")

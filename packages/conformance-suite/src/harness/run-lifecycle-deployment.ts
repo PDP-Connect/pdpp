@@ -8,6 +8,7 @@
 // never a passed step. The members only the product can supply (issue a grant, end it, erase it) come from the target;
 // one it does not supply ends the case `not-run` naming it, as the self-test adapter's fixture would.
 
+import { STORED_GRANT_CHANGE } from "./seed/persisted-state-load.ts";
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
 import { requireProductRepair, waitForCaseWallClock } from "./case-time-limit.ts";
@@ -352,8 +353,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           // damaged (sealed again) and the other stays as issued; what the file holds for each is read back from the file.
           ...(options.persistedGrantVersions && {
             openPersistedAuthorization: async (controlId: string, candidateId: string, example: "unknown-version" | "unsupported-shape" | "missing-binding") => {
-              const [change, selector] = { "unknown-version": ["grant-major", "0.9.0"], "unsupported-shape": ["floor-absent", undefined], "missing-binding": ["binding-absent", undefined] }[example];
-              await channel.storedFault?.(change as string, candidateId, selector);
+              const [change, selector] = STORED_GRANT_CHANGE[example];
+              await channel.storedFault?.(change, candidateId, selector);
               const read = async (grantId: string) => {
                 const said = (await channel.storedFault?.("grant-shape", grantId))?.after as { version?: unknown; bound?: unknown; floor?: unknown } | undefined;
                 return said && typeof said.version === "string"
