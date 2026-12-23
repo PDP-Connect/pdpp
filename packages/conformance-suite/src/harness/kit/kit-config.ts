@@ -569,7 +569,7 @@ export const CORE_QUERY_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /** The only values a scope member may take: names of what the suite itself seeded. */
-const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"]);
+const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}", "{instance}"]);
 
 /**
  * Refuse, before anything is sent, a kit that tries to steer the suite: a reserved authorization parameter, an
@@ -710,7 +710,7 @@ export function validateKit(run: KitRun): void {
     if (!/^[a-z][a-z0-9_]*$/u.test(name) || CORE_QUERY_MEMBERS.has(name) || !SCOPE_VALUES.has(value)) {
       throw kitFault(
         "ownerReadScope",
-        `owner-read scope "${name}" is not allowed: a scope member is a plain name that Core does not use, valued {source} or {sourceAlias}.`
+        `owner-read scope "${name}" is not allowed: a scope member is a plain name that Core does not use, valued {source}, {sourceAlias} or {instance}.`
       );
     }
   }
@@ -718,10 +718,17 @@ export function validateKit(run: KitRun): void {
   checkRouteRules(run.parameters);
 }
 
-/** The kit's owner-read scope filled from what the suite seeded. Run `validateKit` first. */
-export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: string): Readonly<Record<string, string>> {
+/**
+ * The kit's owner-read scope filled from what the suite seeded. A name whose value is `{instance}` is sent only when the read
+ * is about one connection, which is then `instance`. Run `validateKit` first.
+ */
+export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: string, instance?: string): Readonly<Record<string, string>> {
+  const filled: Readonly<Record<string, string | undefined>> = { "{source}": source, "{instance}": instance };
   return Object.fromEntries(
-    Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) => [name, value === "{source}" ? source : sourceAlias])
+    Object.entries(run.parameters.ownerReadScope ?? {}).flatMap(([name, value]) => {
+      const sent = value in filled ? filled[value] : sourceAlias;
+      return sent === undefined ? [] : [[name, sent]];
+    })
   );
 }
 

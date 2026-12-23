@@ -313,7 +313,7 @@ package generates this table from the selection expressions.
 | `pages` | one task per name; display tasks only wait, capture or `open`; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
 | page run | every navigation hop and request on the allowed origins or `extraOrigins`; no secret leaves for an extra origin; R10 | a blocked request is logged; a step that cannot finish, or a secret sent off the allowed origins, ends the case `error`; R10 as stated there |
 | `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
-| `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
+| `ownerReadScope` | values exactly `{source}`, `{sourceAlias}` or `{instance}`; no name Core's query interface defines | refusal |
 | `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
 | `clientView` | a non-empty string | refusal |
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
@@ -636,7 +636,9 @@ Producer decisions. The record rules about append-only duplicates and conflicts,
 disposable instance the suite opens itself: it registers a fresh connection of its operator source
 (`https://pdpp-conformance.invalid/source/operator`, streams `operator_append` and `operator_mutable`, which the product
 declares beside its other fixture sources and lists in `sourceAliases`), mints the owner credential for that connection, and
-writes through `ingest`. The product's reply to a submitted record is its own; a kit says where it states the decision with
+writes through `ingest`. A product that chooses a connection's id itself declares `instanceCreate` in place of `instanceRegister`
+and `ownerTokenMint`: the owner's own credential then writes and reads, and the kit's `ownerReadScope` names the parameter that
+limits an owner read to one connection (`{instance}`). The product's reply to a submitted record is its own; a kit says where it states the decision with
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
@@ -971,7 +973,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{issuer}`, `{peer.<kind>}` | bodies of `clientRegister`, `declarationSubmit` and `app*` routes |
 | `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust`; `{client.id}` also in `ownerClientEnd` and `ownerClientOffer` |
 | `{actor.login}`, `{actor.secret}` | the `signIn` route body; `text` commands of the `sign-in` task |
-| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
+| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`, `{instance}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete`; `{record.key}` also in `blobUpload`, naming the record the blob belongs to |
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
 | `{document}` | the whole body of `declarationDocumentSubmit`, or exactly one unchanged member of a JSON wrapper outside arrays |
@@ -1035,7 +1037,8 @@ credential. A product whose mint refuses an unknown connection declares `registe
 credentials are limited to one source, and so refuses to register another source's connection under the owner's
 own credential, declares `mint-first`. The suite does not fall back from one order to the other, and then writes
 and reads under the minted credential. `ownerReadScope` adds query parameters to an owner read; each value is exactly
-`{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface or the suite's own reads use:
+`{source}`, `{sourceAlias}` or `{instance}`. A name valued `{instance}` is how the product limits an owner read to one
+connection; the suite sends it only on a read of one connection. Intake refuses a name Core's query interface or the suite's own reads use:
 `changes_since`, `cursor`, `expand`, `expand_limit`, `fields`, `filter`, `instance_id`, `limit`, `order`, `since`,
 `sort`, `source`, `stream`, `streams`, `until`, `view` (`CORE_QUERY_MEMBERS` in `src/harness/kit/kit-config.ts`). `authorizationEntry.parameters`
 adds authorization request parameters, only from this closed list of OpenID Connect request parameters: `acr_values`,
@@ -2194,7 +2197,7 @@ Every document written for `/2` stops validating on its contract id and `schemaV
 | `returns` are plain paths | remove filters |
 | page tasks: one per name; display tasks only wait or capture; `text` values are case values; decision tasks end with their decision click; `approve` and `deny` click different controls | move typing and clicking out of display tasks; end each decision task with its click |
 | page and route URLs: no `//`, no backslash | fix the path |
-| `ownerReadScope` values are `{source}` or `{sourceAlias}` | replace `${NAME}` values |
+| `ownerReadScope` values are `{source}`, `{sourceAlias}` or `{instance}` | replace `${NAME}` values |
 | `authorizationEntry.parameters` cannot set reserved names | remove them |
 | `sourceAliases` targets distinct | give each suite source its own product name |
 | `peers.registrations[].jwksUri` on `{app}` | host the keys on the app's origin |

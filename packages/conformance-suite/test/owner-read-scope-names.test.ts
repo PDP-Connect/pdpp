@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { CORE_QUERY_MEMBERS, validateKit } from "../src/harness/kit/kit-config.ts";
+import { CORE_QUERY_MEMBERS, ownerReadScopeOf, validateKit } from "../src/harness/kit/kit-config.ts";
 import { reviewContract3 } from "../src/run/intake-3.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
@@ -42,6 +42,16 @@ describe("the names an owner read scope may not use", () => {
   it("leave a product's own scope name alone (no reserved name)", () => {
     assert.equal(intakeRefuses("tenant"), false);
     assert.equal(kitRefuses("tenant"), false);
+  });
+});
+
+describe("the owner read scope of one connection", () => {
+  it("names the connection only on a read of that connection", () => {
+    const base = runFor("http://127.0.0.1:1");
+    const run = { ...base, parameters: { ...base.parameters, ownerReadScope: { origin: "{sourceAlias}", account: "{instance}" } } };
+    assert.doesNotThrow(() => validateKit(run));
+    assert.deepEqual(ownerReadScopeOf(run, "https://source.invalid", "alias"), { origin: "alias" });
+    assert.deepEqual(ownerReadScopeOf(run, "https://source.invalid", "alias", "c-1"), { origin: "alias", account: "c-1" });
   });
 });
 

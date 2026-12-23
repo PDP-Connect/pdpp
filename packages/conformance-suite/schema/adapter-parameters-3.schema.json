@@ -975,7 +975,7 @@
       }
     },
     "ownerReadScope": {
-      "description": "Extra query parameters the product needs on an owner read to name the source. Values are exactly {source} or {sourceAlias}. Intake refuses a name Core's query interface defines.",
+      "description": "Extra query parameters the product needs on an owner read to name the source. Values are exactly {source}, {sourceAlias} or {instance}; a name with {instance} is how the product limits an owner read to one connection, and the suite sends it only on such a read. Intake refuses a name Core's query interface defines.",
       "type": "object",
       "maxProperties": 4,
       "propertyNames": {
@@ -984,7 +984,8 @@
       "additionalProperties": {
         "enum": [
           "{source}",
-          "{sourceAlias}"
+          "{sourceAlias}",
+          "{instance}"
         ]
       }
     },

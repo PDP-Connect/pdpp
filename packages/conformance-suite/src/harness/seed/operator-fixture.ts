@@ -99,7 +99,7 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       ownerToken = again.reader;
       writer = again.writer;
     };
-    const scope = { ...ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias), ...(instanceCreate && { instance_id: instanceId }) };
+    const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias, instanceId);
     const write = async (record: FixtureRecordWrite) => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
       const sent = await callRoute(

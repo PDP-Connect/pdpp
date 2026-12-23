@@ -18,7 +18,7 @@ import {
 } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { request } from "../http.ts";
-import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { withSourceViews } from "../kit/source-views.ts";
@@ -221,7 +221,7 @@ export async function seedSelectionSource(options: {
 }): Promise<SeededSelection> {
   const { queryBase, run, session } = options;
   const empty = new Set(options.emptyStreams ?? SELECTION_EMPTY_STREAMS);
-  const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
+  const { routes = {}, sourceAliases = {} } = run.parameters;
   const { declarationSubmit: declare, ingest, instanceRegister, ownerTokenMint } = routes;
   const declareDocument = declarationDocumentMember({ run, session: async () => session });
   const context = routeContext(run, session);
@@ -301,9 +301,7 @@ export async function seedSelectionSource(options: {
       });
     }
   }
-  const scope = Object.fromEntries(
-    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, { ...values, ...connection }, run.secrets))])
-  );
+  const scope = ownerReadScopeOf(run, String(values.source), String(values.sourceAlias));
   const main = SELECTION_FIXTURE.stream;
   const read = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(main)}/records`, {
     token: owner,
@@ -390,8 +388,7 @@ export async function connectSelectionInstance(options: {
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
   const queryBase = seededOwnerQueryBase.get(run);
-  const scope = Object.fromEntries(Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) =>
-    [name, String(expandTemplate(value, values, run.secrets))]));
+  const scope = ownerReadScopeOf(run, String(values.source), String(values.sourceAlias));
   for (const stream of streams) {
     if (empty.has(stream.name)) continue;
     const row = { ...recordFor(stream), emittedAt: DATE_TIME };
