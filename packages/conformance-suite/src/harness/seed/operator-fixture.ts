@@ -14,7 +14,8 @@
 
 import { randomUUID } from "node:crypto";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
-import { callRoute, jsonPath, type RouteContext, type RouteReply } from "../kit/route-template.ts";
+import { callRoute, jsonPath, type RouteContext, type RouteReply, type RouteTemplate, type TemplateValues } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import type { WholeStoreBackup } from "../whole-store-backup.ts";
 import type { FixtureRecordWrite, FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
@@ -33,6 +34,8 @@ export function producerDecision(receipt: ProducerReceipt, reply: Pick<RouteRepl
   if (reply.status < 200 || reply.status >= 300) return "rejected";
   const outcome = jsonPath(reply.json, receipt.outcome);
   if (outcome === receipt.accepted) return "accepted";
+  // A product with one word per decision has a word of its own for a conflict and needs no flag.
+  if (outcome === receipt.conflict && receipt.conflict !== receipt.duplicate) return "conflict";
   if (outcome !== receipt.duplicate) return "rejected";
   // A re-delivery is a conflict only when the product flagged it; the flag is read where the kit says, else beside the outcome.
   const flag = receipt.flag === undefined ? outcome : jsonPath(reply.json, receipt.flag);
@@ -51,32 +54,52 @@ export interface OperatorFixtureParts {
   readonly session: () => Promise<RouteContext["session"]>;
 }
 
+/** Add one connection as the owner and take the id the product gave it. */
+async function createInstance(route: RouteTemplate, values: TemplateValues, context: RouteContext): Promise<string> {
+  const { reply, returned } = await callRoute(route, values, context);
+  const id = returned.instanceId;
+  if (reply.status < 200 || reply.status >= 300 || typeof id !== "string" || id === "") {
+    throw new ProductAnswer("seed", { status: reply.status, body: reply.json, request: { method: route.method, url: route.url } });
+  }
+  return id;
+}
+
 /** The member, or undefined when the kit declares no way to register, mint, write and decode a producer's decision. */
 export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>) | undefined {
   const { run } = parts;
-  const { ingest, instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
+  const { ingest, instanceCreate, instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
   const receipt = run.parameters.producerReceipt;
   const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id];
-  if (!(ingest && instanceRegister && ownerTokenMint && receipt && alias !== undefined)) return undefined;
+  const minted = instanceRegister !== undefined && ownerTokenMint !== undefined;
+  if (!(ingest && (instanceCreate || minted) && receipt && alias !== undefined)) return undefined;
   const prefix = run.parameters.passive?.instanceIdPrefix ?? "";
   return async (semantics) => {
     const values = { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias };
-    const mintFor = async () => mintedOwner(run, routeContext(run, await parts.session()), values);
-    const first = await mintFor();
-    if (first === undefined) return null;
-    const instanceId = `${prefix}${randomUUID()}`;
-    // Registering and minting are the product's answer to well-formed requests: a refusal ends the case naming the step.
-    let ownerToken = await first.instanceReader(instanceId);
-    let writer = await first.writer(instanceId);
-    // A product that stops and starts again (the whole-store copy and restore) may not honour credentials it issued before:
-    // the connection's credentials are minted again from the owner's session as it stands after the restart.
-    const remint = async () => {
-      const again = await mintFor();
-      if (again === undefined) return;
-      ownerToken = await again.instanceReader(instanceId);
-      writer = await again.writer(instanceId);
+    const chosen = `${prefix}${randomUUID()}`;
+    const context = async () => routeContext(run, await parts.session());
+    // A product that chooses the id itself (`instanceCreate`) gets no minted credential: its owner's own one reads and
+    // writes every connection, so each owner read names this one.
+    const instanceId = instanceCreate ? await createInstance(instanceCreate, { ...values, instance: chosen, instanceId: chosen }, await context()) : chosen;
+    const credentials = async () => {
+      const signedIn = await context();
+      if (instanceCreate) return { reader: signedIn.credentials.owner, writer: signedIn };
+      const owner = mintedOwner(run, signedIn, values);
+      // Registering and minting are the product's answer to well-formed requests: a refusal ends the case naming the step.
+      return owner && { reader: await owner.instanceReader(instanceId), writer: await owner.writer(instanceId) };
     };
-    const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias);
+    const first = await credentials();
+    if (first?.reader === undefined) return null;
+    let ownerToken = first.reader;
+    let { writer } = first;
+    // A product that stops and starts again (the whole-store copy and restore) may not honour credentials it issued before:
+    // the connection's credentials are taken again from the owner's session as it stands after the restart.
+    const remint = async () => {
+      const again = await credentials();
+      if (again?.reader === undefined) return;
+      ownerToken = again.reader;
+      writer = again.writer;
+    };
+    const scope = { ...ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias), ...(instanceCreate && { instance_id: instanceId }) };
     const write = async (record: FixtureRecordWrite) => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
       const sent = await callRoute(

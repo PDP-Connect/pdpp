@@ -2561,6 +2561,27 @@
             }
           ]
         },
+        "instanceCreate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "ownerTokenMint": {
           "allOf": [
             {

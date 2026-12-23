@@ -872,6 +872,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `recoveryApprove` | `owner` | POST, PUT |
 | `reviewDecision` | `owner` | POST, PUT |
 | `instanceRegister` | `owner` | POST, PUT |
+| `instanceCreate` (returns `instanceId`) | `owner` | POST |
 | `ownerTokenMint` | `owner` | POST |
 | `viewChange` | `owner`, `operator` | POST, PUT, PATCH |
 | `instanceDisconnect` | `owner` | POST, DELETE |

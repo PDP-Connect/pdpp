@@ -121,7 +121,7 @@ const ROUND5_VALUES = new Set([
   "ownerChoices", "ownerChoicesJson", "ownerNarrowing", "ownerExpiresAt", "ownerLanguage", "ownerCondition", "ownerConditions", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
-  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "ownerTokenMint",
+  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "instanceCreate", "ownerTokenMint",
   "viewChange", "instanceDisconnect", "instanceDelete",
 ]);
 const SERVER_ROUTES = new Set([

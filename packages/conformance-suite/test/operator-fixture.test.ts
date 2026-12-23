@@ -117,6 +117,53 @@ describe("recordOperatorFixture from a kit's routes", () => {
   });
 });
 
+describe("a product that chooses a connection's id itself", () => {
+  it("creates one connection per fixture, takes the id from the reply and scopes each owner read to it", async () => {
+    let made = 0;
+    const stored: string[] = [];
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        response.setHeader("content-type", "application/json");
+        if (request.headers.authorization !== `Bearer ${OWNER}`) return void response.writeHead(401).end("{}");
+        if (request.url === "/connectors/operator-alias/connections") {
+          made += 1;
+          return void response.writeHead(201).end(JSON.stringify({ connection_id: `chosen-${made}` }));
+        }
+        stored.push(request.url ?? "");
+        const outcome = ["stored", "unchanged", "conflict"][stored.length - 1];
+        response.writeHead(200).end(JSON.stringify({ outcomes: [outcome] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base = runFor(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const { ingest } = base.parameters.routes ?? {};
+      assert.ok(ingest);
+      const run = runFor(base.bases.rs as string, {
+        producerReceipt: { outcome: "$.outcomes[0]", accepted: "stored", duplicate: "unchanged", conflict: "conflict" },
+        routes: {
+          instanceCreate: { method: "POST", url: "{as}/connectors/{sourceAlias}/connections", as: "owner", body: { name: "{instance}" }, returns: { instanceId: "$.connection_id" } },
+          ingest: { ...ingest, url: "{rs}/ingest/{instanceId}/{stream}" },
+        },
+      });
+      const open = kitRecordOperatorFixture({ run, session: async () => undefined });
+      assert.ok(open);
+      const [first, second] = [await open("append_only"), await open("mutable_state")];
+      assert.equal(first?.instanceId, "chosen-1");
+      assert.equal(second?.instanceId, "chosen-2");
+      assert.equal(first?.ownerToken, OWNER);
+      assert.equal(await first?.write(SAMPLE("original")), "accepted");
+      assert.equal(await first?.write(SAMPLE("original")), "duplicate");
+      assert.equal(await first?.write(SAMPLE("different")), "conflict");
+      assert.deepEqual(new Set(stored), new Set(["/ingest/chosen-1/operator_append"]));
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
 describe("producerDecision", () => {
   it("never reads a refusal as stored, and reads a re-delivery as a duplicate unless the product flagged a conflict", () => {
     const receipt = { ...RECEIPT };

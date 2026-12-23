@@ -94,6 +94,7 @@ export const KIT_ROUTE_NAMES = [
   "recoveryApprove",
   "tokenExchange",
   "instanceRegister",
+  "instanceCreate",
   "ownerTokenMint",
   "viewChange",
   "instanceDisconnect",
