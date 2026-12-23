@@ -317,7 +317,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (kit && choice?.streams && choice.expiresAt === undefined && choice.language === undefined && initial.outcome.kind === "awaiting-decision"
       && pageCannotCarryChoice(opened.outcome) && routeCarries(kit.parameters.routes?.reviewRead, "ownerNarrowing")) {
       const sessionId = await sessionOfPage(kit, journey, initial.outcome.url);
-      if (sessionId !== undefined) return reviewBySession({ run: kit, sessionId, session: await journey.signedInOwner(), choice });
+      if (sessionId !== undefined) {
+        return reviewBySession({ run: kit, sessionId, session: await journey.signedInOwner(), choice }).catch((error: unknown) => {
+          // A review the route refused is declined on the same session, so the client's callback is seen.
+          if (error instanceof ProductAnswer) refusedReviews.set(location, { sessionId, sourceAlias: undefined });
+          throw error;
+        });
+      }
     }
     if (opened.outcome.kind === "stuck") {
       if (picks !== undefined && picks.length > 1 && opened.outcome.reason.includes(PAGE_TAKES_ONE_CHOICE)) throw new OneAccountPerRequest();
