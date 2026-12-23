@@ -6,6 +6,7 @@
 // `localEquivalent` and stops, with a typed reason, for any change it cannot make. The cases then judge each read from the
 // product's HTTP answer alone: no RS-to-AS call is required, and a change the facet cannot make leaves its record not run.
 
+import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
@@ -368,6 +369,22 @@ test("8.L1957a is decided by the co-located server resolving a revoked bearer it
   const lookup = await outcomes("8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection");
   assert.equal(lookup["8.L2006c"], "not-applicable");
   assert.equal(lookup["8.L1957a"], undefined);
+});
+
+test("8.L2018c: one server that refuses a revoked token at once has the local equivalent; an unmeasured one stays open", async () => {
+  const probe = SEPARATED_RESOURCE_CASES.find((item) => item.caseId.endsWith("/separated-jwt-read-honors-introspection-revocation"));
+  assert.ok(probe);
+  const judged = async (outbound?: null) => {
+    const resources = await startResourceStandIn();
+    try {
+      const rows = await runFamilyAssertions(probe, { families: { resources: await colocated(resources, true, outbound) }, applicability: APPLICABILITY });
+      return rows[0]?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await judged(), "pass");
+  assert.equal(await judged(null), "not-run");
 });
 
 test("a co-located server may name the revoked grant as the cause of its refusal (Core 2434), and no other cause", async () => {

@@ -147,7 +147,7 @@ export function ownerReceiptViewFromKit(run: KitRun): ((grantId: string) => Prom
   };
 }
 
-const DUTIES = /\b(?:must|should|are to|is to) (?:stop using|delete)\b/iu;
+const DUTIES = /\b(?:(?:must|should|are to|is to) (?:stop using|delete)|these are (?:the )?duties)\b/iu;
 const UNPROVEN = /\bnot proof (?:of )?(?:remote )?deletion\b/iu;
 
 /** The statements the owner is shown after choosing delete, read for the two things Core asks the confirmation to separate. */

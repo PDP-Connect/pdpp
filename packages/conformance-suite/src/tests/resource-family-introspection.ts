@@ -662,7 +662,7 @@ function resolvesLocally(family: ResourcesFamily): boolean {
  * ended through the product's ordinary revocation, and the next read is refused as an inactive token. The server
  * resolved the bearer from its own state, so the refusal can only come from that resolution.
  */
-function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
+export function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
   const seen = new Observation("Client read before and after the product revokes the grant");
   return observeLeg(seen, async () => {
     const facet = facetOf(family);

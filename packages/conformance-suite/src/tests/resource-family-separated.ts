@@ -25,7 +25,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { clientAnswer, openPeer, ownerAnswer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
-import { describeIntrospectionCall, measuredCoLocation } from "./resource-family-introspection.ts";
+import { describeIntrospectionCall, localRevokedRead, measuredCoLocation } from "./resource-family-introspection.ts";
 import {
   decodedRecordReply,
   defineCase,
@@ -921,6 +921,11 @@ function signedJwtClaims(token: string): { expiry?: number } | undefined {
 }
 
 const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8.L2018c"], async (family) => {
+  // Core 2018 asks for "introspection or local equivalent". A server measured to decide by itself has the local one, and a
+  // token it refuses as soon as its grant is revoked, before its own expiry, is not trusted on its signature alone.
+  if (!family.openSeparatedResources && family.resourceTopology !== "separated" && (await measuredCoLocation(family))) {
+    return await localRevokedRead(family);
+  }
   const facet = await open(family);
   const seen = phase("Signed client access token revoked at the authorization server");
   await observeLeg(seen, async () => {

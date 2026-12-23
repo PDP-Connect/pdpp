@@ -6,6 +6,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { observed } from "./authorization-family-support.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
+import { pageReadingText, readingPending } from "./reading-statement.ts";
 
 const SOURCE = "Captured final requester review";
 const LINKS = ["policy_uri", "tos_uri"] as const;
@@ -19,7 +20,7 @@ const DISPLAY_CLAIMED = /^(?:the )?app provided display metadata[.!]?$/iu;
 const TRUST_UNVERIFIED = /^unverified (?:app|application)[.!]?$/iu;
 const TRUST_VERIFIED = /^verified (?:app|application)[.!]?$/iu;
 
-type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown" | "requesterLinks">;
+type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown" | "requesterLinks" | "categoryTexts">;
 // A page built from elements has no line breaks of its own, so each block element ends a line: "Unverified app" is a
 // line of its own however the page is formatted. The tag itself stays, so a hidden element still hides its text: a
 // status the owner cannot see is not a status the owner was shown.
@@ -159,6 +160,17 @@ export function unverifiedIndicator(capture: Capture): AssertionOutcome {
   const lines = observedLines(capture);
   const unverified = lines.some((line) => TRUST_UNVERIFIED.test(line));
   const verified = lines.some((line) => TRUST_VERIFIED.test(line));
+  if (capture.shown?.positiveTrustIndicator === null && !(unverified || verified)) {
+    // Core 1032 fixes no words for the mark. A page that says it another way is read by a person.
+    const text = pageReadingText("requester-status", capture.renderedHtml, capture.shown.requesterLabel, capture.categoryTexts);
+    if (text !== undefined) {
+      return readingPending({
+        kind: "final owner review, requester-status",
+        text,
+        asks: "whether these words tell the owner that the authorization server has not verified who the requester is",
+      });
+    }
+  }
   if (capture.shown?.positiveTrustIndicator !== null || !(unverified || verified)) {
     return missing("unverified-client-indicator", "An interpretable requester status from a captured no-trust review.");
   }
