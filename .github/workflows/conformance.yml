@@ -1,16 +1,18 @@
 name: conformance
 
-# Runs the Core conformance suite against the PDP-Connect reference
-# implementation at the data-connect commit pinned in
-# packages/conformance-suite/scripts/reference-target.sh (PDPP_DC_PIN), and
-# compares every case outcome and MUST clause result with
-# packages/conformance-suite/targets/reference-implementation.expected.json.
+# Runs the Core conformance suite's self-test: every case against the suite's
+# own loopback AS and RS and its fault-free family stand-ins
+# (scripts/assess-self-test.sh, `--target self-test`). It then compares every
+# case outcome and clause result with
+# packages/conformance-suite/targets/self-test.expected.json.
 #
-# A change to the suite or to spec-core.md that moves any clause result fails
-# this job until the expectations are regenerated in the same PR, so the
-# behaviour change is visible in review. The suite's own self-tests run first,
-# including the completeness check that every MUST sentence in spec-core.md maps
-# to a transcribed clause.
+# A change to the suite or to spec-core.md that moves any outcome fails this
+# job until the expectations are regenerated in the same PR, so the behaviour
+# change is visible in review. The suite's own tests run first, including the
+# completeness check that every MUST sentence in spec-core.md maps to a
+# transcribed clause. PDPP has no reference implementation: a product runs a
+# pinned commit of this suite against itself in its own repository
+# (packages/conformance-suite/docs/targets/README.md).
 
 on:
   pull_request:
@@ -18,6 +20,33 @@ on:
     paths:
       - ".github/workflows/conformance.yml"
       - "packages/conformance-suite/**"
+      - "packages/reference-contract/src/**"
+      - "packages/list-envelope/src/**"
+      - "GOVERNANCE.md"
+      - "spec-core.md"
+      # Inputs outside the package that still change what this job runs or
+      # judges: the dependency graph and toolchain config, the test runner the
+      # package's own `test` script calls, the generated matrix document its
+      # self-tests compare, and the test-accounting manifest.
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "biome.jsonc"
+      - "scripts/run-node-tests.mjs"
+      - "scripts/test-scratch/**"
+      - "docs/reference/conformance-normative-matrix*.md"
+      - "test-accounting.manifest.json"
+  # The only CI path that runs the suite's own tests (test-accounting.manifest.json makes its full-gate profile
+  # optional), so a merge into main runs them too.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/conformance.yml"
+      - "packages/conformance-suite/**"
+      - "packages/reference-contract/src/**"
+      - "packages/list-envelope/src/**"
+      - "GOVERNANCE.md"
       - "spec-core.md"
       # Inputs outside the package that still change what this job runs or
       # judges: the dependency graph and toolchain config, the test runner the
@@ -36,27 +65,20 @@ on:
 
 concurrency:
   group: conformance-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  reference-implementation:
-    name: suite vs reference implementation
+  checks:
+    name: suite type check and lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Read the data-connect pin
-        id: pin
-        run: |
-          pin="$(sed -n 's/^PDPP_DC_PIN="${PDPP_DC_PIN:-\([0-9a-f]\{40\}\)}"$/\1/p' packages/conformance-suite/scripts/reference-target.sh)"
-          test -n "$pin" || { echo "PDPP_DC_PIN not found"; exit 1; }
-          echo "sha=$pin" >> "$GITHUB_OUTPUT"
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -73,51 +95,103 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
-      - name: Suite self-tests
-        run: pnpm --filter @pdpp/conformance-suite verify
+      - name: Type check
+        run: pnpm --filter @pdpp/conformance-suite typecheck
 
-      # Checked out after the self-tests and moved out of the workspace: inside
-      # it, pnpm and biome would treat data-connect as part of this repository.
-      - name: Checkout data-connect at the pin
+      - name: Lint
+        run: pnpm --filter @pdpp/conformance-suite check
+
+  tests:
+    # The suite's own unit tests, split across runners: one runner cannot finish them inside its time limit.
+    name: suite tests (${{ matrix.shard }} of 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+
+    steps:
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          repository: PDP-Connect/data-connect
-          ref: ${{ steps.pin.outputs.sha }}
-          path: data-connect
+          node-version: "24"
+          cache: "pnpm"
 
-      - name: Move data-connect out of the workspace
-        run: mv data-connect "$RUNNER_TEMP/data-connect"
-
-      - name: Install and build the reference implementation
+      - name: Install dependencies
         env:
-          PDPP_DC_REF: ${{ runner.temp }}/data-connect
-          PDPP_REF_STATE_DIR: ${{ runner.temp }}/ref-target
-        run: packages/conformance-suite/scripts/reference-target.sh install
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
 
-      - name: Run the suite against the reference implementation
+      - name: Suite tests
+        working-directory: packages/conformance-suite
         env:
-          PDPP_DC_REF: ${{ runner.temp }}/data-connect
-          PDPP_REF_STATE_DIR: ${{ runner.temp }}/ref-target
-        # Exit 2 (no failures, incomplete coverage) and exit 1 (known failures)
+          # The runner image forbids unprivileged user namespaces, which the browser sandbox needs.
+          PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1"
+        run: >-
+          node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2 --test-timeout=420000 --import tsx "test/*.test.ts"
+
+  self-test:
+    name: suite self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        env:
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the self-test
+        # Exit 2 (no failures, incomplete evidence) and exit 1 (known failures)
         # are both judged by the expectations step below, not here.
         run: |
           set +e
-          packages/conformance-suite/scripts/reference-target.sh run --out "$RUNNER_TEMP/conformance"
-          echo "suite exit code $?"
+          bash packages/conformance-suite/scripts/assess-self-test.sh --out "$RUNNER_TEMP/conformance"
+          result=$?
+          set -e
+          case "$result" in 0|1|2) ;; *) exit "$result" ;; esac
 
-      - name: Compare clause results with expectations
+      - name: Compare outcomes with expectations
         working-directory: packages/conformance-suite
         run: >-
           node --import tsx scripts/check-expectations.ts
           "$RUNNER_TEMP/conformance"
-          targets/reference-implementation.expected.json
+          targets/self-test.expected.json
 
-      - name: Upload reports
-        if: always()
+      - name: Verify the published scenario classifications
+        working-directory: packages/conformance-suite
+        run: >-
+          node --import tsx src/cli.ts --check-classification
+          "$RUNNER_TEMP/conformance/report.json" > "$RUNNER_TEMP/conformance/classification.json"
+
+      - name: Upload verified case and clause results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: conformance-reference-implementation
+          name: conformance-self-test
           path: |
-            ${{ runner.temp }}/conformance
-          if-no-files-found: warn
+            ${{ runner.temp }}/conformance/report.json
+            ${{ runner.temp }}/conformance/assessment.json
+            ${{ runner.temp }}/conformance/classification.json
+          if-no-files-found: error
           retention-days: 14

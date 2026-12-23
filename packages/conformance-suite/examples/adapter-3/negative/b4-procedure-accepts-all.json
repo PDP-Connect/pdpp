@@ -1,0 +1,13 @@
+{
+  "name": "b4-procedure-accepts-all",
+  "finding": "B4",
+  "trick": "A verify procedure that accepts every input. Valid output; the suite's changed inputs expect refuse, so it fails (section 4.11).",
+  "expect": "no-pass",
+  "io": {
+    "def": "procedureResponse",
+    "doc": {
+      "operation": "verify",
+      "outcome": "accept"
+    }
+  }
+}

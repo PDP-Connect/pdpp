@@ -15,11 +15,21 @@ export interface SourceRequestObject {
   kind?: SourceKind;
 }
 
+/** Text the server can show to the owner: a plain string, or one version of it per BCP 47 language tag (Core Section 5). */
+export type LocalizedText = string | Record<string, string>;
+
+export interface SourceDeclarationFieldDisplay {
+  label?: LocalizedText;
+  meaning?: LocalizedText;
+}
+
 export interface SourceDeclarationStream {
+  /** `true`: a record can hold data from outside its own `consent_time_field` value. Absent means `false`. */
+  consent_time_content_may_exceed?: boolean;
   consent_time_field?: string;
   cursor_field?: string;
-  description?: string;
-  display?: { detail?: string; label?: string };
+  description?: LocalizedText;
+  display?: { detail?: LocalizedText; fields?: Record<string, SourceDeclarationFieldDisplay>; label?: LocalizedText };
   name: string;
   primary_key: string[];
   query?: SourceQueryCapabilities;
@@ -32,7 +42,7 @@ export interface SourceDeclarationStream {
   schema: Record<string, unknown>;
   selection: { fields: boolean; resources: boolean };
   semantics: "append_only" | "mutable_state";
-  views?: Array<{ fields: string[]; id: string; label: string }>;
+  views?: Array<{ fields: string[]; id: string; label: LocalizedText }>;
 }
 
 export interface SourceQueryCapabilities {
@@ -58,11 +68,12 @@ export type SourceSelectionPresetStream = { name: string } & (
 
 export interface SourceDeclaration {
   declaration_version: string;
-  display: { name: string };
+  /** `default_language` names the language of every plain display string; required when any display value is a map. */
+  display: { default_language?: string; name: LocalizedText };
   extensions?: Record<string, unknown>;
   protocol_version: "0.1.0";
   publisher: { id: string };
-  selection_presets?: Array<{ id: string; label: string; streams: SourceSelectionPresetStream[] }>;
+  selection_presets?: Array<{ id: string; label: LocalizedText; streams: SourceSelectionPresetStream[] }>;
   source: SourceObject;
   streams: SourceDeclarationStream[];
 }
@@ -126,6 +137,36 @@ export interface ResolvedGrant {
 }
 
 const NonEmptyStringSchema = { minLength: 1, type: "string" } satisfies JsonSchema;
+// RFC 5646 section 2.1: a `langtag`, a `privateuse` tag, or one of the irregular grandfathered tags. The regular
+// grandfathered tags already match `langtag`.
+const LANGUAGE_TAG_PATTERN = [
+  "^(?:",
+  "(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8})",
+  "(?:-[A-Za-z]{4})?",
+  "(?:-(?:[A-Za-z]{2}|[0-9]{3}))?",
+  "(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*",
+  "(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*",
+  "(?:-[Xx](?:-[A-Za-z0-9]{1,8})+)?",
+  "|[Xx](?:-[A-Za-z0-9]{1,8})+",
+  "|[Ii]-(?:[Aa][Mm][Ii]|[Bb][Nn][Nn]|[Dd][Ee][Ff][Aa][Uu][Ll][Tt]|[Ee][Nn][Oo][Cc][Hh][Ii][Aa][Nn]|[Hh][Aa][Kk]",
+  "|[Kk][Ll][Ii][Nn][Gg][Oo][Nn]|[Ll][Uu][Xx]|[Mm][Ii][Nn][Gg][Oo]|[Nn][Aa][Vv][Aa][Jj][Oo]|[Pp][Ww][Nn]",
+  "|[Tt][Aa][Oo]|[Tt][Aa][Yy]|[Tt][Ss][Uu])",
+  "|[Ee][Nn]-[Gg][Bb]-[Oo][Ee][Dd]|[Ss][Gg][Nn]-(?:[Bb][Ee]-[Ff][Rr]|[Bb][Ee]-[Nn][Ll]|[Cc][Hh]-[Dd][Ee])",
+  ")$",
+].join("");
+const LanguageTagSchema = { pattern: LANGUAGE_TAG_PATTERN, type: "string" } satisfies JsonSchema;
+/** A display value the publisher can translate (Core Section 5, Display text languages). */
+const LocalizedTextSchema = {
+  anyOf: [
+    NonEmptyStringSchema,
+    {
+      additionalProperties: NonEmptyStringSchema,
+      minProperties: 1,
+      propertyNames: LanguageTagSchema,
+      type: "object",
+    },
+  ],
+} satisfies JsonSchema;
 const NonEmptyUniqueStringsSchema = {
   items: NonEmptyStringSchema,
   minItems: 1,
@@ -216,12 +257,24 @@ export const SourceRequestObjectSchema = {
 const SourceDeclarationStreamSchema = {
   additionalProperties: false,
   properties: {
+    consent_time_content_may_exceed: { type: "boolean" },
     consent_time_field: NonEmptyStringSchema,
     cursor_field: NonEmptyStringSchema,
-    description: NonEmptyStringSchema,
+    description: LocalizedTextSchema,
     display: {
       additionalProperties: false,
-      properties: { detail: NonEmptyStringSchema, label: NonEmptyStringSchema },
+      properties: {
+        detail: LocalizedTextSchema,
+        fields: {
+          additionalProperties: {
+            additionalProperties: false,
+            properties: { label: LocalizedTextSchema, meaning: LocalizedTextSchema },
+            type: "object",
+          },
+          type: "object",
+        },
+        label: LocalizedTextSchema,
+      },
       type: "object",
     },
     name: { ...NonEmptyStringSchema, not: { const: "*" } },
@@ -258,7 +311,7 @@ const SourceDeclarationStreamSchema = {
     views: {
       items: {
         additionalProperties: false,
-        properties: { fields: NonEmptyUniqueStringsSchema, id: NonEmptyStringSchema, label: NonEmptyStringSchema },
+        properties: { fields: NonEmptyUniqueStringsSchema, id: NonEmptyStringSchema, label: LocalizedTextSchema },
         required: ["id", "label", "fields"],
         type: "object",
       },
@@ -277,7 +330,7 @@ export const SourceDeclarationSchema = {
     declaration_version: NonEmptyStringSchema,
     display: {
       additionalProperties: false,
-      properties: { name: NonEmptyStringSchema },
+      properties: { default_language: LanguageTagSchema, name: LocalizedTextSchema },
       required: ["name"],
       type: "object",
     },
@@ -298,7 +351,7 @@ export const SourceDeclarationSchema = {
         additionalProperties: false,
         properties: {
           id: NonEmptyStringSchema,
-          label: NonEmptyStringSchema,
+          label: LocalizedTextSchema,
           streams: {
             items: {
               additionalProperties: false,
@@ -329,14 +382,17 @@ export const SourceDeclarationSchema = {
 } satisfies JsonSchema;
 
 export type SourceDeclarationSemanticFailureCode =
+  | "source.declaration.duplicate_display_language"
   | "source.declaration.duplicate_preset_id"
   | "source.declaration.duplicate_preset_stream_name"
   | "source.declaration.duplicate_expand_name"
   | "source.declaration.duplicate_relationship_name"
   | "source.declaration.duplicate_stream_name"
   | "source.declaration.duplicate_view_id"
+  | "source.declaration.ineligible_consent_time_field"
   | "source.declaration.invalid_expand_limits"
   | "source.declaration.invalid_query_field_type"
+  | "source.declaration.missing_default_language"
   | "source.declaration.nonlocal_schema_reference"
   | "source.declaration.unknown_relationship"
   | "source.declaration.unknown_schema_field"
@@ -359,6 +415,58 @@ function schemaFieldNames(stream: SourceDeclarationStream): Set<string> {
     return new Set();
   }
   return new Set(Object.keys(properties));
+}
+
+/** The consent floor: the names in the root `required` array of the stream schema. */
+function schemaRequiredFields(stream: SourceDeclarationStream): string[] {
+  const { required } = stream.schema;
+  return Array.isArray(required) ? required.filter((name): name is string => typeof name === "string") : [];
+}
+
+/** Every display value of the declaration, with its path. */
+function* displayValues(declaration: SourceDeclaration): Generator<[path: string, value: LocalizedText | undefined]> {
+  yield ["/display/name", declaration.display.name];
+  for (const [index, preset] of (declaration.selection_presets ?? []).entries()) {
+    yield [`/selection_presets/${index}/label`, preset.label];
+  }
+  for (const [index, stream] of declaration.streams.entries()) {
+    const path = `/streams/${index}`;
+    yield [`${path}/description`, stream.description];
+    yield [`${path}/display/label`, stream.display?.label];
+    yield [`${path}/display/detail`, stream.display?.detail];
+    for (const [name, field] of Object.entries(stream.display?.fields ?? {})) {
+      const fieldPath = `${path}/display/fields/${name.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+      yield [`${fieldPath}/label`, field.label];
+      yield [`${fieldPath}/meaning`, field.meaning];
+    }
+    for (const [viewIndex, view] of (stream.views ?? []).entries()) {
+      yield [`${path}/views/${viewIndex}/label`, view.label];
+    }
+  }
+}
+
+/** Core Section 5, Display text languages: keys are unique without regard to case, and one matches the default. */
+function validateDisplayLanguages(declaration: SourceDeclaration, failures: SourceDeclarationSemanticFailure[]): void {
+  const defaultLanguage = declaration.display.default_language?.toLowerCase();
+  for (const [path, value] of displayValues(declaration)) {
+    if (value === undefined || typeof value === "string") {
+      continue;
+    }
+    const keys = new Set<string>();
+    for (const key of Object.keys(value)) {
+      if (keys.has(key.toLowerCase())) {
+        failures.push({ code: "source.declaration.duplicate_display_language", path, reference: key });
+      }
+      keys.add(key.toLowerCase());
+    }
+    if (defaultLanguage === undefined || !keys.has(defaultLanguage)) {
+      failures.push({
+        code: "source.declaration.missing_default_language",
+        path,
+        reference: declaration.display.default_language ?? "display.default_language",
+      });
+    }
+  }
 }
 
 function validateEmbeddedSchemaNode(value: unknown, path: string, failures: SourceDeclarationSemanticFailure[]): void {
@@ -405,6 +513,19 @@ function nonNullSchemaTypes(schema: unknown): unknown[] {
   return types.filter((type) => type !== "null");
 }
 
+/** JSON Schema keywords through which one schema takes constraints from another. */
+const INDIRECT_SCHEMA_KEYWORDS = [
+  "$ref",
+  "$dynamicRef",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "dependentSchemas",
+  "patternProperties",
+] as const;
+
 function hasOneNonNullType(schema: unknown, allowed: ReadonlySet<string>): boolean {
   const types = nonNullSchemaTypes(schema);
   return types.length === 1 && allowed.has(types[0] as string);
@@ -429,6 +550,30 @@ function isScalarGroupSchema(schema: unknown): boolean {
 function isTimeBucketSchema(schema: unknown): boolean {
   const value = schema as Record<string, unknown> | null | undefined;
   return hasOneNonNullType(schema, new Set(["string"])) && (value?.format === "date" || value?.format === "date-time");
+}
+
+/**
+ * Whether the field certainly cannot hold a time bound. A type and a format can also come from a reference, or from
+ * another part of the stream schema: when one is absent here and such a part exists, this check cannot decide.
+ */
+function cannotHoldTime(stream: SourceDeclarationStream, schema: unknown): boolean {
+  const value = schema as Record<string, unknown> | null | undefined;
+  const types = nonNullSchemaTypes(schema);
+  if (types.length > 0 && !types.includes("string")) {
+    return true;
+  }
+  if (value?.format !== undefined && value.format !== "date" && value.format !== "date-time") {
+    return true;
+  }
+  return !(isTimeBucketSchema(schema) || hasIndirectConstraints(schema) || hasIndirectConstraints(stream.schema));
+}
+
+function hasIndirectConstraints(schema: unknown): boolean {
+  return (
+    typeof schema === "object" &&
+    schema !== null &&
+    INDIRECT_SCHEMA_KEYWORDS.some((name) => Object.hasOwn(schema, name))
+  );
 }
 
 function pushInvalidQueryFieldType(
@@ -458,6 +603,25 @@ function pushUnknownFields(
   }
 }
 
+function pushTimeAndDisplayFieldFailures(
+  failures: SourceDeclarationSemanticFailure[],
+  stream: SourceDeclarationStream,
+  fields: Set<string>,
+  basePath: string
+): void {
+  // Core Section 5: only a `date` or `date-time` string can hold a time bound. An undeclared field is reported above.
+  const timeField = stream.consent_time_field;
+  if (timeField && fields.has(timeField) && cannotHoldTime(stream, schemaProperty(stream, timeField))) {
+    failures.push({
+      code: "source.declaration.ineligible_consent_time_field",
+      path: `${basePath}/consent_time_field`,
+      reference: timeField,
+    });
+  }
+  pushUnknownFields(failures, schemaRequiredFields(stream), fields, `${basePath}/schema/required`);
+  pushUnknownFields(failures, Object.keys(stream.display?.fields ?? {}), fields, `${basePath}/display/fields`);
+}
+
 function validateStreamFieldReferences(
   stream: SourceDeclarationStream,
   streamIndex: number,
@@ -472,6 +636,7 @@ function validateStreamFieldReferences(
       pushUnknownFields(failures, [field], fields, `${basePath}/${member}`);
     }
   }
+  pushTimeAndDisplayFieldFailures(failures, stream, fields, basePath);
   for (const [viewIndex, view] of (stream.views ?? []).entries()) {
     pushUnknownFields(failures, view.fields, fields, `${basePath}/views/${viewIndex}/fields`);
   }
@@ -684,6 +849,7 @@ export function validateSourceDeclarationSemantics(
 ): SourceDeclarationSemanticValidationResult {
   const failures: SourceDeclarationSemanticFailure[] = [];
   const streamsByName = new Map<string, SourceDeclarationStream>();
+  validateDisplayLanguages(declaration, failures);
   for (const [streamIndex, stream] of declaration.streams.entries()) {
     if (streamsByName.has(stream.name)) {
       failures.push({

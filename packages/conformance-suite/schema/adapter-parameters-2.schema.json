@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pdpp.org/schemas/conformance/adapter-parameters-2.schema.json",
+  "title": "PDPP run parameters (PIXIT), adapter contract pdpp-conformance-controls/2",
+  "description": "How the suite reaches and drives a product: pins, instance kind, addresses, credentials by reference, timings, clients, routes, page tasks, the launcher and the command driver. Modelled on the ISO/IEC 9646 PIXIT and the OpenID Foundation test-plan configuration. It holds no secret: every credential is a ${NAME} reference. See docs/adapter-contract.md sections 3 to 7.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "kind", "schemaVersion", "subject", "instance", "addresses"],
+  "properties": {
+    "contract": { "const": "pdpp-conformance-controls/2" },
+    "kind": { "const": "parameters" },
+    "schemaVersion": { "const": 2 },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pins"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "pins": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suite", "product"],
+          "properties": {
+            "suite": { "$ref": "#/$defs/pin" },
+            "product": { "$ref": "#/$defs/pin" },
+            "components": { "type": "object", "additionalProperties": { "$ref": "#/$defs/pin" } }
+          }
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["throwaway", "staging", "production-test-tenant", "none"] }
+      }
+    },
+    "launcher": {
+      "description": "The executable that fills deployment, restart and clock verbs, and the verbs it offers. An unlisted verb is absent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "verbs"],
+      "properties": {
+        "command": { "$ref": "#/$defs/argv" },
+        "verbs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"] }
+        }
+      }
+    },
+    "listeners": {
+      "description": "Names of the ports the product listens on. The suite allocates one per name and passes PDPP_PORT_<NAME>.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+    },
+    "addresses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "health": { "$ref": "#/$defs/template" },
+        "authorizationServerDiscovery": { "$ref": "#/$defs/template" },
+        "resourceServerDiscovery": { "$ref": "#/$defs/template" },
+        "app": { "$ref": "#/$defs/template" }
+      }
+    },
+    "peers": {
+      "description": "Suite stand-in peers the product needs (client products). The suite passes PDPP_PEER_<ROLE>_URL to every launcher verb.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roles"],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["authorization-server", "resource-server", "client"] }
+        },
+        "client": {
+          "description": "How the suite peer must know the product as a client: its id and redirect templates.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clientId", "redirectUris"],
+          "properties": {
+            "clientId": { "type": "string", "minLength": 1 },
+            "redirectUris": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/template" } }
+          }
+        }
+      }
+    },
+    "identities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": { "$ref": "#/$defs/identity" },
+        "secondOwner": { "$ref": "#/$defs/identity" },
+        "appUser": { "$ref": "#/$defs/identity" },
+        "operator": { "$ref": "#/$defs/identity" }
+      }
+    },
+    "clients": {
+      "description": "Client apps the suite acts as, after OpenID's client and client2.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "registration"],
+        "properties": {
+          "name": { "enum": ["client", "client2"] },
+          "registration": { "enum": ["preregistered", "route", "metadata-document"] },
+          "clientId": { "type": "string" },
+          "clientSecret": { "$ref": "#/$defs/reference" },
+          "redirectUris": { "type": "array", "items": { "$ref": "#/$defs/template" } },
+          "metadataUrl": { "$ref": "#/$defs/template" }
+        },
+        "allOf": [
+          { "if": { "properties": { "registration": { "const": "preregistered" } } }, "then": { "required": ["clientId"] } },
+          { "if": { "properties": { "registration": { "const": "metadata-document" } } }, "then": { "required": ["metadataUrl"] } }
+        ]
+      }
+    },
+    "ownerReadScope": {
+      "description": "The scope parameters the product needs on an owner read, if any, as name-value pairs.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "sourceAliases": {
+      "description": "The product's own name for each suite source id.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "declare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "convert": {
+          "description": "A command that turns a Core declaration (stdin) into the product's own format (stdout). The suite keeps both.",
+          "$ref": "#/$defs/argv"
+        }
+      }
+    },
+    "authorizationEntry": {
+      "description": "How a client starts an authorization request at this product.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["flow"],
+      "properties": {
+        "flow": { "enum": ["authorization-code", "pushed-authorization-request", "device", "api-approval"] },
+        "pkce": { "type": "boolean" },
+        "parameters": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "routes": {
+      "description": "Route bindings by closed name. The suite sends the request and captures the response.",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "signIn", "revealKey",
+          "clientRegister",
+          "declarationSubmit", "declarationRead",
+          "ingest",
+          "reviewDecision",
+          "ownerGrants", "grantEnd", "grantNarrow", "grantErase", "decommission", "history", "pendingActions",
+          "appAuthorize", "appSync", "appRead", "appDisconnect"
+        ]
+      },
+      "additionalProperties": { "$ref": "#/$defs/route" }
+    },
+    "pages": {
+      "description": "Page tasks in the OpenID browser shape. A page no task matches goes to the tester.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task", "match", "commands"],
+        "properties": {
+          "task": {
+            "enum": [
+              "sign-in", "show", "approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier",
+              "end", "erase", "recover", "app-authorize", "app-disconnect"
+            ]
+          },
+          "match": { "type": "string", "minLength": 1 },
+          "commands": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "description": "[\"text\", by, selector, value] | [\"click\", by, selector] | [\"wait\", by, selector, seconds]. by is id, css or xpath. A value may be a ${NAME} reference or a suite value such as {actor.login}, {actor.secret} (the actor the task signs in) or {decision.expiry}.",
+              "type": "array",
+              "prefixItems": [
+                { "enum": ["text", "click", "wait"] },
+                { "enum": ["id", "css", "xpath"] },
+                { "type": "string", "minLength": 1 }
+              ],
+              "items": { "type": ["string", "number"] },
+              "minItems": 3,
+              "maxItems": 4
+            }
+          }
+        }
+      }
+    },
+    "commands": {
+      "description": "A command driver for app-driver actions (products with no page or route), after WPT testdriver.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver", "actions"],
+      "properties": {
+        "driver": { "$ref": "#/$defs/argv" },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["appAuthorize", "appSync", "appRead", "appDisconnect"] }
+        }
+      }
+    },
+    "timings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startSeconds": { "type": "integer", "minimum": 1, "default": 120 },
+        "healthIntervalMs": { "type": "integer", "minimum": 50, "default": 500 },
+        "waitSeconds": { "type": "integer", "minimum": 1, "default": 300 },
+        "lifetimes": {
+          "description": "Lifetimes the product runs with when the launcher passes --lifetimes, in seconds. null: the product has fixed lifetimes it states in the declaration limits.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "accessToken": { "type": "integer", "minimum": 1 },
+                "refreshToken": { "type": "integer", "minimum": 1 },
+                "authorizationCode": { "type": "integer", "minimum": 1 },
+                "pendingRequest": { "type": "integer", "minimum": 1 },
+                "grant": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "subjects": {
+      "description": "instance kind none: the published documents under assessment, each with its address and digest.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "url", "digest"],
+        "properties": {
+          "kind": { "enum": ["source-declaration", "profile", "client-metadata"] },
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "url": { "type": "string", "minLength": 1 },
+          "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "hosted": {
+      "description": "Hosted instance kinds only (contract section 7).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant", "mark"],
+      "properties": {
+        "tenant": { "type": "string", "minLength": 1 },
+        "mark": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["where", "name", "value"],
+          "properties": {
+            "where": { "enum": ["header", "discovery"] },
+            "name": { "type": "string", "minLength": 1 },
+            "value": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "statements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "dir": { "type": "string", "minLength": 1 } }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "instance": { "properties": { "kind": { "const": "throwaway" } } } } },
+      "then": {
+        "required": ["launcher"],
+        "properties": { "launcher": { "properties": { "verbs": { "contains": { "const": "up" } } } } }
+      }
+    },
+    {
+      "if": { "properties": { "instance": { "properties": { "kind": { "enum": ["staging", "production-test-tenant"] } } } } },
+      "then": { "required": ["hosted"] }
+    },
+    {
+      "if": { "properties": { "instance": { "properties": { "kind": { "const": "none" } } } } },
+      "then": { "required": ["subjects"] }
+    }
+  ],
+  "$defs": {
+    "pin": {
+      "description": "A 40-hex commit or a sha256 digest.",
+      "type": "string",
+      "pattern": "^([a-f0-9]{40}|sha256:[a-f0-9]{64})$"
+    },
+    "argv": {
+      "description": "A command as an argument list, relative to the kit directory.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "reference": {
+      "description": "A credential is always a reference, never a value.",
+      "type": "string",
+      "pattern": "^\\$\\{[A-Z][A-Z0-9_]*\\}$"
+    },
+    "template": {
+      "description": "A URL or path template. Placeholders: ${NAME}, {app}, {as}, {rs}, {peer.<role>}, and case values filled by the suite.",
+      "type": "string",
+      "minLength": 1
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "credential": { "$ref": "#/$defs/reference" },
+        "login": { "type": "string" },
+        "secret": { "$ref": "#/$defs/reference" },
+        "signIn": { "enum": ["route", "page"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "signIn": { "const": "page" } }, "required": ["signIn"] }, "then": { "required": ["login", "secret"] } }
+      ]
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "url", "as"],
+      "properties": {
+        "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+        "url": { "$ref": "#/$defs/template" },
+        "as": {
+          "description": "Which credential the suite sends.",
+          "enum": ["none", "owner", "secondOwner", "appUser", "operator", "client"]
+        },
+        "body": { "description": "A JSON body template; string leaves may hold placeholders." },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "returns": {
+          "description": "Named values the suite reads from the response by JSONPath. These arrange the case; they never decide a verdict.",
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^\\$" }
+        }
+      }
+    }
+  }
+}

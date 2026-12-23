@@ -9,7 +9,7 @@ export interface PublicSiteNavChild {
 }
 
 export interface PublicSiteNavLink {
-  /** Present on Specification and Participate. With two or more, the item opens a dropdown on hover/focus. */
+  /** Present on Specification, Build and Participate. With two or more, the item opens a dropdown on hover/focus. */
   readonly children?: readonly PublicSiteNavChild[];
   readonly link: string;
   readonly text: string;
@@ -28,6 +28,10 @@ export interface PublicSiteNavLink {
 // view over the registers Participate already shows, so it is a door into that
 // section, not a fifth intent.
 //
+// Build carries "Test your implementation" (/conformance) the same way: the page is
+// the suite a builder runs against what they built, so it is a door into that
+// section, not a fifth intent.
+//
 // The review entry is the ONLY place outside /review and the reader's own
 // version strip that the review period is named. That is deliberate: a
 // deadline repeated across a site has to be unwound from every one of those
@@ -44,10 +48,15 @@ export function publicSiteNav(): readonly PublicSiteNavLink[] {
     { link: "/apps", text: "Is your app on PDPP?" },
   ];
 
+  const buildChildren: PublicSiteNavChild[] = [
+    { link: "/build", text: "How to build" },
+    { link: "/conformance", text: "Test your implementation" },
+  ];
+
   return [
     { link: "/principles", text: "Principles" },
     { children: specificationChildren, link: "/specification", text: "Specification" },
-    { link: "/build", text: "Build" },
+    { children: buildChildren, link: "/build", text: "Build" },
     { children: participateChildren, link: "/participate", text: "Participate" },
   ];
 }

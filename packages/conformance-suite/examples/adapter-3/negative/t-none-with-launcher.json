@@ -1,0 +1,84 @@
+{
+  "name": "t-none-with-launcher",
+  "finding": "WP10-6",
+  "trick": "A document-only kit also runs a launcher.",
+  "expect": "schema",
+  "declaration": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "declaration",
+    "schemaVersion": 3,
+    "coreRevision": "v0.1.0",
+    "product": {
+      "name": "example-evidence-profile",
+      "version": "1.0.0",
+      "publisher": "Example Co"
+    },
+    "roles": ["profile-publisher"],
+    "items": {
+      "processing-permissions": {
+        "answer": false,
+        "source": "https://profiles.example.test/evidence/1.0.0/README.md#permissions"
+      },
+      "extension-profiles": {
+        "answer": false,
+        "source": "https://profiles.example.test/evidence/1.0.0/README.md#profiles"
+      }
+    }
+  },
+  "parameters": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "parameters",
+    "schemaVersion": 3,
+    "subject": {
+      "id": "example-evidence-profile",
+      "pins": {
+        "suite": "0000000000000000000000000000000000000001",
+        "product": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+    },
+    "instance": {
+      "kind": "none"
+    },
+    "procedures": [
+      {
+        "subject": "example-evidence-profile",
+        "runtime": "node",
+        "operations": ["attest", "verify"]
+      }
+    ],
+    "subjects": [
+      {
+        "kind": "evidence-profile",
+        "name": "example-evidence-profile",
+        "version": "1.0.0",
+        "url": "https://profiles.example.test/evidence/1.0.0/profile.mjs",
+        "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "about": {
+          "name": "example-evidence-profile",
+          "version": "1.0.0"
+        },
+        "origin": "published",
+        "inventory": "example-evidence-inventory"
+      },
+      {
+        "kind": "feature-inventory",
+        "name": "example-evidence-inventory",
+        "version": "1.0.0",
+        "url": "https://profiles.example.test/evidence/1.0.0/inventory.json",
+        "digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+        "about": {
+          "name": "example-evidence-profile",
+          "version": "1.0.0"
+        },
+        "origin": "published"
+      }
+    ],
+    "statements": {
+      "dir": "statements"
+    },
+    "launcher": {
+      "command": ["./x"],
+      "verbs": ["up"]
+    }
+  }
+}

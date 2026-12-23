@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import robots from "@/app/robots.ts";
 import { SITE_ORIGIN } from "@/lib/site-facts.ts";
-import { buildSitemap, type DocPageRef } from "@/lib/sitemap-entries.ts";
+import type { DocPageRef } from "@/lib/sitemap-entries.ts";
+import { buildSitemap } from "@/lib/sitemap-entries.ts";
 import { MAINTAINER_DOC_SLUGS, maintainersRoute, specDocExtension } from "@/lib/spec-nav-slugs.ts";
 
 // SEO/GEO standard MUST #1.5: robots.txt must agree with the approved access
@@ -89,6 +90,7 @@ test("sitemap includes the front door, nav destinations, and every real doc page
   assert.ok(urls.includes(`${SITE_ORIGIN}/self-host`));
   assert.ok(urls.includes(`${SITE_ORIGIN}/participate`));
   assert.ok(urls.includes(`${SITE_ORIGIN}/apps`));
+  assert.ok(urls.includes(`${SITE_ORIGIN}/conformance`), "the conformance page is a nav destination");
   assert.ok(urls.includes(`${SITE_ORIGIN}/specification`), "the docs index itself must be listed exactly once");
   assert.ok(urls.includes(`${SITE_ORIGIN}/specification/spec-core`));
   // A normative companion specification: unlisting the maintainer documents

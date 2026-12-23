@@ -1,0 +1,10 @@
+{
+  "name": "b13-env-empty",
+  "finding": "B13",
+  "trick": "An env file with nothing in it.",
+  "expect": "schema",
+  "io": {
+    "def": "envFile",
+    "doc": {}
+  }
+}

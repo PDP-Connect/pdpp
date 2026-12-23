@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pdpp.org/schemas/conformance/adapter-declaration-2.schema.json",
+  "title": "PDPP product declaration (PICS), adapter contract pdpp-conformance-controls/2",
+  "description": "What a product is: its roles, its answers to the suite's closed list of capability items (each with a source), its limits, and the slot actions it does not offer. Modelled on the ISO/IEC 9646 PICS. It names no test case: the suite holds the selection expressions. See docs/adapter-contract.md section 6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "kind", "schemaVersion", "coreRevision", "product", "roles", "items"],
+  "properties": {
+    "contract": { "const": "pdpp-conformance-controls/2" },
+    "kind": { "const": "declaration" },
+    "schemaVersion": { "const": 2 },
+    "coreRevision": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "publisher": { "type": "string" }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["authorization-server", "resource-server", "client"] }
+    },
+    "deployment": { "enum": ["test", "production", null] },
+    "topology": {
+      "description": "Whether the authorization server and the resource server are one service or two.",
+      "enum": ["separate", "co-located", null]
+    },
+    "separateAuthorizationBroker": { "type": ["boolean", "null"] },
+    "hostedAppService": { "type": ["boolean", "null"] },
+    "items": {
+      "description": "Answers to the suite's closed list of capability items. An item not listed is unanswered; an unknown item fails intake. A false answer narrows scheduling only (contract section 3.2).",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "separated-topology", "multi-instance", "views", "localized-review", "processing-permissions",
+          "representative-approval", "confidential-clients", "refresh-tokens", "token-revocation",
+          "extension-profiles", "evidence-profiles", "provider-actions", "live-passthrough",
+          "multiple-http-contracts", "non-expiring-tokens", "multi-grant-credentials", "expansions",
+          "multi-resource", "signed-blob-redirect", "owner-narrowing", "declaration-retrieval",
+          "blobs", "incremental-sync", "owner-tokens", "self-export", "single-use-grants"
+        ]
+      },
+      "additionalProperties": { "$ref": "#/$defs/answer" }
+    },
+    "limits": {
+      "description": "Numeric or named limits the product states (page sizes, maximum lifetimes, entry limits), each with a source.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "source"],
+        "properties": {
+          "value": { "type": ["number", "string"] },
+          "unit": { "type": "string" },
+          "source": { "$ref": "#/$defs/source" }
+        }
+      }
+    },
+    "notOffered": {
+      "description": "Slot actions the product does not provide. Each becomes Not run with this reason on the records that need it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "reason"],
+        "properties": {
+          "action": { "$ref": "#/$defs/slotAction" },
+          "reason": { "type": "string", "minLength": 1 },
+          "source": { "$ref": "#/$defs/source" }
+        }
+      }
+    },
+    "restorePaths": {
+      "description": "Restore paths the product supports, if it offers restart.restore.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["whole-store", "history", "configuration"] }
+    },
+    "profiles": {
+      "description": "Extension or evidence profiles the product installs, by identifier.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "client": {
+      "description": "Client role only: what the product asks for and how it behaves.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requestedSelection": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "streams"],
+            "properties": {
+              "source": { "type": "string", "minLength": 1 },
+              "streams": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+            }
+          }
+        },
+        "storesCopies": { "type": "boolean" },
+        "passesThroughLive": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "recommendationDepartures": {
+      "description": "SHOULD-level Core lines the product departs from, with its statement of why.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["coreLine", "statement"],
+        "properties": {
+          "item": { "type": "string" },
+          "coreLine": { "type": "string", "minLength": 1 },
+          "statement": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "roles": { "contains": { "const": "client" } } } },
+      "then": { "required": ["client"] }
+    }
+  ],
+  "$defs": {
+    "source": {
+      "description": "Where the answer comes from: a document URL, a repository path with an optional line, or a statement id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "source"],
+      "properties": {
+        "answer": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/source" },
+        "note": { "type": "string" }
+      }
+    },
+    "slotAction": {
+      "description": "A slot and one of its actions, joined by a dot.",
+      "enum": [
+        "deployment.prepare", "deployment.up", "deployment.env", "deployment.reset", "deployment.down", "deployment.release",
+        "identities.owner", "identities.secondOwner", "identities.appUser", "identities.operator",
+        "clients.register", "clients.client2",
+        "declare.submit", "declare.read",
+        "seed.ingest",
+        "owner-review.show", "owner-review.approve", "owner-review.deny", "owner-review.narrow",
+        "owner-review.set-expiry", "owner-review.set-language", "owner-review.elect-identifier",
+        "lifecycle.list", "lifecycle.end", "lifecycle.narrow", "lifecycle.erase", "lifecycle.decommission",
+        "lifecycle.history", "lifecycle.pending-actions", "lifecycle.recover",
+        "clock.advance",
+        "restart.restart", "restart.crash", "restart.backup", "restart.restore",
+        "app-driver.authorize", "app-driver.sync", "app-driver.read", "app-driver.disconnect"
+      ]
+    }
+  }
+}

@@ -130,7 +130,8 @@
       "profiles": [
         {
           "id": "default",
-          "required": true,
+          "optional_predicate": "PDPP_ACCOUNTING_CONFORMANCE_SUITE=1",
+          "required": false,
           "skip_reasons": {}
         }
       ],

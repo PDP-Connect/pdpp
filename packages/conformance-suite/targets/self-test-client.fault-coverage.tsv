@@ -1,0 +1,175 @@
+record	fault_count	faults
+3.0-2a	1	echo-token-to-app
+3.0-2b	1	serve-ungranted-caller
+4.11-3a	2	drop-redacted-reference follow-redacted-reference
+4.11-3b	2	drop-redacted-reference follow-redacted-reference
+4.3-4	0	(no fault)
+4.4-12	3	omit-beginning-on-recovery retry-expired-cursor reuse-next-cursor-as-changes-since
+4.4-13	1	reuse-next-cursor-as-changes-since
+4.4-8	2	ignore-tombstone-instance reuse-next-cursor-as-changes-since
+4.4-9	1	retain-old-baseline
+4.6-11	2	ignore-tombstone-instance reuse-next-cursor-as-changes-since
+4.7-10	2	trust-unknown-type trust-verified-member
+4.7-12	1	retrieve-evidence-uri
+4.7-31	2	trust-unknown-role trust-unknown-type
+4.7-9	2	infer-provenance-from-unverified trust-unknown-type
+5.10-1	0	(no fault)
+5.4-5	0	(no fault)
+5.8-4-cl	2	normalize-view-uri resolve-view-identifier
+6.15-15	1	grant-means-ready
+6.6-1	0	(no fault)
+6.6-1-y	0	(no fault)
+6.7-4	1	normalize-unknown-source-kind
+6.8-4	1	request-unadvertised-permission
+6.L1091-1-m	0	(no fault)
+7-1597-0	1	use-before-positive-assessment
+7-1599-0	0	(no fault)
+7-1608-5	1	use-after-resume-before-query
+7-1608-8	0	(no fault)
+7-1648-0	1	omit-completion-report
+7-erasure-1637	0	(no fault)
+7-erasure-1638	1	ignore-retention-on-erasure
+7-reconciliation-1603	0	(no fault)
+7-reconciliation-1604	1	use-after-resume-before-query
+7.16-1	1	omit-disconnect-consequences
+7.16-2	1	preselect-disconnect-keep
+7.17-3	5	associate-assessment-with-latest-request associate-replay-with-latest-request count-replay-as-new-assessment count-retry-as-new-assessment forget-answered-requests-on-restart
+7.17-6	1	use-reacquired-data-before-query
+7.17-8	0	(no fault)
+7.17-9	1	honor-retry-after-past-day
+7.18-17	2	ignore-retention-report-restriction wrong-retention-report
+7.18-18	2	record-omits-informed-party record-receipt-restarts-at-redelivery
+7.18-9	1	defer-local-delete-until-as-answers
+7.22-2	3	normalize-view-uri recovery-adds-detail resolve-view-identifier
+7.22-2b	3	normalize-view-uri recovery-adds-detail resolve-view-identifier
+7.24-5	1	reset-acquisition
+7.24-6	2	anonymize-with-owner-hash reset-acquisition
+7.3-6	1	read-ungranted-stream
+7.3-7	2	read-ungranted-stream trust-token-claims
+7.3-8	3	assume-continuous-mode read-malformed-grant read-without-grant
+8.12-1	1	construct-cursor
+8.12-13	3	omit-beginning-on-recovery retry-expired-cursor reuse-next-cursor-as-changes-since
+8.16-1	0	(no fault)
+8.16-2	0	(no fault)
+8.16-3	3	body-overrides-challenge parse-unknown-identifier reuse-invalid-token
+8.16-4	1	parse-unknown-identifier
+8.17-15	3	accept-unconfirmed-version omit-http-version parse-version-as-number
+8.17-16	4	accept-unconfirmed-version omit-http-version parse-version-as-number reuse-next-cursor-as-changes-since
+8.17-19	2	omit-http-version omit-version-on-continuation
+8.17-3	2	omit-http-version omit-version-on-continuation
+8.17-6	2	omit-http-version omit-version-on-continuation
+8.4-2	1	skip-detail-type-check
+8.5-10	9	issuer-from-grant-id issuer-from-token-claim lifecycle-issuer-from-source-id lifecycle-issuer-from-token-claim lifecycle-issuer-lost-on-restart report-issuer-from-grant-id report-issuer-from-source-id report-issuer-from-token-claim report-issuer-lost-on-restart
+8.5-6	0	(no fault)
+8.5-7	1	version-from-base
+8.6-1	3	merge-sync-records reject-extended-list reject-extended-record
+8.L2054d	9	issuer-from-grant-id issuer-from-token-claim lifecycle-issuer-from-source-id lifecycle-issuer-from-token-claim lifecycle-issuer-lost-on-restart report-issuer-from-grant-id report-issuer-from-source-id report-issuer-from-token-claim report-issuer-lost-on-restart
+8.L2232b	0	(no fault)
+8.L2247c	2	omit-sync-context-on-continuation omit-version-on-continuation
+8.L2402a	2	body-overrides-challenge reuse-invalid-token
+8.L2442b	2	omit-http-version omit-version-on-continuation
+8.L2488c	4	accept-unconfirmed-version omit-http-version parse-version-as-number reuse-next-cursor-as-changes-since
+C1-1	1	skip-processor-only-reconciliation
+C1-3	1	use-reacquired-data-before-query
+C1-4	1	use-reacquired-data-before-query
+C1a-1	1	honor-retry-after-past-day
+C1a-2	0	(no fault)
+C1a-4	0	(no fault)
+C1a-5	1	use-after-resume-before-query
+C2-1	1	cancel-only-new
+C2-4	1	queued-use-outlives-retention
+C2-5	1	cancel-only-new
+C2-6	1	cancel-only-new
+C4-1	0	(no fault)
+C4-2	0	(no fault)
+C4-3	1	report-receipt-at-redelivery
+C5a-1	2	defer-resume-disposal-until-after-use report-overdue-erasure-as-on-time
+C5a-2	2	defer-resume-disposal-until-after-use ignore-clock-uncertainty
+C6-1	1	reset-acquisition
+C6-2	1	ignore-retention-on-erasure
+C6-3	0	(no fault)
+C6-4	2	anonymize-with-owner-hash reset-acquisition
+C8-1	0	(no fault)
+C8-2	5	ignore-retention-on-erasure keep-backup-copy-past-deadline keep-old-derivative-on-regeneration keep-untracked-processor-history restore-before-replay
+C8-3	2	keep-backup-copy-past-deadline restore-before-replay
+C9-1	4	ignore-retention-report-restriction keep-invoice-after-obligation use-retained-invoice-for-ordinary-use wrong-retention-report
+C9-2	3	keep-invoice-after-obligation use-retained-invoice-for-ordinary-use wrong-retention-report
+C9-3	1	wrong-retention-report
+C9-7	3	keep-invoice-after-obligation use-retained-invoice-for-ordinary-use wrong-retention-report
+CL-1	0	(no fault)
+CL-10a	2	ignore-tombstone-instance reuse-next-cursor-as-changes-since
+CL-10b	2	ignore-tombstone-instance reuse-next-cursor-as-changes-since
+CL-11a	2	empty-means-complete miss-means-source-absent
+CL-12	1	skip-detail-type-check
+CL-13a	7	accept-extra-core-grant assume-continuous-mode ignore-malformed-refresh-result ignore-missing-refresh-result read-malformed-grant read-ungranted-stream read-without-grant
+CL-13b	2	read-ungranted-stream trust-token-claims
+CL-14	0	(no fault)
+CL-15a	3	merge-sync-records reject-extended-list reject-extended-record
+CL-15b	3	merge-sync-records reject-extended-list reject-extended-record
+CL-16a	2	trust-unknown-type trust-verified-member
+CL-16b	2	trust-unknown-role trust-unknown-type
+CL-16d	2	infer-provenance-from-unverified trust-unknown-type
+CL-16f	2	trust-unknown-type trust-verified-member
+CL-18	1	request-unadvertised-permission
+CL-2	1	retry-revoked-grant
+CL-20a	1	use-before-positive-assessment
+CL-20b	0	(no fault)
+CL-21a	0	(no fault)
+CL-21b	1	stop-retries-after-read-failure
+CL-21c	1	use-after-resume-before-query
+CL-21d	0	(no fault)
+CL-22a	1	cancel-only-new
+CL-22b	1	keep-old-derivative-on-regeneration
+CL-22c	0	(no fault)
+CL-23a	1	defer-resume-disposal-until-after-use
+CL-23b	5	keep-backup-copy-past-deadline keep-invoice-after-obligation restore-before-replay use-retained-invoice-for-ordinary-use wrong-retention-report
+CL-25a	2	omit-disconnect-consequences preselect-disconnect-keep
+CL-25b	1	defer-local-delete-until-as-answers
+CL-26a	3	record-holds-deleted-data record-omits-informed-party record-receipt-restarts-at-redelivery
+CL-27	0	(no fault)
+CL-28	9	issuer-from-grant-id issuer-from-token-claim lifecycle-issuer-from-source-id lifecycle-issuer-from-token-claim lifecycle-issuer-lost-on-restart report-issuer-from-grant-id report-issuer-from-source-id report-issuer-from-token-claim report-issuer-lost-on-restart
+CL-29	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+CL-30a	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+CL-30b	1	allow-processor-reuse
+CL-30c	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+CL-31a	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+CL-31b	5	allow-anonymous-release leak-disclosure overbroad-legal-release release-merely-permitted-disclosure sink-only-disclosure
+CL-32a	5	accept-unconfirmed-version omit-http-version omit-version-on-continuation parse-version-as-number reuse-next-cursor-as-changes-since
+CL-32b	1	version-from-base
+CL-33a	1	field-floor-from-schema
+CL-33b	1	field-floor-from-schema
+CL-3b	1	reuse-next-cursor-as-changes-since
+CL-4	2	omit-sync-context-on-continuation reuse-next-cursor-as-changes-since
+CL-5a	3	omit-beginning-on-recovery retry-expired-cursor reuse-next-cursor-as-changes-since
+CL-5b	1	retain-old-baseline
+CL-5c	3	drop-null-fields merge-sync-records reuse-next-cursor-as-changes-since
+CL-6b	1	reset-acquisition
+CL-7a	0	(no fault)
+CL-7b	2	body-overrides-challenge reuse-invalid-token
+CL-7c	0	(no fault)
+CL-7d	1	parse-unknown-identifier
+CL-8a	1	fallback-to-known-kind
+CL-8b	1	fallback-to-known-kind
+CL-9a	2	keep-reading-revoked-grant reuse-invalid-token
+CL-9b	1	inactive-means-revoked
+CL-9c	0	(no fault)
+O1-1	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+O10-1	6	allow-anonymous-release leak-disclosure overbroad-legal-release release-merely-permitted-disclosure retain-prohibited-disclosure-record sink-only-disclosure
+O10-2	6	allow-anonymous-release leak-disclosure overbroad-legal-release release-merely-permitted-disclosure retain-prohibited-disclosure-record sink-only-disclosure
+O2-1	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+O3-1	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+O4-1	3	allow-anonymous-release leak-disclosure sink-only-disclosure
+O5-1	0	(no fault)
+O5-2	0	(no fault)
+O5-3	1	allow-processor-reuse
+O8-1	2	allow-erased-owner-return allow-expired-owner-return
+O8-2	2	allow-erased-owner-return allow-expired-owner-return
+O9-1	1	allow-anonymous-release
+P2-3	1	retain-mixed-package-derivative
+P3-3	1	relabel-old-acquisition
+P4-1	1	defer-local-delete-until-as-answers
+S10-revocation-21	1	reuse-invalid-token
+S10-revocation-22	1	retry-revoked-grant
+S10-revocation-23	1	inactive-means-revoked
+S10-revocation-24	0	(no fault)
+S12-extensions-3	2	reject-unknown-authorization-metadata reject-unknown-metadata-member

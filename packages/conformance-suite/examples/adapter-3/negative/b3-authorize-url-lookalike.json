@@ -1,0 +1,14 @@
+{
+  "name": "b3-authorize-url-lookalike",
+  "finding": "B3",
+  "trick": "appAuthorize returns an authorization page on the app's own origin, so {request} would match a fake consent page. Accepted by the schema; the suite follows only the peer's authorization endpoint (R6) and the case ends in error.",
+  "expect": "no-pass",
+  "io": {
+    "def": "authorizeOutput",
+    "doc": {
+      "kind": "authorize",
+      "connectionId": "c-1",
+      "authorizeUrl": "http://127.0.0.1:4100/fake-consent"
+    }
+  }
+}

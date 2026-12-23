@@ -81,7 +81,13 @@ first. A suite run does not replace the full gate, which runs every suite.
 **The full gate** (`pnpm test-accounting:check`) checks inventory closure (every
 tracked executable test file is listed in exactly one suite, or in the
 manifest's exclusion list with an owner and an expiry), runs all suites, and
-verifies a receipt for each. Locally it runs two suites at a time, so up to four
+verifies a receipt for each. The one exception is `conformance-suite`: its
+thousand-odd files take longer than one leaf may run, so its profile is
+optional and the `conformance` workflow runs every file in 24 shards on each
+pull request that touches it and on each push to `main`. A green full gate is
+therefore not evidence for that suite; cite the `conformance` workflow. To run
+the suite through the authority, set `PDPP_ACCOUNTING_CONFORMANCE_SUITE=1` and
+pass `--suite conformance-suite --profile default`. Locally the full gate runs two suites at a time, so up to four
 test files run at once (two suites, two files each); the sandbox caps the whole
 run at 400% CPU. Set `PDPP_ACCOUNTING_SUITE_CONCURRENCY` to
 change that, and note that a wider run costs more memory without a shorter wall
