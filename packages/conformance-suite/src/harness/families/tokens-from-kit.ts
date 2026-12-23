@@ -224,8 +224,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   };
 }
 
-/** About 20 s from now, in whole seconds: time to redeem and read once, and a short wait for the ending. */
-export const shortGrantEnding = (): string => `${new Date(Date.now() + 20_000).toISOString().slice(0, 19)}Z`;
+/** About 45 s from now, in whole seconds: time to redeem and read once, and a short wait for the ending. */
+export const shortGrantEnding = (): string => `${new Date(Date.now() + 45_000).toISOString().slice(0, 19)}Z`;
 
 /** Whether the owner's review of this kit takes the grant's end (`{ownerExpiresAt}`). */
 export function ownerSetsExpiry(run: KitRun | undefined): boolean {
