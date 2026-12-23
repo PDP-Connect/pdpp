@@ -110,6 +110,10 @@ describe("sparse projection fixture", () => {
       assert.equal(edit?.after, "Delta-edit-1");
       const read = await request(queryBase, `${queryBase}/streams/notes/records/n4`, { token: OWNER_TOKEN });
       assert.equal((read.json as { data: { title: string } }).data.title, "Delta-edit-1");
+      // The edit stays in the store, so the next case is given the record as it is now, not as the seed wrote it.
+      const later = await fixtures.sparseProjectionFixture?.();
+      assert.equal(later?.record.data.title, "Delta-edit-1");
+      assert.equal(later?.record.data.body, fixture.record.data.body);
     });
   });
 
