@@ -29,7 +29,7 @@ import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
 import { servedResourceOf } from "../authorization-origins.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
-import { ProductAnswer, type SentParameters } from "../product-answer.ts";
+import { ProductAnswer, registeredCode, type SentParameters } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview, CompanionAuthorization } from "./authorization.ts";
@@ -339,6 +339,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // The review the owner was refused: the owner's only offered action is to decline it, on the session this page opened.
       refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
       throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
+    }
+    // The review route refused the owner's choice with a client error: that answer is the product's refusal of the choice.
+    if (finalChoice && !plain && !digest && registeredCode(read?.refusedChoice?.json) !== undefined) {
+      refusedReviews.set(location, { sessionId: read!.sessionId, sourceAlias: read!.sourceAlias });
+      throw new ProductAnswer("authorization.review", { status: read!.refusedChoice!.status, body: read!.refusedChoice!.json, request: { method: "GET", url: location } });
     }
     // A request for no data (lifecycle recovery) has a last page of its own and no review the route could read; an owner
     // who changes nothing decides on that page, and the case sees that no revision was read.

@@ -4680,7 +4680,8 @@ export const AUTHORIZATION_GRANT_CASES = [
             if (
               error instanceof ProductAnswer &&
               error.member === "authorization.review" &&
-              (error.status === 400 || error.status === 403) &&
+              // A redirect back to the client with the error is the same refusal, sent the way Core's OAuth binding sends it.
+              [302, 303, 400, 403].includes(error.status) &&
               error.errorCode !== undefined &&
               REFUSAL_ERRORS.has(error.errorCode)
             ) {
