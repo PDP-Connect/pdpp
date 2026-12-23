@@ -2224,7 +2224,9 @@ async function multipleInstanceHandles(
       return {};
     }
     // The control: each instance picked alone is issued with exactly that one handle, so the refusal is of the pair.
-    const alone = await Promise.all(picked.map((handle) => attempt(family, detail, picking([handle]))));
+    const alone: Awaited<ReturnType<typeof attempt>>[] = [];
+    // biome-ignore lint/performance/noAwaitInLoops: The owner browser carries one review at a time.
+    for (const handle of picked) alone.push(await attempt(family, detail, picking([handle])));
     const singleIssued = alone.every(({ issued, grant }) => {
       const row = issued ? streamOf(grant) : undefined;
       return !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, grant) && Array.isArray(row.instance_ids) && row.instance_ids.length === 1;
@@ -3852,8 +3854,12 @@ export const AUTHORIZATION_GRANT_CASES = [
           )
         : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
     };
+    /** The client's handles in the grant that the read above tied to the reviewed connection. */
+    let boundHandles: unknown;
     if (binding) {
-      instanceBound = (await readsReviewedConnection(await issue(family, selection()))) ?? instanceBound;
+      const bound = await issue(family, selection());
+      instanceBound = (await readsReviewedConnection(bound)) ?? instanceBound;
+      boundHandles = "ok" in instanceBound && instanceBound.ok ? stream(bound.grant).instance_ids : undefined;
     }
     if (secondInstanceReady && secondInstanceControl) {
       await secondInstanceControl();
@@ -3869,15 +3875,20 @@ export const AUTHORIZATION_GRANT_CASES = [
         if (instance === undefined) {
           chosenKept = lacks("Previous review's eligible instance handle");
         } else {
-          const later = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
+          const choice = { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } };
+          const later = await issue(family, detail, choice);
           const handles = stream(later.grant).instance_ids;
           const kept = "the instance the owner chose stayed the only instance in the later grant";
-          // The owner's name for the connection and the client's handle for it can differ (see `binding` above): one handle
-          // that is not the owner's name is then judged by what it reads.
-          chosenKept =
-            binding && Array.isArray(handles) && handles.length === 1 && handles[0] !== instance
-              ? ((await readsReviewedConnection(later)) ?? held(false, kept))
-              : held(isDeepStrictEqual(handles, [instance]), kept);
+          // The owner's name for the connection and the client's handle for it can differ (see `binding` above). The handle
+          // is then the one already tied to the reviewed connection by a read, or, for an AS that gives each grant its own
+          // handle, is judged by what a grant for the same choice reads. That grant names no single records, so it reads all.
+          if (isDeepStrictEqual(handles, [instance]) || (boundHandles !== undefined && isDeepStrictEqual(handles, boundHandles))) {
+            chosenKept = held(true, kept);
+          } else if (binding && Array.isArray(handles) && handles.length === 1) {
+            chosenKept = (await readsReviewedConnection(await issue(family, selection(), choice))) ?? held(false, kept);
+          } else {
+            chosenKept = held(false, kept);
+          }
         }
       } catch (error) {
         if (!unshownInstanceChoice(error)) throw error;

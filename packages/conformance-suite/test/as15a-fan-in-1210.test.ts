@@ -66,19 +66,22 @@ test("AS-15a: a product that resolves its single eligible instance still passes 
 });
 
 /** A product that gives each client its own handle for a connection, which is never the owner's name for it. */
-function pairwiseHandles(readByClient: readonly string[]): AuthorizationFamily {
+function pairwiseHandles(readByClient: readonly string[], later: { readonly ownHandleEachGrant: boolean; readonly reads?: readonly string[] } = { ownHandleEachGrant: false }): AuthorizationFamily {
   const base = standIn();
+  let grants = 0;
+  let reads = 0;
   const list = (ids: readonly string[]) =>
     new Response(JSON.stringify({ data: ids.map((id) => ({ id, instance_id: "any" })), has_more: false }), { status: 200, headers: { "content-type": "application/json" } });
   return {
     ...base,
-    instanceRecords: { client: async () => list(readByClient), owner: async () => list(["r1", "r2"]) },
+    instanceRecords: { client: async () => list(reads++ > 0 && later.reads ? later.reads : readByClient), owner: async () => list(["r1", "r2"]) },
     request: async (request) => {
       const response = await base.request(request);
       if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) return response;
       const body = (await response.clone().json()) as { authorization_details?: { grant?: { streams?: { instance_ids?: string[] }[] } }[] };
+      grants += later.ownHandleEachGrant ? 1 : 0;
       for (const row of body.authorization_details?.flatMap((each) => each.grant?.streams ?? []) ?? []) {
-        if (row.instance_ids) row.instance_ids = row.instance_ids.map((_id, index) => `client_handle_${index}`);
+        if (row.instance_ids) row.instance_ids = row.instance_ids.map((_id, index) => `client_handle_${grants}_${index}`);
       }
       return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
     },
@@ -91,6 +94,13 @@ test("AS-15a: a client's own handle for the chosen connection is judged by what 
   assert.equal(same["7.2-6"]?.outcome, "pass");
   const other = await judged(pairwiseHandles(["r9"]));
   assert.equal(other["AS-15a"]?.outcome, "fail");
+});
+
+test("AS-15a: with a handle for each grant, the chosen connection is judged by a later read", async () => {
+  const kept = await judged(pairwiseHandles(["r1", "r2"], { ownHandleEachGrant: true }));
+  assert.equal(kept["AS-15a"]?.outcome, "pass", JSON.stringify(kept["AS-15a"]));
+  const lost = await judged(pairwiseHandles(["r1", "r2"], { ownHandleEachGrant: true, reads: ["r9"] }));
+  assert.equal(lost["AS-15a"]?.outcome, "fail");
 });
 
 test("AS-15a: a product that asks for a choice among several instances is not failed (it shows no terms yet, so the case is Not verified, as before)", async () => {
