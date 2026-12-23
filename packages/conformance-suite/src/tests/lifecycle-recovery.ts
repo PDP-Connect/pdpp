@@ -14,6 +14,7 @@ import { reason } from "../report/verdict.ts";
 import { judgeProseReading } from "./prose-reading.ts";
 import { judgeRecoveryPage, recoveryPageReadingOf } from "./recovery-page-reading.ts";
 import {
+  endsWithWindow,
   entry,
   lifecycleCase,
   lifecycleControlGap,
@@ -23,6 +24,7 @@ import {
   realTimeClock,
   recorded,
   time,
+  windowClosed,
 } from "./lifecycle-case.ts";
 import { advance, lifecycleClock } from "./lifecycle-clock.ts";
 import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expiry.ts";
@@ -702,24 +704,16 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     }
     const [live, ended, endWindow] = pair;
     const spent = await fixture.issue({ client: live.clientId, ownerId: OWNER, accessMode: "single_use" });
-    if (!spent || spent.expiresAt <= spent.tokenExpiresAt || !(await canRead(spent.accessToken))) {
+    if (!spent || !(await canRead(spent.accessToken))) {
       return notRun(
-        reason.fixture(
-          "single-use-window-before-underlying-grant-expiry",
-          "No observed single-use window with a later underlying grant expiry."
-        )
+        reason.fixture("single-use-grant-with-working-read", "No single-use grant whose window was seen open by a read.")
       );
     }
     // The product reports the window's end in whole seconds; the query waits one second past it, as closedSingleUse in
     // lifecycle-durability.ts does, so the answer is read after the product's own expiry instant.
-    await advance(fixture, clock, spent.tokenExpiresAt + 1000);
-    if (!matches(entry(await query(spent), spent), "window_closed", "permitted")) {
-      return notRun(
-        reason.fixture(
-          "closed-single-use-window-with-live-grant",
-          "The single-use read window was not closed while its underlying grant remained in force."
-        )
-      );
+    await advance(fixture, clock, (endsWithWindow(spent) ? Math.max(spent.expiresAt, spent.tokenExpiresAt) : spent.tokenExpiresAt) + 1000);
+    if (!windowClosed(entry(await query(spent), spent), spent, "permitted")) {
+      return notRun(reason.fixture("closed-single-use-window", "The single-use read window was not seen to close."));
     }
     // The live grant's own token ended with the window on the real clock. Its refresh family is the product's way to a
     // current token, so the read control uses that one; on a virtual clock the first token is still current.
@@ -772,25 +766,25 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     if (introspected.active === true) {
       return newAuthority();
     }
-    const contradicts = (answer: ReturnType<typeof entry>, readState: string, endedAt?: number) =>
+    const decoded = (answer: ReturnType<typeof entry>) =>
       typeof answer.assessed_at === "string" &&
       typeof answer.read_state === "string" &&
-      typeof answer.held_data === "string" &&
-      !matches(answer, readState, "permitted", endedAt);
+      typeof answer.held_data === "string";
     // The product records the ending itself: it must fall within the ending request, and stay the same afterwards.
     const endedResponse = await query(ended, {}, token);
     const endedAnswer = entry(endedResponse, ended);
     const endedAt = time(endedAnswer.ended_at);
     const endedInWindow = recordedWithinRequest(endedAt, endWindow.sentAt, endWindow.receivedAt);
     if (
-      contradicts(endedAnswer, "revoked", endedAt) ||
+      (decoded(endedAnswer) && !matches(endedAnswer, "revoked", "permitted", endedAt)) ||
       (typeof endedAnswer.read_state === "string" && !endedInWindow)
     ) {
       return newAuthority();
     }
     const spentResponse = await query(spent, {}, token);
     const spentAnswer = entry(spentResponse, spent);
-    if (contradicts(spentAnswer, "window_closed")) {
+    // A product may end a one-time grant with its window: it then reads `expired`, and recovery must not reopen it either.
+    if (decoded(spentAnswer) && !windowClosed(spentAnswer, spent, "permitted")) {
       return newAuthority();
     }
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
@@ -806,7 +800,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       !(
         endedInWindow &&
         matches(endedAnswer, "revoked", "permitted", endedAt) &&
-        matches(spentAnswer, "window_closed", "permitted")
+        windowClosed(spentAnswer, spent, "permitted")
       )
     ) {
       return inconclusive(

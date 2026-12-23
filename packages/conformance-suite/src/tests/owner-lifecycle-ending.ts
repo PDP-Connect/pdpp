@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
+import { CaseStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { publishedCode, textClass } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -41,7 +41,7 @@ import {
   unboundCapture,
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
-import { windowClosed } from "./lifecycle-case.ts";
+import { endsWithWindow, windowClosed } from "./lifecycle-case.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
 import { extraGrantsSetupError, freshEndingClientLabel } from "./owner-ending-scope.ts";
 import { joinWithReadings, withoutReading } from "./reading-statement.ts";
@@ -474,7 +474,8 @@ const noDefault = ownerCase(
         )
       );
       // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
-      await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
+      // A grant that ends with its window would end before the owner acts, and it keeps that first ending (Core 1731).
+      if (!endsWithWindow(second)) await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
       return { first, second };
     };
     const entryPoints = needOwnerEvidence(
@@ -613,15 +614,9 @@ const afterEnding = ownerCase(
     // The product's own clock closes the single-use window; the suite waits for it only when the deployment lets it
     // (a bounded real wait). On a deployment that leaves the clock alone the grant is consumed by its read and is
     // ended with its window still open: the dispositions are judged all the same, and the window is not observed.
-    let windowObserved = true;
-    try {
-      await fixture.advanceTo(deleted.tokenExpiresAt + MINUTE);
-    } catch (error) {
-      if (stopOutcomeOf(error)?.reason.code !== "control:lifecycleDeployment.open.advanceTo") {
-        throw error;
-      }
-      windowObserved = false;
-    }
+    // The same holds for a grant that ends with its window: once it is over, the grant has expired and keeps that first
+    // ending (Core 1731), so an owner's ending can be seen only before.
+    const windowObserved = !endsWithWindow(deleted) && (await closeWindow(fixture, deleted.tokenExpiresAt + MINUTE));
     if (windowObserved) {
       const before = await decidingRun(() => query(deleted));
       needOwnerEvidence(
