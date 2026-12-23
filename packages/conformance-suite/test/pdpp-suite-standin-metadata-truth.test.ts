@@ -7,6 +7,9 @@
 // own record, the clean stand-in passes both, and the plan no longer reports either record as a suite gap.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
 import { assertionId } from "../src/harness/runner.ts";
@@ -129,3 +132,47 @@ test("profile support is unverified when the deployment inventory was not observ
     await peer.close();
   }
 });
+
+for (const [status, advertised, outcome] of [
+  [403, false, "pass"],
+  [403, true, "fail"],
+  [401, false, "inconclusive"],
+  [200, false, "fail"],
+] as const) {
+  test(`a token kind of another resource, answered ${status} and ${advertised ? "" : "not "}advertised here, is ${outcome}`, async () => {
+    const peer = await startResourceStandIn();
+    const target = new URL(peer.resource);
+    const front = createServer(async (req, res) => {
+      if (req.url?.endsWith("/other-kind")) {
+        res.writeHead(req.headers.authorization === "Bearer other" ? status : 401, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      const reply = await fetch(new URL(req.url ?? "/", target), {
+        headers: Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== "host")) as Record<string, string>,
+      });
+      const text = await reply.text();
+      res.writeHead(reply.status, { "content-type": reply.headers.get("content-type") ?? "application/json" });
+      res.end(advertised && req.url?.includes("oauth-protected-resource") ? text.replace(/"pdpp_token_kinds_supported":\s*\[/u, '$&"other",') : text);
+    });
+    front.listen(0, "127.0.0.1");
+    await once(front, "listening");
+    const base = `http://127.0.0.1:${(front.address() as AddressInfo).port}`;
+    const moved = (url: string) => url.replace(target.origin, base);
+    try {
+      const resources = {
+        ...peer,
+        resource: moved(peer.resource),
+        queryBase: moved(peer.queryBase),
+        protectedUrl: moved(peer.protectedUrl),
+        profileTokenKindProbes: [{ kind: "other", otherResource: true as const, path: "/other-kind", token: "other" }],
+      };
+      const results = await runLegacyFamilyAssertions(theCase(), { families: { resources } });
+      const kinds = results.find(({ caseId }) => caseId.endsWith("@8.L2045a"));
+      assert.equal(kinds?.outcome === "not-verified" ? "inconclusive" : kinds?.outcome, outcome, JSON.stringify(kinds));
+    } finally {
+      front.close();
+      await peer.close();
+    }
+  });
+}

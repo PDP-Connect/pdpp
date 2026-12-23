@@ -649,7 +649,9 @@ Each operator stream also declares an optional number `amount` and string `unit`
 
 Profile token kinds. `companionToken` (`kind`, `path`) states the one token kind beyond `client` and `owner` that the resource
 server accepts: the credential that one request with several approved details gives. The suite asks for such a credential,
-reads `path` with it and without a credential, and holds `pdpp_token_kinds_supported` against the kind (Core 2045). A product
+reads `path` with it and without a credential, and holds `pdpp_token_kinds_supported` against the kind (Core 2045). When only another
+protected resource of the deployment accepts the kind, add `otherResource: true`: this resource must then refuse the valid
+credential on `path` with 403 and not advertise the kind; a resource that serves it is held to advertising it. A product
 with no such kind answers `extension-profiles` false and declares nothing here.
 
 HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client

@@ -505,8 +505,9 @@ function legacyRecordVerdict(
     };
   }
   // A verdict the case gave this record is that record's verdict. `perRecord` only adds that a missing one is a fault.
+  // A saved observation names its one record itself (`legacyAssertionResults`), so it never decides another through here.
   const own = aggregate.byRecord?.[item.requirement.id];
-  if (!(own || legacy.perRecord)) {
+  if (!(legacy.perRecord || (own && !own.savedOrdinaryPushedConsent))) {
     return aggregate;
   }
   const verdict = own ?? missingRecordVerdict(item, legacy, aggregate);

@@ -226,8 +226,9 @@ export interface KitParameters {
   /**
    * The profile token kind of the credential one request with several approved details gives (Core 1333), and a protected
    * read, relative to the query base, that this credential may make. The kit's complete list of non-Core token kinds.
+   * `otherResource`: another protected resource accepts the kind; this one refuses it on `path`.
    */
-  readonly companionToken?: { readonly kind: string; readonly path: string };
+  readonly companionToken?: { readonly kind: string; readonly otherResource?: true; readonly path: string };
   /**
    * The deployment's owner-ending interfaces (Core 1576): each interface the owner ends a grant through, the ones the kit's
    * routes drive (`use`), those the product serves elsewhere that no owner chooses on (`separate`), and what pins the list to

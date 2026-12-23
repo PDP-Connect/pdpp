@@ -940,6 +940,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly profileTokenKindProbes?: readonly {
     readonly kind: string;
+    /** Another protected resource of the deployment accepts the kind; this resource refuses the valid credential (403). */
+    readonly otherResource?: true;
     readonly path: string;
     /** The bearer, or how the run obtains one; undefined when this deployment gave none. */
     readonly token: string | (() => Promise<string | undefined>);

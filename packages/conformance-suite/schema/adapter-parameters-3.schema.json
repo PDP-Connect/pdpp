@@ -3646,11 +3646,12 @@
       }
     },
     "companionToken": {
-      "description": "The profile token kind of the credential that one request with several approved details gives (Core 1333), and a protected read, relative to the query base, that this credential may make. State it when the resource server accepts that kind and no other kind beyond `client` and `owner`: the suite holds the advertised `pdpp_token_kinds_supported` against it and makes the read with a credential the run obtained.",
+      "description": "The profile token kind of the credential that one request with several approved details gives (Core 1333), and a protected read, relative to the query base, that this credential may make. State it when the resource server accepts that kind and no other kind beyond `client` and `owner`: the suite holds the advertised `pdpp_token_kinds_supported` against it and makes the read with a credential the run obtained. With `otherResource`, another protected resource of the deployment accepts the kind: this one must refuse the valid credential with 403 and must not advertise the kind.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "path"],
       "properties": {
+        "otherResource": { "const": true },
         "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
         "path": { "type": "string", "pattern": "^/[^?#]*$", "maxLength": 512 }
       }
