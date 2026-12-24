@@ -17,7 +17,7 @@ function fixture({ text = `# keep me\r\nPIN=${old}\r\nOTHER=preserved\nSPEC=${ol
   let remote = null, pr = null, issue = null;
   const writes = [], logs = [], warnings = [], summaries = [];
   const json = (object, status = 200) => new Response(JSON.stringify(object), {status});
-  const state = { newest, get remote() {return remote;}, get pr() {return pr;}, get issue() {return issue;} };
+  const state = { newest, get remote() {return remote;}, get pr() {return pr;}, get issue() {return issue;}, set issue(value) {issue=value;}, set dispatchStatus(value) {dispatchStatus=value;} };
   const fetchImpl = async (value, opts) => {
     const url = new URL(value), path = decodeURIComponent(url.pathname), q = url.searchParams;
     const method = opts.method, body = opts.body ? JSON.parse(opts.body) : undefined;
@@ -145,4 +145,12 @@ test("l: where a workflow may not open a pull request, one issue offers it and t
 test("m: without the right to open an issue the run fails and says what to do; another refusal is not hidden",async()=>{
   await assert.rejects(fixture({pulls:403,issues:403}).run(),/neither a pull request nor an issue.*issues: write/);
   const other=fixture({pulls:422});await assert.rejects(other.run(),/POST .*pulls failed \(422\)/);assert.equal(other.state.issue,null);
+});
+test("n: a run that stopped before its issue was finished is finished by the next one",async()=>{
+  const f=fixture({pulls:403,dispatchStatus:500});await assert.rejects(f.run({DISPATCH:"one.yml"}),/Failed to dispatch/);
+  assert.equal(f.state.issue,null);
+  f.state.dispatchStatus=204;await f.run({DISPATCH:"one.yml"});assert.match(f.state.issue.body,/open its pull request/);
+  f.state.issue={...f.state.issue,body:"Move the conformance suite to "+latest};
+  assert.equal((await f.run()).status,"updated");assert.match(f.state.issue.body,/open its pull request/);
+  assert.equal(f.writes.filter(w=>w.path===product+"/issues").length,1);
 });

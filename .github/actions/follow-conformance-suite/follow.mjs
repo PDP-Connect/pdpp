@@ -104,16 +104,17 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
     return changed;
   };
   // Where a repository does not let a workflow open pull requests, one open issue offers the change instead.
-  const openNotice = async () => {
-    const issues = await pages(local + "/issues?state=open&creator=" + encodeURIComponent(identity)).catch((error) => {
-      if ([403, 404, 410].includes(error.status)) return [];
-      throw error;
-    });
-    return issues.find((issue) => !issue.pull_request && issue.title === title);
+  const noIssues = (error) => [403, 404, 410].includes(error.status);
+  const openNotice = async () => (await pages(local + "/issues?state=open&creator=" + encodeURIComponent(identity)))
+    .find((issue) => !issue.pull_request && issue.title === title);
+  // An issue whose text was not finished does not count, so the next run finishes it.
+  const isOffered = async () => {
+    const text = String((await openNotice().catch((error) => { if (noIssues(error)) return null; throw error; }))?.body ?? "");
+    return text.includes("[open its pull request](") && text.includes(newest);
   };
   const offerInIssue = async (base, body) => {
-    const notice = await openNotice() ?? await api(local + "/issues", "POST", {title, body}).catch((error) => {
-      if (![403, 404, 410].includes(error.status)) throw error;
+    const notice = await openNotice().then((found) => found ?? api(local + "/issues", "POST", {title, body})).catch((error) => {
+      if (!noIssues(error)) throw error;
       fail(`GitHub lets this workflow open neither a pull request nor an issue. The change is on the branch ${branch}: open its pull request by hand, or give the workflow "issues: write".`);
     });
     const open = `https://github.com/${repository}/compare/${encodeURIComponent(base)}...${branch}?` +
@@ -151,7 +152,7 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
     }
     if (!prs.length) {
       // An issue that already offers this very change waits for a person; say it once, not every week.
-      if ((await pinAt(head, newest)).old === newest && await openNotice()) return {status:"offered"};
+      if ((await pinAt(head, newest)).old === newest && await isOffered()) return {status:"offered"};
       // Otherwise the branch is left over from an earlier pull request: start again from the default branch.
       head = baseHead;
     }
@@ -198,18 +199,21 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
       fail("Signed branch commit failed; branch may have changed, no overwrite attempted");
     }
   }
+  let refused = false;
   if (prs.length) await api(local + "/pulls/" + prs[0].number, "PATCH", {title, body});
   else {
     try { await api(local + "/pulls", "POST", {title, body, head:branch, base}); }
     catch (error) {
       if (error.status !== 403 || !/not permitted to create/.test(error.said ?? "")) throw error;
-      await offerInIssue(base, body);
+      refused = true;
     }
   }
   for (const workflow of dispatch) {
     try { await api(local + "/actions/workflows/" + encodeURIComponent(workflow) + "/dispatches", "POST", {ref:branch}); }
     catch { fail("Failed to dispatch workflow: " + workflow); }
   }
+  // Last, because a finished issue tells later runs that everything before it is done.
+  if (refused) await offerInIssue(base, body);
   return {status:"updated"};
 }
 
