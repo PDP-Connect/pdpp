@@ -281,20 +281,30 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
-  it("reads a retention in the words the kit declares, and nothing from words it does not declare or a sentence that denies it", async () => {
+  it("reads a retention in the words the kit declares, and nothing from words it does not declare or a sentence that says more", async () => {
     const live = await product();
     try {
       const retentionWords = { delete: ["erases its data after"], anonymize: ["strips names after"] };
       const read = async (text: string, extra: object = {}, declared: object = { retentionWords }) => {
-        const { journey } = journeyOn(live.origin, PAGE, { retention: { found: true, text }, ...extra });
+        const { journey } = journeyOn(live.origin, PAGE, { requesterLabel: { found: true, text: "Reader" }, retention: { found: true, text }, ...extra });
         const run = kitRun(live.origin);
-        Object.assign(run.parameters, declared);
+        Object.assign(run.parameters, { requesterWords: ["this app"], ...declared });
         const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run });
         return (await family.review?.(`${live.origin}/review/s-1`))?.shown;
       };
-      const promise = "Notes.app erases its data after 30 days. Nobody checks this.";
+      const promise = "This app erases its data after 30 days. Nobody checks this.";
       assert.deepEqual((await read(promise))?.retention, { max_duration: "P30D", on_expiry: "delete" });
       assert.deepEqual((await read("Reader strips names after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
+      // The client's own name may hold any character; a sentence with no name in front is read too.
+      for (const name of ["Notes.app", "Reader, Inc. (beta)"]) {
+        assert.deepEqual((await read(`${name} erases its data after 30 days.`, { requesterLabel: { found: true, text: name } }))?.retention, { max_duration: "P30D", on_expiry: "delete" }, name);
+      }
+      for (const text of ["Erases its data after 30 days", "Reader erases its data after 30 days.Nobody checks this."]) {
+        assert.deepEqual((await read(text))?.retention, { max_duration: "P30D", on_expiry: "delete" }, text);
+      }
+      for (const text of ["When you close your account, Reader erases its data after 30 days.", "Unless you keep your account, this app erases its data after 30 days.", "Reader keeps everything; a test copy erases its data after 30 days.", "It is not true that Reader erases its data after 30 days.", "Nobody at Reader erases its data after 30 days.", "Another app erases its data after 30 days."]) {
+        assert.equal((await read(text))?.retention, undefined, text);
+      }
       for (const text of ["Reader never erases its data after 30 days.", "Reader does not say. Others erases its data after 30 days.", "Reader erases its data after 30 days without a request."]) {
         assert.equal((await read(text))?.retention, undefined, text);
       }

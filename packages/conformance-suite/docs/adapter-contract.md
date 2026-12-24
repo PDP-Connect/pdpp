@@ -1256,10 +1256,11 @@ The owner's confirmation of a deletion says what the client must do, and that th
 
 The `retention` capture of the `show` task holds the words that tell the owner how long the app keeps its copy. The suite knows
 "Deleted after 30 days" and "Anonymized after 30 days". If your page says it another way, give the words that stand right before
-the duration in `retentionWords` (for example `{"delete": ["erases its data after"]}`). Only the first sentence counts, up to
-its full stop, and it must end with the duration. It may add "or sooner" or "or earlier", alone or with "if you ask" and no
-other condition ("after 30 days, or sooner if you ask"), which leaves the longest time as it is. Any other ending states no limit the suite can read, and neither do "never",
-"not" or "no longer" right before your words. Such a page is judged as one that shows no limit.
+the duration in `retentionWords` (for example `{"delete": ["erases its data after"]}`). Only the first sentence counts. It
+starts with your words, or with the client's name first: the one the `requesterLabel` capture shows, or one of your
+`requesterWords`. It ends with the duration, and may add "or sooner" or "or earlier", alone or with "if you ask" ("Reader erases
+its data after 30 days, or sooner if you ask."), which leaves the longest time as it is. A sentence with any other words could
+set a condition or deny the limit, so the suite does not read it, and the page is judged as one that shows no limit.
 
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
 what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`

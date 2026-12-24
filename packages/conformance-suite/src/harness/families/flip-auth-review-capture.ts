@@ -79,30 +79,32 @@ const DURATION = String.raw`(P\d+[YMD]|\d+ (?:days?|months?|years?))`;
  * What may follow the duration: the end of the text or sentence, or "or sooner" / "or earlier", alone or with "if you ask",
  * which leaves the longest time as it is. The list is closed: other words after it could lengthen or cancel the limit.
  */
-const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if you ask)?)?(?=\.(?:\s|$)|$)`;
+const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if you ask)?)?(?=\.(?!\d)|$)`;
 
-/** The duration a sentence gives right after one of the declared words; a denial right in front of the words states nothing. */
-function durationAfter(words: string, declared: readonly string[] = []): string | undefined {
-  for (const entry of declared) {
-    const phrase = entry.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-    if (phrase === "") continue;
-    // Only the first sentence counts. A full stop inside a name ("Notes.app") does not end it.
-    const sentence = new RegExp(String.raw`^(?:(?:[^.]|\.(?=\S))*(?<!\b(?:never|not|no longer))\s)?${phrase} ${DURATION}${LIMIT_ENDS}`, "iu");
-    const found = sentence.exec(words.trim())?.[1];
-    if (found) return found;
-  }
-  return undefined;
+const literally = (words: string): string => words.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+
+/**
+ * The duration the first sentence gives right after one of the declared words. Only a name for the client may stand in
+ * front of them: any other words could set a condition ("When you close your account, …") or deny the limit.
+ */
+function durationAfter(words: string, declared: readonly string[] = [], names: readonly string[] = []): string | undefined {
+  const either = (list: readonly string[]): string => list.map(literally).filter(Boolean).join("|");
+  const phrases = either(declared);
+  if (phrases === "") return undefined;
+  const named = either(names);
+  const subject = named === "" ? "" : `(?:(?:${named}) )?`;
+  return new RegExp(`^${subject}(?:${phrases}) ${DURATION}${LIMIT_ENDS}`, "iu").exec(words.trim())?.[1];
 }
 
 /**
  * The retention limit a page's wording states. The suite knows "Deleted after" and "Anonymized after"; a page with other
- * words gives the ones that stand before the duration in the kit's `retentionWords`.
+ * words gives the ones that stand before the duration in the kit's `retentionWords`. `names` are the page's names for the client.
  */
-function retentionOf(words: string | undefined, declared?: RetentionWords): SelectionReviewTerms["retention"] {
+function retentionOf(words: string | undefined, declared?: RetentionWords, names?: readonly string[]): SelectionReviewTerms["retention"] {
   // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
   const match = new RegExp(`^(Deleted|Anonymized) after ${DURATION}`, "iu").exec(words ?? "");
-  const deleted = durationAfter(words ?? "", declared?.delete);
-  const anonymized = durationAfter(words ?? "", declared?.anonymize);
+  const deleted = durationAfter(words ?? "", declared?.delete, names);
+  const anonymized = durationAfter(words ?? "", declared?.anonymize, names);
   // Words that fit both outcomes state neither.
   const said = match?.[2] ?? (deleted !== undefined && anonymized !== undefined ? undefined : (deleted ?? anonymized));
   if (said === undefined) return undefined;
@@ -330,8 +332,8 @@ export async function readOpenReview(
           expiry && typeof artifact?.expiresAt === "string"
           ? artifact.expiresAt
           : undefined;
-  const retention = retentionOf(get("retention"), run.parameters.retentionWords);
   const requesterLabel = get("requesterLabel") ?? inSentence("requesterLabel");
+  const retention = retentionOf(get("retention"), run.parameters.retentionWords, [requesterLabel ?? "", ...(run.parameters.requesterWords ?? [])]);
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
   // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
   // badge shows none (null); a page that was not read leaves it unread.
