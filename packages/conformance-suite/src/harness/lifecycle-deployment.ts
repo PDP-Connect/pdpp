@@ -686,6 +686,11 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * declared the case ends Not run naming this input. Never read from the durability statement's prose.
    */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /**
+   * The product's own statement that it keeps one store and runs no replica of it. With an empty list of detected paths,
+   * no rule about a replica or about history the AS knows it lacks can bind it. Never inferred from the empty list.
+   */
+  readonly singleStoreNoReplica?: { readonly source: string };
   /** Present when the run moves the product's own clock forward (the launcher's clock verb): the control a case names on its verdict. */
   readonly movableClock?: { readonly control: string };
   /**

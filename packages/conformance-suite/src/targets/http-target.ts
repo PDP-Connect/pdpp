@@ -720,6 +720,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       metadataUrl,
       ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
+      ...(kit.parameters.singleStoreNoReplica && { singleStoreNoReplica: kit.parameters.singleStoreNoReplica }),
       ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       ...healthAndBuild(kit),

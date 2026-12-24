@@ -1475,13 +1475,14 @@ const RECORDED_OR_LATER: ReadonlySet<string> = new Set(["recorded", "sent", "rec
 
 /**
  * Core 1814: a lost history the deployment does not declare detected is a limitation of it, not a failure. A kit that can
- * lose and give back the history takes the case whatever it declares. One that cannot, and declares the path undetected,
- * leaves the case at that declaration.
+ * lose and give back the history takes the case whatever it declares. One that cannot leaves the case at its declaration
+ * only when it declares the path undetected and also one store and no replica: a server with a single store that detects
+ * no restore has no state in which it runs but knows its history is unavailable. Without that the case stays undecided.
  */
 const undetectedHistoryLoss = (fixture: LifecycleFixture, deployment: LifecycleDeployment): CaseVerdict | undefined =>
   fixture.loseHistory && fixture.restoreAuthoritativeHistory
     ? undefined
-    : deployment.detectedRestorePaths && restorePathGate(deployment, "history-loss");
+    : deployment.singleStoreNoReplica && deployment.detectedRestorePaths && restorePathGate(deployment, "history-loss");
 
 /**
  * Core 1739: "When the AS cannot compute an answer from ordered state, it returns HTTP 503 `temporarily_unavailable` with
@@ -1531,11 +1532,15 @@ const historyLoss = disruptiveCase(lifecycleCase(
     }
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
-      return lifecycleControlGap(
+      const gap = lifecycleControlGap(
         fixture,
         ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "exchangeRefresh", "introspect"],
         "No history loss, authoritative recovery, and enforcement probes."
       );
+      // A server that declares the loss undetected owes the answer it cannot compute all the same (Core 1739).
+      return deployment.detectedRestorePaths?.includes("history-loss") === false
+        ? ({ ...gap, byRecord: { "7-1739-3": await unreadableHistoryAnswer(fixture, query) } } as CaseVerdict)
+        : gap;
     }
     const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({ refresh: true });

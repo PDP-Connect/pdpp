@@ -52,6 +52,8 @@ export interface RunLifecycleOptions {
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** The kit's statement that the product keeps one store and runs no replica of it. */
+  readonly singleStoreNoReplica?: LifecycleDeployment["singleStoreNoReplica"];
   /** Independently supplied readings, still bound to the captured text at judgment. */
   readonly proseReadings?: LifecycleDeployment["proseReadings"];
   /** Features the product declares it does not offer, each with its own statement. */
@@ -155,6 +157,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
   const { channel } = options;
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+    ...(options.singleStoreNoReplica && { singleStoreNoReplica: options.singleStoreNoReplica }),
     ...(options.proseReadings && { proseReadings: options.proseReadings }),
     ...(options.declaredBuild && { declaredBuild: options.declaredBuild }),
     ...(options.absentCapabilities && {

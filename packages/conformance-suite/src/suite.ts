@@ -488,7 +488,8 @@ export async function assessFamiliesObserved(
   const declarations = withUndetectedRestoreDeclaration(
     CORE_RECORDS,
     adapter.declarations,
-    adapter.lifecycleDeployment?.detectedRestorePaths
+    adapter.lifecycleDeployment?.detectedRestorePaths,
+    adapter.lifecycleDeployment?.singleStoreNoReplica
   );
   const effectiveDeclarations = decidedMultiCondition
     ? declarations

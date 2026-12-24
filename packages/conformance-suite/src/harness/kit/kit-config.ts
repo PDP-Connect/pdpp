@@ -303,6 +303,8 @@ export interface KitParameters {
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
+  /** The product's own statement that it keeps one store and runs no replica; see `adapter-parameters-3` `singleStoreNoReplica`. */
+  readonly singleStoreNoReplica?: { readonly source: string };
   /**
    * The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the entry points the
    * deployment supports and, for each, the variants the record says were exercised, its timing method and its limits. The

@@ -588,6 +588,20 @@
         ]
       }
     },
+    "singleStoreNoReplica": {
+      "description": "The product's own statement that it keeps one store and runs no replica of it. With `detectedRestorePaths: []`, such a server has no state in which it runs but knows its history is unavailable, so the rules about a replica or about unavailable history (Core 1820, 1826) are not applicable. Without it those rules stay undecided. `source` cites where the product says so.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "persistedGrantVersions": {
       "description": "The grant-document versions the product's authorization reader supports, as the product publishes them. The persisted-reader cases (AS-21) damage the stored record of one of two grants (a version outside this list, no client binding, no required-fields list) and judge what the reader decides for each.",
       "type": "array",

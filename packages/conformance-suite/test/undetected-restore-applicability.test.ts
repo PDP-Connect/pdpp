@@ -9,7 +9,10 @@ import { needsDeclaredRestorePath, withUndetectedRestoreDeclaration } from "../s
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
 
-const added = () => withUndetectedRestoreDeclaration(CORE_RECORDS, undefined, [])?.inapplicable ?? [];
+const SINGLE_STORE = { source: "The product keeps one store and runs no replica of it." };
+const added = () => withUndetectedRestoreDeclaration(CORE_RECORDS, undefined, [], SINGLE_STORE)?.inapplicable ?? [];
+/** The rules about a replica or about history the server knows it lacks: an empty list of paths says nothing of either. */
+const REPLICA_OR_UNAVAILABLE = ["7.23-10", "7-1820-4", "7.23-22", "7-1826-2", "AS-44g", "D1-1"];
 
 it("an empty list makes each rule about a detected restore not applicable, on that rule's own condition", () => {
   const ids = added().map(({ recordId }) => recordId);
@@ -20,6 +23,23 @@ it("an empty list makes each rule about a detected restore not applicable, on th
     const record = CORE_RECORDS.find(({ id }) => id === item.recordId);
     assert.ok(record && inapplicabilityProblem(record, item) === undefined, item.recordId);
   }
+});
+
+it("without the kit's one-store declaration the replica and unavailable-history rules stay undecided", () => {
+  const ids = new Set(withUndetectedRestoreDeclaration(CORE_RECORDS, undefined, [])?.inapplicable?.map(({ recordId }) => recordId));
+  for (const id of REPLICA_OR_UNAVAILABLE) assert.ok(!ids.has(id), id);
+  assert.ok(ids.has("7.23-5"));
+  const declared = added();
+  for (const id of REPLICA_OR_UNAVAILABLE) {
+    const found = declared.find(({ recordId }) => recordId === id);
+    assert.match(JSON.stringify(found), /singleStoreNoReplica/u, id);
+  }
+});
+
+it("the one-store declaration alone, with a declared path, changes nothing", () => {
+  const mine = { inapplicable: [] };
+  assert.equal(withUndetectedRestoreDeclaration(CORE_RECORDS, mine, ["database-only"], SINGLE_STORE), mine);
+  assert.equal(withUndetectedRestoreDeclaration(CORE_RECORDS, mine, undefined, SINGLE_STORE), mine);
 });
 
 it("rules that hold without a detected restore stay: disclosure, order, unavailable history of one grant, id reuse", () => {
