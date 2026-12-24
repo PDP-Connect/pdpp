@@ -68,6 +68,8 @@ export interface StandIn {
     blobServed?: string;
     /** A client's blob read is answered with a redirect to a signed URL, not the bytes. */
     redirectsClientBlobs?: boolean;
+    /** A listed record's `blob_ref` carries the `fetch_url` for its file, as Core requires of a resource server. */
+    linksBlobs?: boolean;
     /** What the product serves for one blob only, by the key its upload was bound to. */
     blobServedFor?: { readonly key: string; readonly bytes: string };
     /** The discovery document names an authorization endpoint on another origin. */
@@ -395,6 +397,12 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
           ? json(response, 200, { id, data: row.data, object: "record", ...(!state.flags.detailOmitsInstance && { instance_id: row.handle }) })
           : json(response, 404, {});
       }
+      const linked = (data: Record<string, unknown>, handle: string) => {
+        const ref = data.blob_ref as { blob_id?: unknown } | undefined;
+        return typeof ref?.blob_id === "string"
+          ? { ...data, blob_ref: { ...ref, fetch_url: `/v1/blobs/${ref.blob_id}?instance_id=${encodeURIComponent(handle)}` } }
+          : data;
+      };
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
         // A credential minted for one connection reads that connection's records.
         const scoped = String(request.headers.authorization ?? "").startsWith("Bearer scoped:") ? String(request.headers.authorization).slice("Bearer scoped:".length) : null;
@@ -408,7 +416,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         const named = scoped;
         const data = rowsOf(stream)
           .filter((row) => named === null || state.flags.listIgnoresInstance || row.handle === named)
-          .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle, ...(state.flags.servesEvidence && { evidence: { profile: "p" } }) }));
+          .map((row) => ({ id: row.id.split("\u0000")[1], data: state.flags.linksBlobs ? linked(row.data, row.handle) : row.data, instance_id: row.handle, ...(state.flags.servesEvidence && { evidence: { profile: "p" } }) }));
         return json(response, 200, { object: "list", data: state.flags.duplicateRows ? [...data, ...data] : data, has_more: false });
       }
       if (path === "/signin") {

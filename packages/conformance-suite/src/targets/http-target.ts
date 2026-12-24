@@ -49,7 +49,7 @@ import { publishedFailure } from "../harness/published-failure.ts";
 import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
-import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
+import { type InProcessResponse, type PdppResponse, request, resolveResponseLink } from "../harness/http.ts";
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
@@ -262,6 +262,15 @@ function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: rea
 export function needsConfidentialRestart(parameters: { readonly configurations?: { readonly builds: readonly string[] } | undefined }): boolean {
   return parameters.configurations === undefined || parameters.configurations.builds.includes("confidentialClient");
 }
+
+/** The `fetch_url` the resource server put on one file's `blob_ref`, as the grant's token lists the stream (Core: get a blob). */
+async function recordFileLink(queryBase: string, stream: string, token: string, blobId: string): Promise<string | undefined> {
+  const list = await request(queryBase, `${new URL(queryBase).pathname.replace(/\/$/u, "")}/streams/${encodeURIComponent(stream)}/records`, { token, query: { limit: "100" } });
+  const rows = (list.json as { data?: readonly { data?: { blob_ref?: { blob_id?: unknown; fetch_url?: unknown } } }[] } | undefined)?.data;
+  const link = list.status === 200 ? rows?.map((row) => row.data?.blob_ref).find((ref) => ref?.blob_id === blobId)?.fetch_url : undefined;
+  return typeof link === "string" ? resolveResponseLink(list, link) : undefined;
+}
+
 
 export class HttpTargetAdapter implements TargetAdapter {
   private readonly seededDeclarationIdentity = {};
@@ -1214,12 +1223,13 @@ export class HttpTargetAdapter implements TargetAdapter {
             stream: { name: stream.name, fields: stream.fields },
           }), checkedDiscoveryTopology: extra })
       : () => ({ checkedDiscoveryTopology: extra });
-    // The signed-redirect probe fetches the seeded file through the grant, so it needs the grant's record to reference one.
+    // The signed-redirect probe fetches the seeded file as an app does: by the link the grant's record read carries.
     const file = fixture.blobs.find(({ instanceId }) => instanceId === fixture.cast.instances.first);
+    const fileLink = file && grant && stream ? await recordFileLink(options.queryBase, stream.name, grant.token, file.id) : undefined;
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(clientGrantStop && { clientGrantStop }),
-      ...(file && { blob: { mediaType: file.contentType, url: `${options.queryBase}/blobs/${encodeURIComponent(file.id)}` } }),
+      ...(file && fileLink && { blob: { mediaType: file.contentType, url: fileLink } }),
       ...(grant && { grant }),
       ...(ownerRead && { ownerToken: ownerRead }),
       procedures,
