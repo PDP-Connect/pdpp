@@ -48,7 +48,7 @@ import {
   endsWithWindow,
   windowClosed,
 } from "./lifecycle-case.ts";
-import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedByAssessment, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 import {
   beforeEnding,
@@ -1550,7 +1550,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
     // and the moment history is back.
-    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lossAt = clock.real ? productNow(fixture) : clock.T0 + 2 * clock.HOUR;
     const lost = await loseNewestHistory(fixture, adapter, deployment);
     if ("stopped" in lost) {
       return lost.stopped;
@@ -1598,7 +1598,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
       }
       let restoredAt = lossAt + 2 * HOUR;
       if (clock.real) {
-        await advance(fixture, clock, Date.now() + clock.HOUR);
+        await advance(fixture, clock, productNow(fixture) + clock.HOUR);
       } else {
         await fixture.advanceTo(restoredAt);
       }
@@ -1609,7 +1609,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
       }
       const { after } = recovered;
       if (clock.real) {
-        restoredAt = Date.now();
+        restoredAt = productNow(fixture);
       }
       const endedAt = time(after.ended_at);
       if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
@@ -1666,7 +1666,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
       return notRun(reason.fixture("live-grant-before-history-loss", "No live grant or working pre-loss assessment."));
     }
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
-    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lossAt = clock.real ? productNow(fixture) : clock.T0 + 2 * clock.HOUR;
     const lost = await loseNewestHistory(fixture, adapter, deployment);
     if ("stopped" in lost) {
       return lost.stopped;
@@ -1690,7 +1690,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
     const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
     let restoredAt = lossAt + 2 * HOUR;
     if (clock.real) {
-      await advance(fixture, clock, Date.now() + clock.HOUR);
+      await advance(fixture, clock, productNow(fixture) + clock.HOUR);
     } else {
       await fixture.advanceTo(restoredAt);
     }
@@ -1701,7 +1701,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
     }
     const { after } = recovered;
     if (clock.real) {
-      restoredAt = Date.now();
+      restoredAt = productNow(fixture);
     }
     const endedAt = time(after.ended_at);
     const applied = endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt);
@@ -2322,12 +2322,11 @@ const distinctWithdrawal = lifecycleCase(
     }
     const ids = [continuous.grantId, single.grantId];
     // The consumed grant's window was waited out by moving the product's clock: the ending is stamped on that clock.
-    const productNow = () => fixture.now?.() ?? Date.now();
-    const sentAt = productNow();
+    const sentAt = productNow(fixture);
     const ending = await decidingRun(() =>
       fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" })
     );
-    const receivedAt = productNow();
+    const receivedAt = productNow(fixture);
     const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
     if (!ending.acknowledged) {
       return fail(failure);

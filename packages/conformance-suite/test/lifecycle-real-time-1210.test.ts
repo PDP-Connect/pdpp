@@ -34,21 +34,22 @@ const find = (suffix: string): ConformanceCase => {
 };
 
 /** The stand-in behind the kit's refusal: an instant before the fixture opened is a control stop, a later one a real wait. */
-const realClockTarget = (now?: () => number): TargetAdapter => {
+const realClockTarget = (aheadMs = 0): TargetAdapter => {
   let openedAt = 0;
   return lifecycleTarget((fixture: LifecycleFixture) => {
     openedAt = Date.now();
     // A kit on the real clock has no earlier time; the stand-in follows the wall clock from here, as the product does.
     void fixture.advanceTo(openedAt);
     return {
-      ...(now && { now }),
+      now: () => Date.now() + aheadMs,
       // The stand-in answers its owner review in process; a deployed product's goes through the recording fetch.
       ...recordedOwnerReview(fixture),
       advanceTo: async (at) => {
         if (at < openedAt) {
           throw stop.control("lifecycleDeployment.open.advanceTo", "The product runs on its real clock.");
         }
-        await fixture.advanceTo(at);
+        // An instant the product's clock has passed already needs no wait; the stand-in itself runs on the wall clock.
+        await fixture.advanceTo(Math.max(at - aheadMs, Date.now()));
       },
     };
   });
@@ -108,12 +109,18 @@ const productClockAhead = async (_request: { url: string }, forward: () => Promi
   const moved = text.replace(/"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/gu, (_all, at: string) =>
     JSON.stringify(new Date(Date.parse(at) + AHEAD_MS).toISOString())
   );
-  return new Response(moved, { status: real.status, headers: { "content-type": real.headers.get("content-type") ?? "application/json" } });
+  const headers = new Headers(real.headers);
+  headers.delete("content-length");
+  return new Response(moved, { status: real.status, headers });
 };
 
-for (const suffix of ["assessment-computation-uses-latest-acknowledged-event", "pending-lifecycle-write-rechecks-ordered-authority"]) {
+for (const suffix of [
+  "assessment-computation-uses-latest-acknowledged-event",
+  "pending-lifecycle-write-rechecks-ordered-authority",
+  "D4-history-loss-pends-owner-action-and-fails-closed",
+]) {
   it(`${suffix} judges the product's times by the product's clock when the run has moved it`, async () => {
-    const target = realClockTarget(() => Date.now() + AHEAD_MS);
+    const target = realClockTarget(AHEAD_MS);
     const result = await runWithWireEdit(find(suffix), target, productClockAhead);
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
