@@ -118,7 +118,9 @@ function durationFact(
   if (stated.length === 1 && !stated.includes(expected) && noted.some(([, text]) => WRONG_WINDOW.test(text))) {
     return false;
   }
-  return structured === undefined ? values.includes(expected) || undefined : structured === expected;
+  // The duty's own period decides when it has one; a period elsewhere in the section is the other duty's.
+  const period = stated.length > 0 ? stated : values;
+  return structured === undefined ? period.includes(expected) || undefined : structured === expected;
 }
 
 function offTrack(facts: StructuredOwnerDeleteNotice | null | undefined, grantId: string): boolean {

@@ -543,7 +543,7 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
       return notRun(
         reason.fixture(
           "independently-witnessed-interrupted-write",
-          "No independent witness of the interrupted write after the first grant's recorded result."
+          "No independent witness that the write for the second grant was interrupted, with or without a result for the first."
         )
       );
     }

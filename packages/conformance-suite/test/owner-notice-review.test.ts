@@ -116,3 +116,21 @@ test("a period belongs to the duty whose words hold it, also when one sentence s
   assert.equal(await outcome("Within 5 days the app must stop using the data, and delete it as soon as it can."), "fail");
   assert.equal(await outcome("The app must stop using the data as soon as it can and delete it within 60 days."), "fail");
 });
+
+test("a notice that states every other duty still needs the stop-use period in the words about stopping", async () => {
+  const notice = (stop: string) => ({
+    statements: [
+      "The request covers all data the app received, derivatives, training examples, and copies, also in backups.",
+      "Learned parameters, data that is non-identifiable, copies independently acquired, and copies kept under legal obligations may remain.",
+      `The app must stop using the data as soon as practicable, ${stop}, counted from the effective time, and at once if that has passed.`,
+      "It must delete the data 30 days after first authenticated receipt, or at the retention limit, whichever comes first.",
+      "The app learns of the request only when your server answers. It tries daily while it runs, an attempt does not count as receipt, and there is no maximum delay.",
+      "If your server never answers again, the app may keep the data for its approved purpose until the retention limit, or indefinitely if there is none.",
+      "Support replies in 48 hours.",
+      "These are duties of conforming clients, not proof of remote erasure.",
+    ],
+  });
+  assert.equal((await deleteNoticeReviewed(notice("in 48 hours"), "grant-1")).outcome, "pass");
+  // Protected risk: a 48-hour period for something else must not stand in for the period to stop.
+  assert.equal((await deleteNoticeReviewed(notice("in 5 days"), "grant-1")).outcome, "not-run");
+});
