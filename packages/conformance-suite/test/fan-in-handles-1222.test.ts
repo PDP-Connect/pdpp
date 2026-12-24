@@ -7,7 +7,11 @@ const granted = (...rows: [string, string[]][]) => ({ issuedGrant: { streams: ro
 const ONE = { "owner-1": "app-1", "owner-2": "app-2", "owner-3": "app-3" } as Record<string, string>;
 const learner = (answers: Record<string, string | undefined> = ONE) => {
   const asked: string[] = [];
-  return { asked, learn: (_: unknown, instance: string) => (asked.push(instance), Promise.resolve(answers[instance])) };
+  const learn = (_: unknown, instance: string) => {
+    asked.push(instance);
+    return Promise.resolve(answers[instance]);
+  };
+  return { asked, learn };
 };
 
 test("a grant of two instances in the product's own order is read by handle, not by position", async () => {

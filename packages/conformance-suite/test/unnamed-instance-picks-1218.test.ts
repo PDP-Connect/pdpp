@@ -27,6 +27,7 @@ describe("unnamedInstancePicks", () => {
   });
   // The page offers the product's own connection ids; the rows it serves carry another handle for the same connection.
   it("asks the page for the kit's own name of the connection, and keeps the served handle for the grant's rows", () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit writes these placeholders literally; the run fills them in.
     const named = runWith({ connectionAliases: { [sourceId]: { first: "${FIRST}", second: "${SECOND}" } } }, { FIRST: "cin_1", SECOND: "cin_2" });
     const picks = unnamedInstancePicks(named, [{ name: "a", instanceIds: [] }], { storedInstances: ["i1", "i2"], cast, sourceId });
     assert.deepEqual(picks, [{ stream: "a", instance: "i1", named: "cin_1" }]);
