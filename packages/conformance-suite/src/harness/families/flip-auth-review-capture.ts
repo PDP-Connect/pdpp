@@ -75,16 +75,16 @@ export function displayedAccessModeOf(
 
 const DURATION = String.raw`(P\d+[YMD]|\d+ (?:days?|months?|years?))`;
 
-/**
- * The duration a sentence gives right after one of the declared words; a denial right in front of the words states nothing.
- * `end` is what must follow the duration: the end of the sentence, or nothing in particular.
- */
-function durationAfter(words: string, declared: readonly string[] = [], end = String.raw`(?=\.|$)`): string | undefined {
+/** What may follow the duration: the end of the sentence, or "or sooner" / "or earlier", which leaves the longest time as it is. */
+const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if [^.,;]*)?)?(?=\.|$)`;
+
+/** The duration a sentence gives right after one of the declared words; a denial right in front of the words states nothing. */
+function durationAfter(words: string, declared: readonly string[] = []): string | undefined {
   for (const entry of declared) {
     const phrase = entry.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
     if (phrase === "") continue;
     // Only the first sentence counts. A full stop inside a name ("Notes.app") does not end it.
-    const sentence = new RegExp(String.raw`^(?:(?:[^.]|\.(?=\S))*(?<!\b(?:never|not|no longer))\s)?${phrase} ${DURATION}${end}`, "iu");
+    const sentence = new RegExp(String.raw`^(?:(?:[^.]|\.(?=\S))*(?<!\b(?:never|not|no longer))\s)?${phrase} ${DURATION}${LIMIT_ENDS}`, "iu");
     const found = sentence.exec(words.trim())?.[1];
     if (found) return found;
   }
@@ -455,7 +455,6 @@ export async function readOpenReview(
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
     shown: reviewTermsOf({ ...terms, accessMode }),
     ...(displayedAccessMode && { displayedAccessMode }),
-    ...(retentionGoesOn(get("retention"), run.parameters.retentionWords) && { retentionUnread: true as const }),
     ...(requesterLinks && { requesterLinks }),
     ...(assetTrace && { assetTrace }),
     ...(categoryTexts && { categoryTexts }),
@@ -476,15 +475,6 @@ export async function readOpenReview(
 /** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
 export const refusesChoice = ({ reply }: RouteReply): boolean =>
   reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
-
-/**
- * True when declared words give a duration and the sentence then goes on ("after 30 days, or sooner if you ask"). What the
- * rest does to the limit is for a person, so the limit is not read, and the page is not said to show another one.
- */
-function retentionGoesOn(words: string | undefined, declared?: RetentionWords): boolean {
-  return retentionOf(words, declared) === undefined &&
-    [declared?.delete, declared?.anonymize].some((list) => durationAfter(words ?? "", list, "") !== undefined);
-}
 
 /** An issued grant ID is read only from a successful Core token response. */
 export function grantOfToken(status: number, body: unknown): Record<string, unknown> | undefined {

@@ -401,7 +401,6 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       revision: digest ?? "",
       shown: read?.shown ?? null,
       ...(read?.displayedAccessMode && { displayedAccessMode: read.displayedAccessMode }),
-      ...(read?.retentionUnread && { retentionUnread: true as const }),
       ...(read?.requesterLinks && { requesterLinks: read.requesterLinks }),
       ...(read?.assetTrace && { assetTrace: read.assetTrace }),
       ...(statements !== undefined && { disclosureStatements: statements }),

@@ -59,8 +59,6 @@ export interface AuthorizationReview {
     readonly language: string | null;
     readonly mode: AuthorizationReviewTerms["accessMode"] | null;
   };
-  /** True when the page states a retention duration in a sentence that goes on after it, so the limit was not read. */
-  readonly retentionUnread?: true;
   /**
    * Entries other than the one that opened this review that refused the same client request, as the product answered them
    * (for example an owner page's own request-push route). Absent when none refused. Each is judged apart from the entry the

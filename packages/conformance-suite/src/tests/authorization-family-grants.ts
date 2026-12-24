@@ -5243,9 +5243,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         reason: reason.fixture("reviewed-and-retained-terms", absent),
       });
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
-      const UNREAD_RETENTION = "The retention limit the final owner review shows: its sentence goes on after the duration";
-      const retentionUnread = control.review.retentionUnread === true;
-      const changed = !grantTerms || (shown !== null && !(purposeOf(shown) && (retentionUnread || retentionOf(shown))));
+      const changed = !grantTerms || (shown !== null && !(purposeOf(shown) && retentionOf(shown)));
       // Core 2547 (AS 31): the consent evidence retains the identity and version of the terms the purpose and retention
       // resolved from. The owner's read of the grant's consent record is the product's route for it.
       const retained = await control.review.retained();
@@ -5259,8 +5257,6 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       } else if (shown === null) {
         termsPreserved = missing(FINAL_REVIEW);
-      } else if (retentionUnread) {
-        termsPreserved = missing(UNREAD_RETENTION);
       } else if (retained === null) {
         termsPreserved = missing("The retained consent evidence for the approved request");
       } else {
@@ -5319,13 +5315,11 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The issued grant carries a purpose other than the requested one."
           ),
           // Retention is specified in this request, so the review must show it.
-          "6.16-11": retentionUnread
-            ? missing(UNREAD_RETENTION)
-            : finalReview(
-                retentionOf(shown),
-                "The final review shows the requested retention.",
-                "The final review omits or changes the requested retention."
-              ),
+          "6.16-11": finalReview(
+            retentionOf(shown),
+            "The final review shows the requested retention.",
+            "The final review omits or changes the requested retention."
+          ),
           "6.16-12": observed(
             requested,
             isDeepStrictEqual(control.grant.retention, requestTerms.retention),
