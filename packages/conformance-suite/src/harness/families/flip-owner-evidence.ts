@@ -147,17 +147,19 @@ export function ownerReceiptViewFromKit(run: KitRun): ((grantId: string) => Prom
   };
 }
 
-const DUTIES = /\b(?:(?:must|should|are to|is to) (?:stop using|delete)|these are (?:the )?duties)\b/iu;
+const DUTIES = /\b(?:must|should|are to|is to) (?:stop using|delete)\b/iu;
 const UNPROVEN = /\bnot proof (?:of )?(?:remote )?deletion\b/iu;
 
 /** The statements the owner is shown after choosing delete, read for the two things Core asks the confirmation to separate. */
 export function ownerErasureConfirmationFromKit(run: KitRun): ((grantId: string) => Promise<OwnerErasureConfirmation | null>) | undefined {
   if (!ownerRowsFromKit(run)) return undefined;
+  const declared = (run.parameters.clientDutyWords ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+  const statesDuty = (line: string): boolean => DUTIES.test(line) || declared.some((entry) => line.toLowerCase().includes(entry));
   return async (grantId) => {
     const row = await rowOf(run, grantId);
     const statements = Array.isArray(row?.statements) ? row.statements.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
     if (statements.length === 0) return null;
-    return { clientDutiesShown: statements.some((line) => DUTIES.test(line)), remoteDeletionUnproven: statements.some((line) => UNPROVEN.test(line)) };
+    return { clientDutiesShown: statements.some(statesDuty), remoteDeletionUnproven: statements.some((line) => UNPROVEN.test(line)) };
   };
 }
 

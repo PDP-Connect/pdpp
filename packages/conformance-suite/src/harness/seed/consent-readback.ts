@@ -31,17 +31,15 @@ export function displayValuesOf(value: unknown): DeclarationLabel[] | undefined 
   return rows.length === value.length ? rows : undefined;
 }
 
-/** The wording of earlier steps that a record keeps in a list of its own, beside the display values of the final review. */
-export function earlierDisplayOf(record: Readonly<Record<string, unknown>>): DeclarationLabel[] {
-  return displayValuesOf(record.earlier_display_values) ?? displayValuesOf(record.earlierDisplayValues) ?? [];
-}
-
-/** The display values a retained consent record (`grantConsent` reply body) recorded, wherever it states them. */
-export function retainedDisplayOf(body: unknown): DeclarationLabel[] | undefined {
+/**
+ * The display values a retained consent record (`grantConsent` reply body) recorded, wherever it states them. `earlier` is
+ * the wording of earlier steps, where the record keeps it in a list of its own (the route's `earlierDisplayValues` return).
+ */
+export function retainedDisplayOf(body: unknown, earlier?: unknown): DeclarationLabel[] | undefined {
   const record = plainObject(body);
   for (const holder of [record, plainObject(record.evidence)]) {
     const shown = displayValuesOf(holder.display_values) ?? displayValuesOf(holder.displayValues);
-    if (shown) return [...shown, ...earlierDisplayOf(holder)];
+    if (shown) return [...shown, ...(displayValuesOf(earlier) ?? [])];
   }
   return undefined;
 }
@@ -114,12 +112,12 @@ export async function retainedDisplayFromKit(
 ): Promise<DeclarationLabel[] | undefined> {
   const route = run.parameters.routes?.grantConsent;
   if (route === undefined || grantId === undefined) return undefined;
-  const { reply } = await callRoute(
+  const { reply, returned } = await callRoute(
     route,
     { ...baseValues(run), grantId, ...(sourceAlias !== undefined && { sourceAlias }) },
     routeContext(run, session)
   );
-  return reply.status === 200 ? retainedDisplayOf(reply.json) : undefined;
+  return reply.status === 200 ? retainedDisplayOf(reply.json, returned.earlierDisplayValues) : undefined;
 }
 
 /**

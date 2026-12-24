@@ -34,7 +34,7 @@ const LIST = {
       },
     },
     { grant_id: "grt_2", lifecycle: {} },
-    { grant_id: "grt_3", lifecycle: { erasure: { statements: ["Deletion requested.", "These are duties this app agreed to. They are not proof of deletion."] } } },
+    { grant_id: "grt_3", lifecycle: { erasure: { statements: ["Deletion requested.", "Reader has agreed to do this. It is not proof of deletion."] } } },
     { grant_id: "grt_4", lifecycle: { erasure: { statements: ["Deletion requested.", "The app deleted your data."] } } },
   ],
 };
@@ -123,7 +123,10 @@ describe("the owner's erasure instruction as the grant list declares it", () => 
     const p = await product();
     try {
       assert.deepEqual(await ownerErasureConfirmationFromKit(p.run)?.("grt_1"), { clientDutiesShown: true, remoteDeletionUnproven: true });
-      assert.deepEqual(await ownerErasureConfirmationFromKit(p.run)?.("grt_3"), { clientDutiesShown: true, remoteDeletionUnproven: true });
+      assert.deepEqual(await ownerErasureConfirmationFromKit(p.run)?.("grt_3"), { clientDutiesShown: false, remoteDeletionUnproven: true }, "words no kit declares");
+      const worded = { ...p.run, parameters: { ...p.run.parameters, clientDutyWords: ["has agreed to do this", " "] } };
+      assert.deepEqual(await ownerErasureConfirmationFromKit(worded)?.("grt_3"), { clientDutiesShown: true, remoteDeletionUnproven: true });
+      assert.deepEqual(await ownerErasureConfirmationFromKit(worded)?.("grt_4"), { clientDutiesShown: false, remoteDeletionUnproven: false });
       assert.deepEqual(await ownerErasureConfirmationFromKit(p.run)?.("grt_4"), { clientDutiesShown: false, remoteDeletionUnproven: false });
     } finally {
       await p.close();

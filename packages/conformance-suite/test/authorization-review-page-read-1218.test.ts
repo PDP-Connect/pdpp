@@ -285,18 +285,28 @@ describe("the owner's review read for a product that plays the decision on its p
     const live = await product();
     try {
       const retentionWords = { delete: ["erases its data after"], anonymize: ["strips names after"] };
+      let goesOn: boolean | undefined;
       const read = async (text: string, extra: object = {}, declared: object = { retentionWords }) => {
         const { journey } = journeyOn(live.origin, PAGE, { retention: { found: true, text }, ...extra });
         const run = kitRun(live.origin);
         Object.assign(run.parameters, declared);
         const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run });
-        return (await family.review?.(`${live.origin}/review/s-1`))?.shown;
+        const review = await family.review?.(`${live.origin}/review/s-1`);
+        goesOn = review?.retentionUnread;
+        return review?.shown;
       };
       const promise = "Notes.app erases its data after 30 days. Nobody checks this.";
       assert.deepEqual((await read(promise))?.retention, { max_duration: "P30D", on_expiry: "delete" });
       assert.deepEqual((await read("Reader strips names after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
       for (const text of ["Reader never erases its data after 30 days.", "Reader does not say. Others erases its data after 30 days.", "Reader erases its data after 30 days without a request."]) {
         assert.equal((await read(text))?.retention, undefined, text);
+      }
+      // A sentence that goes on after the duration is left unread; one that denies the limit, or says it plainly, is not.
+      await read("Reader erases its data after 30 days, or sooner if you ask.");
+      assert.equal(goesOn, true);
+      for (const text of [promise, "Reader never erases its data after 30 days, or so.", "Reader keeps it."]) {
+        await read(text);
+        assert.equal(goesOn, undefined, text);
       }
       assert.equal((await read(promise, {}, {}))?.retention, undefined, "words no kit declares");
       const both = { retentionWords: { delete: ["ends it after"], anonymize: ["ends it after"] } };

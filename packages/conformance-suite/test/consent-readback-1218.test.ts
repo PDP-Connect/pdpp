@@ -42,9 +42,10 @@ describe("consent readback helpers", () => {
   it("adds the wording of earlier steps that the record keeps in its own list", () => {
     const final = [{ id: "display.name", value: "Notebook", language: null }];
     const earlier = [{ id: "display.name", value: "Carnet", language: "fr" }];
-    const texts = (body: unknown) => retainedDisplayOf(body)?.map(({ text }) => text);
-    assert.deepEqual(texts({ evidence: { display_values: final, earlier_display_values: earlier } }), ["Notebook", "Carnet"]);
-    assert.deepEqual(texts({ evidence: { earlier_display_values: earlier } }), undefined);
+    const texts = (body: unknown, own?: unknown) => retainedDisplayOf(body, own)?.map(({ text }) => text);
+    assert.deepEqual(texts({ evidence: { display_values: final } }, earlier), ["Notebook", "Carnet"]);
+    assert.deepEqual(texts({ evidence: { display_values: final } }), ["Notebook"]);
+    assert.deepEqual(texts({ evidence: {} }, earlier), undefined);
   });
 
   it("core conditions: items, lines, observed absence, and unread are distinct", () => {

@@ -7,7 +7,7 @@ import { headerBuildOf, isBuildHeaderName, measureAnsweringBuild } from "../src/
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const OTHER = "a".repeat(40);
-const HEADER = "PDPP-Reference-Revision";
+const HEADER = "X-Example-Build";
 const declared = { commit: COMMIT, dirty: false };
 const fixture = (header: string | undefined, body: unknown = {}) =>
   (async () => new Response(JSON.stringify(body), {
@@ -37,7 +37,7 @@ test("invalid, missing, and combined build headers are absent", async () => {
   for (const value of [undefined, COMMIT.slice(0, 12), COMMIT + ", " + COMMIT]) {
     const result = (await measure(value)).comparison;
     assert.equal(result.kind, "absent");
-    if (result.kind === "absent") assert.match(result.why, /PDPP-Reference-Revision/);
+    if (result.kind === "absent") assert.match(result.why, /X-Example-Build/);
   }
 });
 

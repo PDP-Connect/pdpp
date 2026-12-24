@@ -172,13 +172,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   let lastReviewedSource: string | undefined;
   /** The source kind and declaration revision the product's last owner review named (the review route's `sourceKind`, `declarationVersion`). */
   let lastReviewedDeclaration: { readonly kind: string; readonly version?: string } | undefined;
-  const retainedRecord = async (grantId: string, source: string | undefined): Promise<Record<string, unknown> | null> => {
+  const readRetained = async (grantId: string, source: string | undefined): Promise<{ readonly record: Record<string, unknown>; readonly earlier: unknown } | null> => {
     const kit = parts.run;
     const route = kit?.parameters.routes?.grantConsent;
     if (kit === undefined || route === undefined) return null;
-    const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
-    return reply.status === 200 ? plainObject(reply.json) : null;
+    const { reply, returned } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
+    return reply.status === 200 ? { record: plainObject(reply.json), earlier: returned.earlierDisplayValues } : null;
   };
+  const retainedRecord = async (grantId: string, source: string | undefined) => (await readRetained(grantId, source))?.record ?? null;
   /** The grant an approval issued when the client never exchanged its code: the owner's grant listing holds the one whose retained record names this review's digest. */
   const grantOfReview = async (code: string | undefined, revision: string | undefined, source: string | undefined): Promise<string | undefined> => {
     const known = code === undefined ? undefined : grantByApprovalCode.get(code);
@@ -400,6 +401,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       revision: digest ?? "",
       shown: read?.shown ?? null,
       ...(read?.displayedAccessMode && { displayedAccessMode: read.displayedAccessMode }),
+      ...(read?.retentionUnread && { retentionUnread: true as const }),
       ...(read?.requesterLinks && { requesterLinks: read.requesterLinks }),
       ...(read?.assetTrace && { assetTrace: read.assetTrace }),
       ...(statements !== undefined && { disclosureStatements: statements }),
@@ -414,7 +416,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (kit?.parameters.routes?.grantConsent === undefined || !digest || !approved) return null;
         const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
         if (!grantId) return null;
-        return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read?.sourceAlias)).evidence), digest, approved);
+        const kept = await readRetained(grantId, read?.sourceAlias);
+        return retainedTermsOf(plainObject(kept?.record.evidence), digest, approved, kept?.earlier);
       },
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding,
@@ -440,9 +443,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         retainedDisplay: async () => {
           const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
           if (!grantId || !digest) return null;
-          const record = await retainedRecord(grantId, read?.sourceAlias);
+          const kept = await readRetained(grantId, read?.sourceAlias);
+          const record = kept?.record ?? null;
           if (bindRetainedOwnerFloor(record, grantId, digest) === null) return null;
-          return retainedDisplayOf(record) ?? null;
+          return retainedDisplayOf(record, kept?.earlier) ?? null;
         },
       }),
       // The owner has one tab: a decision waits for a review being opened on it, and no review opens during it.

@@ -7,7 +7,7 @@
 // review's own, admitted only when the record's digest is the approval's digest. A record bound to another digest returns
 // terms that carry nothing of the approval, which the cases read as changed. Never a copy of the review without a record.
 
-import { earlierDisplayOf } from "../seed/consent-readback.ts";
+import { displayValuesOf } from "../seed/consent-readback.ts";
 import type { AuthorizationReviewTerms } from "./authorization.ts";
 
 type Json = Record<string, unknown>;
@@ -17,7 +17,7 @@ const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? val
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
 /** The members the record itself keeps. A member it does not keep is left out, never inherited from the review. */
-function membersTheRecordKeeps(evidence: Json): Partial<AuthorizationReviewTerms> {
+function membersTheRecordKeeps(evidence: Json, earlier: unknown): Partial<AuthorizationReviewTerms> {
   const claims = object(evidence.client_claims);
   const displayed = object(evidence.displayed);
   const client = object(displayed.client);
@@ -33,13 +33,16 @@ function membersTheRecordKeeps(evidence: Json): Partial<AuthorizationReviewTerms
     ...(Object.keys(object(client.display)).length > 0 ? { clientDisplay: object(client.display) } : {}),
     ...(text(client.display_name) ? { requesterLabel: String(client.display_name) } : {}),
     ...(name ? { declarationLabel: name } : {}),
-    ...(evidence.earlier_display_values !== undefined ? { earlierDeclarationLabels: earlierDisplayOf(evidence) } : {}),
+    ...(earlier !== undefined ? { earlierDeclarationLabels: displayValuesOf(earlier) ?? [] } : {}),
     ...(text(terms.id) && text(terms.version) ? { recipientTerms: { id: String(terms.id), version: String(terms.version) } } : {}),
   } as Partial<AuthorizationReviewTerms>;
 }
 
-/** The persisted consent evidence as terms, for the approval whose digest is `approvedDigest`; null when the record is another's. */
-export function retainedTermsOf(evidence: Json, approvedDigest: string, approved: AuthorizationReviewTerms): AuthorizationReviewTerms | null {
+/**
+ * The persisted consent evidence as terms, for the approval whose digest is `approvedDigest`; null when the record is another's.
+ * `earlier` is the wording of earlier steps, where the kit names a list of the record that keeps it.
+ */
+export function retainedTermsOf(evidence: Json, approvedDigest: string, approved: AuthorizationReviewTerms, earlier?: unknown): AuthorizationReviewTerms | null {
   if (evidence.review_digest !== approvedDigest) return null;
   const {
     clientClaims: _claims, claimAttribution: _attribution,
@@ -67,5 +70,5 @@ export function retainedTermsOf(evidence: Json, approvedDigest: string, approved
         : {}),
     };
   });
-  return { ...digestBound, ...membersTheRecordKeeps(evidence), streams } as unknown as AuthorizationReviewTerms;
+  return { ...digestBound, ...membersTheRecordKeeps(evidence, earlier), streams } as unknown as AuthorizationReviewTerms;
 }

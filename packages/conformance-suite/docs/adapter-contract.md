@@ -618,7 +618,8 @@ established it). The held-data case then expects the offered-deletion instructio
 
 Consent readbacks. The selection fixture's issuance journal is the owner's grant listing (`ownerGrants`) read before
 the client's request and after its outcome, on both the pushed and the api-approval flows; retained display values
-come from the `grantConsent` record's `display_values`. Declaration text from steps before the final review is read
+come from the `grantConsent` record's `display_values`. A record that keeps the wording of earlier steps in a list of its
+own names that list as `returns.earlierDisplayValues`. Declaration text from steps before the final review is read
 from those steps' own `declarationLabel` captures. The conditions a final review represents as Core-enforced are the
 `show` task's `coreConditions` capture region (its items, or its lines; a named region a settled page does not draw
 is an observed absence), and a refusal states its own as `core_conditions`. A condition the owner proposes travels
@@ -1250,10 +1251,14 @@ The `expiresAt` capture of the `show` task holds the words that tell the owner w
 shows no end date. If your page says so in words, give how that wording starts in `noExpiryWords` (for example
 `["With no end date"]`).
 
+The owner's confirmation of a deletion says what the client must do, and that this is not proof of deletion. The suite knows
+"must stop using" and "must delete". If your confirmation says it another way, list those words in `clientDutyWords`.
+
 The `retention` capture of the `show` task holds the words that tell the owner how long the app keeps its copy. The suite knows
 "Deleted after 30 days" and "Anonymized after 30 days". If your page says it another way, give the words that stand right before
-the duration in `retentionWords` (for example `{"delete": ["erases its data after"]}`). Only the first sentence counts, and a
-sentence that denies it ("never erases its data after 30 days") states no limit.
+the duration in `retentionWords` (for example `{"delete": ["erases its data after"]}`). Only the first sentence counts, up to
+its full stop, and it must end with the duration: one that goes on ("after 30 days, or sooner if you ask") leaves the limit
+unread, and the rules about it not run. "never", "not" or "no longer" right before your words means that no limit is stated.
 
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
 what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`

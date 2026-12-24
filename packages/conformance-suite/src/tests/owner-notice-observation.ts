@@ -86,7 +86,7 @@ function durations(text: string): readonly number[] {
 const DUTY = new RegExp(`${STOP_USE.source}|${DELETION.source}`, "giu");
 
 /**
- * The parts of a section that speak of one duty. One sentence can state both ("must stop using it as soon as it can and
+ * The parts of a section that speak of one duty. One sentence can state both ("must stop using it within 48 hours and
  * delete it within 30 days"), so each duty's words run from its verb to the other duty's, and a period belongs only to
  * the duty whose words hold it. Words before the first duty belong to that duty; a section that names neither is one part.
  */

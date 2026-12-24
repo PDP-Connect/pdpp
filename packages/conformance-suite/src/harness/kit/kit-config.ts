@@ -271,6 +271,8 @@ export interface KitParameters {
   readonly requesterWords?: readonly string[];
   /** How the owner pages' wording for each access mode starts, when it is not "Ongoing access" or "One-time access". */
   readonly accessModeWords?: AccessModeWords;
+  /** The words with which the owner's deletion confirmation says that the client has duties, when it does not say "must stop using" or "must delete". */
+  readonly clientDutyWords?: readonly string[];
   /** For each outcome, the words that stand before the duration in the owner pages' `retention` region. */
   readonly retentionWords?: RetentionWords;
   /** How the wording of the owner pages' `expiresAt` region starts when the access has no end date. */

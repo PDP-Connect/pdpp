@@ -1173,6 +1173,21 @@
         }
       }
     },
+    "clientDutyWords": {
+      "description": "The words with which the owner's confirmation of a deletion says that the client has duties, for a product that does not say the client \"must stop using\" or \"must delete\" the data (for example [\"has agreed to do this\"]). The same confirmation must still say that this is not proof of deletion.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "not": {
+          "pattern": "\\$\\{"
+        }
+      }
+    },
     "retentionWords": {
       "description": "For each outcome, the words that stand right before the duration in the owner pages' `retention` region, for a page that does not say \"Deleted after\" or \"Anonymized after\" (for example {\"delete\": [\"erases its data after\"]}). Words that fit both outcomes state neither.",
       "type": "object",
@@ -3549,7 +3564,7 @@
       }
     },
     "approvalArtifactFormat": {
-      "description": "The format of the review the review route's `artifact` return holds (`$` when the whole reply is the artifact), as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
+      "description": "The format of the review the review route's `artifact` return holds (`$` when the whole reply is the artifact, as for `reference-approval-review-v1`), as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
       "enum": [
         "consent-review-model-v1",
         "reference-approval-review-v1",
@@ -4633,6 +4648,7 @@
               "appKey",
               "session",
               "grants",
+              "earlierDisplayValues",
               "declarationVersion",
               "streams",
               "retainedDigest",
