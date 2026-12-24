@@ -75,8 +75,11 @@ export function displayedAccessModeOf(
 
 const DURATION = String.raw`(P\d+[YMD]|\d+ (?:days?|months?|years?))`;
 
-/** What may follow the duration: the end of the sentence, or "or sooner" / "or earlier", which leaves the longest time as it is. */
-const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if [^.,;]*)?)?(?=\.|$)`;
+/**
+ * What may follow the duration: the end of the text or sentence, or "or sooner" / "or earlier", alone or with "if you ask",
+ * which leaves the longest time as it is. The list is closed: other words after it could lengthen or cancel the limit.
+ */
+const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if you ask)?)?(?=\.(?:\s|$)|$)`;
 
 /** The duration a sentence gives right after one of the declared words; a denial right in front of the words states nothing. */
 function durationAfter(words: string, declared: readonly string[] = []): string | undefined {

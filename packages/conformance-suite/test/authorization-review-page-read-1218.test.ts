@@ -302,7 +302,7 @@ describe("the owner's review read for a product that plays the decision on its p
       for (const [text, days] of [["Reader erases its data after 30 days, or sooner if you ask.", "P30D"], ["Reader erases its data after 90 days or earlier.", "P90D"]] as const) {
         assert.deepEqual((await read(text))?.retention, { max_duration: days, on_expiry: "delete" }, text);
       }
-      for (const text of ["Reader erases its data after 30 days, or later if it must.", "Reader erases its data after 30 days, or sooner or later.", "Reader erases its data after 30 days, or sooner if you ask, unless it needs it.", "Reader never erases its data after 30 days, or sooner."]) {
+      for (const text of ["Reader erases its data after 30 days, or later if it must.", "Reader erases its data after 30 days, or sooner or later.", "Reader erases its data after 30 days, or sooner if you ask, unless it needs it.", "Reader erases its data after 30 days, or sooner if you ask or later if it must.", "Reader erases its data after 30 days, or sooner if you ask but otherwise never.", "Reader erases its data after 30 days, or sooner if you ask (backups are kept forever).", "Reader erases its data after 30 days, or sooner if you use Notes.app, otherwise never.", "Reader erases its data after 30 days.5 or more.", "Reader never erases its data after 30 days, or sooner."]) {
         assert.equal((await read(text))?.retention, undefined, text);
       }
       assert.equal((await read(promise, {}, {}))?.retention, undefined, "words no kit declares");
