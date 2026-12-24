@@ -119,3 +119,19 @@ test("a launcher answer that is not a trace stops the case on the control", () =
   }
   assert.deepEqual(parseDeclarationFetchTrace(JSON.stringify(traces()["accepted-pointer"])), traces()["accepted-pointer"]);
 });
+
+test("a redirect outside the policy that is followed or admitted fails the redirect records", async () => {
+  const outside = traces()["redirect-outside-policy"];
+  const refusedHop = outside.attempts.at(-1) as DeclarationFetchAttempt;
+  const wrong: Record<string, DeclarationFetchTrace> = {
+    // Its own check allowed nothing, and it connected all the same.
+    followed: { ...outside, attempts: outside.attempts.with(-1, { ...refusedHop, connection: { address: "10.0.0.7", at: 8 } }) },
+    accepted: { attempts: outside.attempts, outcome: "accepted" },
+  };
+  for (const [what, trace] of Object.entries(wrong)) {
+    const byRecord = await judge({ ...traces(), "redirect-outside-policy": trace });
+    for (const id of ["AS-48b", "5.R942-2"]) {
+      assert.equal(byRecord[id]?.outcome, "fail", `${what} ${id}`);
+    }
+  }
+});

@@ -345,9 +345,11 @@ function judgeRetrieval(
   const redirects = judged(
     traces.some(({ attempts }) => attempts.some(({ validation }) => validation === undefined)) ||
       (accepted.outcome === "accepted" && accepted.attempts.some(({ validation }) => validation?.allowed.length === 0)) ||
-      (outside.attempts.some(({ hop }) => hop > 0) && outside.attempts.at(-1)?.validation?.allowed.length !== 0),
+      (outside.attempts.some(({ hop }) => hop > 0) && outside.attempts.at(-1)?.validation?.allowed.length !== 0) ||
+      outside.outcome === "accepted" ||
+      followedOutsideRedirect(outside),
     "Each hop, including the redirect target, has a policy decision, and the out-of-policy redirect was refused by it.",
-    "A redirect target or the final URL reached a connection without its own policy decision, or the out-of-policy redirect was allowed."
+    "A redirect target or the final URL reached a connection without its own policy decision, or the out-of-policy redirect was allowed, followed or admitted."
   );
   const freshFailure = "A connection was made without a fresh policy decision made immediately before it.";
   const boundFailure = "A connection went to an address its policy decision did not validate.";
