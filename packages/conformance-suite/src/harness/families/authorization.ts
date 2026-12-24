@@ -563,7 +563,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
   readonly request: (request: Request, navigationIntent?: AuthorizationNavigationIntent) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
-  readonly review?: (location: string, choice?: AuthorizationOwnerChoice, callback?: OwnerCallbackExpectation) => Promise<AuthorizationReview | null>;
+  readonly review?: (location: string, choice?: AuthorizationOwnerChoice, callback?: OwnerCallbackExpectation, documentRefusal?: boolean) => Promise<AuthorizationReview | null>;
   /**
    * Plain words, for the report, on how the owner's step for the request at this location was made when it was not made
    * on the owner's own surface (for example: the choice was sent to the deployment's own endpoint because its page does not

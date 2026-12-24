@@ -1114,16 +1114,22 @@ function unlimitedRetentionWording(rows: ReviewRows) {
  * is "refused", a review shown for it "reviewed"; anything else (no owner interaction available, a sign-in that did not
  * finish) says nothing.
  */
-async function openedByOwner(
+export async function openedByOwner(
   family: Parameters<typeof reviewFrom>[0],
   response: Response
 ): Promise<"refused" | "reviewed" | undefined> {
   try {
-    await reviewFrom(family, response);
+    await reviewFrom(family, response, undefined, undefined, true);
     return "reviewed";
   } catch (error) {
-    // The owner's page showing the product's refusal by its code is that refusal; without a code it says nothing.
+    // The browser's own terminal document status is evidence only in this owner-entry observation.
     if (error instanceof OwnerPageRefusal) {
+      if (error.notice.code === "access_denied") return undefined;
+      if (error.documentStatusObserved) {
+        const status = error.notice.status;
+        return status !== undefined && status >= 400 && status < 500 && ![401, 408, 429].includes(status)
+          ? "refused" : undefined;
+      }
       return error.notice.code === "invalid_request" ? "refused" : undefined;
     }
     // A client error that names the request as invalid. A sign-in demand, a timeout, a rate limit or the owner-ineligible

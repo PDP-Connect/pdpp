@@ -454,7 +454,7 @@ export class AuthorizationJourney {
    * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
    * sign in and open the product's review page, then stop before any decision. One owner at a time.
    */
-  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview> {
+  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation, documentRefusal = false): Promise<OpenedReview> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
       // A product holding several instances may ask the owner to pick accounts before it shows the review, even
@@ -462,7 +462,7 @@ export class AuthorizationJourney {
       // leaving the owner stuck on the picker. The kit task is if-offered, so picks are safe when no picker shows.
       const choice = instancePicks && instancePicks.length > 0 ? { lists: instancePickLists(instancePicks), values: {} } : undefined;
       const arrival = () => this.callbackSince(arrivedBefore, callback);
-      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice);
+      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice, documentRefusal);
       const arrivalUrl = arrival();
       if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
       const opened = { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
@@ -594,9 +594,10 @@ export class AuthorizationJourney {
     return callback === undefined ? undefined : matchingOwnerCallback(this.arrivalLog, since, callback);
   }
 
-  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
+  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice, documentRefusal = false): Promise<OwnerOutcome> {
     return await this.withOwnerPlayback(returned, choice, (options) => playOwner({
       ...options, decision,
+      ...(documentRefusal && startUrl !== undefined && { documentRefusalOrigin: new URL(startUrl).origin }),
     }), startUrl);
   }
 

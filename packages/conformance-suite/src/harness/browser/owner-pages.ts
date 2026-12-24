@@ -291,7 +291,7 @@ export type OwnerOutcome =
   /** Only with `decision: "none"`: the owner is on the page that asks for the decision, and nothing was decided. */
   | ({ readonly kind: "awaiting-decision"; readonly url: string } & OwnerRecord)
   /** No page in the script matched, or the page stayed put after its tasks: the product's page did not take the decision. */
-  | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string } & OwnerRecord);
+  | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string; readonly documentStatus?: number } & OwnerRecord);
 
 /** An address without its query: where the browser was, with nothing in it that the product put in the query. */
 const addressOf = (url: string) => {
@@ -751,6 +751,8 @@ async function playOwnerInner(options: {
   readonly page: BrowserPage;
   /** Where the product's pages state a refusal, when the kit says: a control the page then lacks is not waited for. */
   readonly refusalNotice?: string;
+  /** Only the independent owner-entry observation opts into terminal document status. */
+  readonly documentRefusalOrigin?: string;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
@@ -809,6 +811,21 @@ async function playOwnerInner(options: {
       );
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
+    if (options.documentRefusalOrigin === originOf(url) &&
+        !here.some(({ task }) => task === "sign-in")) {
+      const origin = JSON.stringify(options.documentRefusalOrigin);
+      const status = await page.evaluate<number | undefined>(`(() => {
+        const entry = performance.getEntriesByType("navigation")[0];
+        const href = value => new URL(value).href.split("#")[0];
+        if (location.origin !== ${origin} || document.readyState === "loading" ||
+            !entry || href(entry.name) !== href(location.href)) return undefined;
+        return entry.responseStatus;
+      })()`).catch(() => undefined);
+      if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600 &&
+          !returned() && await page.url().catch(() => "") === url) {
+        return { kind: "stuck", url, reason: "The owner was shown an error document.", documentStatus: status, ...(await record()) };
+      }
+    }
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}${await heldCookies(page, url)}`);
     }

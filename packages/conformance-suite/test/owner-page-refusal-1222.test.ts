@@ -9,6 +9,7 @@ import { OwnerPageRefusal, ownerPageNotice, readOwnerPageNotice } from "../src/h
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { publishedFailure } from "../src/harness/published-failure.ts";
 import { stepped } from "../src/tests/selection-resolution.ts";
+import { openedByOwner } from "../src/tests/authorization-family-review.ts";
 
 const attrs = {
   refusalCodeAttribute: "data-pdpp-error-code",
@@ -103,4 +104,26 @@ test("a notice is a non-wire, not-run stop even if the page reports status 400",
   const wire = new ProductAnswer("issueGrant", { status: 400, body: { error: "access_denied" } });
   assert.match(publishedFailure(wire), /HTTP 400 access_denied/u);
   assert.equal(stopEvidence(wire).length, 1);
+});
+
+test("AS-52b owner-open observation accepts only decisive document status, without manufacturing a code", async () => {
+  const location = "https://broker.invalid/owner";
+  const response = () => new Response(null, { status: 302, headers: { location } });
+  const run = (error?: unknown) => openedByOwner({
+    client: { redirectUri: "https://client.invalid/callback" },
+    review: async (_url: string, _choice: unknown, _callback: unknown, documentRefusal: boolean) => {
+      assert.equal(documentRefusal, true);
+      if (error !== undefined) throw error;
+      return { finish: async () => new Response(null) };
+    },
+  } as unknown as Parameters<typeof openedByOwner>[0], response());
+  assert.equal(await run(new OwnerPageRefusal("authorization.review", { status: 400 }, { documentStatusObserved: true })), "refused");
+  assert.equal(await run(new OwnerPageRefusal("authorization.review", { code: "invalid_request" })), "refused");
+  assert.equal(await run(new ProductAnswer("authorization.review", { status: 400, body: { error: "invalid_request" } })), "refused");
+  assert.equal(await run(), "reviewed");
+  for (const status of [0, 200, 401, 408, 429, 503]) {
+    assert.equal(await run(new OwnerPageRefusal("authorization.review", { status }, { documentStatusObserved: true })), undefined);
+  }
+  assert.equal(await run(new OwnerPageRefusal("authorization.review", { status: 400, code: "access_denied" }, { documentStatusObserved: true })), undefined);
+  assert.equal(await run(new OwnerPageRefusal("authorization.review", { status: 400 })), undefined, "declared attribute is not a navigation status");
 });

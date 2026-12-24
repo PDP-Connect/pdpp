@@ -102,7 +102,9 @@ export class OwnerPageRefusal extends CaseStop {
   readonly member: string;
   /** The page named some, but not all, of the identifiers the refused request carried. The identifiers are never kept. */
   readonly singlesOut: boolean;
-  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice, options: { readonly singlesOut?: boolean } = {}) {
+  /** Only the opt-in entry observation can attest the shown document's navigation status. */
+  readonly documentStatusObserved: boolean;
+  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice, options: { readonly singlesOut?: boolean; readonly documentStatusObserved?: boolean } = {}) {
     const notice = ownerPageNotice(raw);
     const label = validProductMember(member) ? member : "request";
     const text = ownerPageNoticeText(notice);
@@ -115,5 +117,6 @@ export class OwnerPageRefusal extends CaseStop {
     this.notice = notice;
     this.member = label;
     this.singlesOut = options.singlesOut ?? false;
+    this.documentStatusObserved = options.documentStatusObserved ?? false;
   }
 }

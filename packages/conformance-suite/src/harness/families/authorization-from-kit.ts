@@ -261,9 +261,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // The product's own review page of each entry it opened, by the entry's address. A request URI may be used once
   // (RFC 9126 section 4), so an owner who reads the same pending request again reloads that page, not the entry.
   const reviewPages = new Map<string, string>();
-  const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
-    serialized(reviewChain, () => reviewOnce(entered, choice, expected).finally(() => statusChannels?.readWhilePending(entered)));
-  const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
+  const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation, documentRefusal = false): Promise<AuthorizationReview | null> =>
+    serialized(reviewChain, () => reviewOnce(entered, choice, expected, documentRefusal).finally(() => statusChannels?.readWhilePending(entered)));
+  const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation, documentRefusal = false): Promise<AuthorizationReview | null> => {
     // A choice that names nothing is an owner who changes nothing.
     const choice = asked !== undefined && Object.values(asked).some((value) => value !== undefined) ? asked : undefined;
     const location = pageToReturnTo(entered);
@@ -285,8 +285,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // Accounts the owner picks are picked on the page's own account step, which comes before the review is shown.
     const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
     const picks = picked.length > 0 ? picked : undefined;
-    const open = () => journey.openReview(location, picks, expected);
+    const open = () => documentRefusal ? journey.openReview(location, picks, expected, true) : journey.openReview(location, picks, expected);
     let initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    if (documentRefusal && initial.outcome.kind !== "returned" && initial.outcome.finalOrigin !== new URL(location).origin) {
+      throw stop.control("owner-review", "The owner entry did not end on its own origin.");
+    }
+    if (documentRefusal && initial.outcome.kind === "stuck" && initial.outcome.documentStatus !== undefined) {
+      const notice = await journey.shownRefusal();
+      throw new OwnerPageRefusal("authorization.review", { ...notice, status: initial.outcome.documentStatus }, { documentStatusObserved: true });
+    }
     const known = reviewPages.get(location);
     if (initial.outcome.kind === "stuck" && known !== undefined) initial = await journey.openReview(known, picks, expected);
     else if (kit?.parameters.addresses?.reviewEntry !== undefined && initial.outcome.kind === "awaiting-decision") {

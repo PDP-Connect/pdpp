@@ -999,7 +999,8 @@ export async function reviewFrom(
   family: Pick<AuthorizationFamily, "client" | "playedEntry" | "review">,
   response: Response,
   choice?: AuthorizationOwnerChoice,
-  sent?: AnswerAttributionReceipt
+  sent?: AnswerAttributionReceipt,
+  documentRefusal = false
 ) {
   const built = builtRequests.get(response);
   const receipt: AnswerAttributionReceipt | undefined =
@@ -1047,7 +1048,9 @@ export async function reviewFrom(
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
-    await attributedReview(() => review(location, choice, authoredCallbacks.get(response)), receipt).catch((error: unknown) => {
+    await attributedReview(() => documentRefusal
+      ? review(location, choice, authoredCallbacks.get(response), true)
+      : review(location, choice, authoredCallbacks.get(response)), receipt).catch((error: unknown) => {
       if (error instanceof ProductAnswer && error.member === "authorization.review") {
         const expected = authoredCallbacks.get(response);
         refusedReviewEntries.set(error, { location, ...(expected && { callback: expected }) });
