@@ -155,6 +155,31 @@ test("AS-15a: the later grant's own read ties its handle to the chosen connectio
   }
 });
 
+test("AS-15a: a later grant that reads other content under the chosen connection's keys fails", async () => {
+  const titled = (title: string) =>
+    new Response(JSON.stringify({ data: [{ id: "r1", data: { id: "r1", title } }], has_more: false }), { status: 200, headers: { "content-type": "application/json" } });
+  const laterReads = async (title: string) => {
+    const family = perGrantHandles(["r1"]);
+    let tied = false;
+    return await judged({
+      ...family,
+      instanceRecords: {
+        // The first client read ties the reviewed connection; the next is the later grant's.
+        client: async () => {
+          const shown = tied ? title : "mine";
+          tied = true;
+          return titled(shown);
+        },
+        owner: async () => titled("mine"),
+      },
+    });
+  };
+  const same = await laterReads("mine");
+  assert.equal(same["AS-15a"]?.outcome, "pass", JSON.stringify(same["AS-15a"]));
+  const other = await laterReads("theirs");
+  assert.equal(other["AS-15a"]?.outcome, "fail", JSON.stringify(other["AS-15a"]));
+});
+
 test("AS-15a: a later grant that names the owner's other connection fails, whatever it reads", async () => {
   const base = createAuthorizationStandIn(undefined, { policyExpiry: true, offersOwnerExpiry: false, listsSecondInstance: true });
   let other: string | undefined;

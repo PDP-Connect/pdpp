@@ -2006,18 +2006,27 @@ const EXACT_REVIEW_RECORDS = [
   "7.2-17"
 ] as const;
 
-/** The sorted record keys of a successful record list, or null when the answer is not one. */
-async function recordKeys(response: Response): Promise<string[] | null> {
+/** A successful record list as each record's key and content (its `data`), or null when the answer is not one. */
+async function listedRecords(response: Response): Promise<(readonly [string, Readonly<Record<string, unknown>>])[] | null> {
   const body = record(await response.json().catch(() => undefined));
   if (response.status !== 200 || !Array.isArray(body.data)) {
     return null;
   }
-  return body.data
-    .map((row) => {
-      const item = record(row);
-      return String(item[FIXTURE.floor] ?? record(item.data)[FIXTURE.floor] ?? item.key ?? "");
-    })
-    .sort();
+  return body.data.map((row) => {
+    const item = record(row);
+    return [String(item[FIXTURE.floor] ?? record(item.data)[FIXTURE.floor] ?? item.key ?? ""), record(item.data)] as const;
+  });
+}
+
+/** The sorted record keys of a successful record list, or null when the answer is not one. */
+const recordKeys = async (response: Response): Promise<string[] | null> =>
+  (await listedRecords(response))?.map(([key]) => key).sort() ?? null;
+
+/** True when two reads of one record give some plain value of the same field differently. */
+function contentDiffers(own: Readonly<Record<string, unknown>>, read: Readonly<Record<string, unknown>>): boolean {
+  // A nested value (a reference, a blob's address) may name things as each reader knows them, so it is not compared.
+  const plain = (value: unknown) => value !== undefined && (value === null || typeof value !== "object");
+  return Object.entries(read).some(([field, value]) => plain(value) && plain(own[field]) && own[field] !== value);
 }
 
 const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
@@ -3837,7 +3846,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     // records the owner's own read finds in the connection the review named.
     let instanceBound: Part = lacks("A read under the client's handle and the owner's read of the reviewed connection");
     /** The reviewed connection's records, as the owner read them while the owner had only that connection. */
-    let chosenRows: readonly string[] = [];
+    let chosenRecords: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map();
     /** Undefined without a binding: the client's handle and the owner's name for a connection then have no common reading. */
     const readsReviewedConnection = async (issued: { readonly body: Detail }): Promise<Part | undefined> => {
       if (!binding) return undefined;
@@ -3847,9 +3856,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       const reviewedRows = await decidingRun(async () => {
         const [client, owner] = [await binding.client(token, FIXTURE.stream), await binding.owner(FIXTURE.stream)];
-        return { client: await recordKeys(client), owner: await recordKeys(owner) };
+        const owned = await listedRecords(owner);
+        chosenRecords = new Map(owned ?? []);
+        return { client: await recordKeys(client), owner: owned?.map(([key]) => key).sort() ?? null };
       });
-      chosenRows = reviewedRows.owner ?? [];
       return reviewedRows.client && reviewedRows.owner
         ? held(
             reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
@@ -3859,17 +3869,20 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
     /**
      * The same tie, read with the grant under judgment itself. It may name single records, so what it reads is some of the
-     * reviewed connection's records and nothing else.
+     * reviewed connection's records and nothing else: under its keys, with its content where both reads give it.
      */
     const readsWithinChosen = async (issued: { readonly body: Detail }, kept: string): Promise<Part> => {
-      if (!binding || chosenRows.length === 0) return lacks("The owner's own read of the reviewed connection's records");
+      if (!binding || chosenRecords.size === 0) return lacks("The owner's own read of the reviewed connection's records");
       const token = requiredObservation(
         text(issued.body.access_token),
         reason.fixture("issued-grant-observation", "A client credential for the later grant")
       );
-      const read = await decidingRun(async () => ({ rows: await recordKeys(await binding.client(token, FIXTURE.stream)) }));
+      const read = await decidingRun(async () => ({ rows: await listedRecords(await binding.client(token, FIXTURE.stream)) }));
       if (!read.rows) return lacks("A successful read under the later grant's handle");
-      const outside = read.rows.filter((key) => !chosenRows.includes(key)).length;
+      const outside = read.rows.filter(([key, content]) => {
+        const own = chosenRecords.get(key);
+        return !own || contentDiffers(own, content);
+      }).length;
       return held(
         read.rows.length > 0 && outside === 0,
         `${kept}, as a read under that grant shows (it returned ${read.rows.length} records, ${outside} of them not in the chosen connection)`
