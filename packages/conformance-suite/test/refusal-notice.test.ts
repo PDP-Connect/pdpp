@@ -44,6 +44,16 @@ test("a legacy JSON error page contributes a code, without a body or status", as
   assert.deepEqual(await withNotice.shownRefusal(), { via: "owner-page", code: "access_denied" });
 });
 
+test("a JSON error page in the Core envelope contributes its code, and an answer that is no error is no refusal", async () => {
+  const page = (body: unknown) => journeyWith(undefined, JSON.stringify(body), []).shownRefusal();
+  assert.deepEqual(await page({ error: { code: "invalid_request", type: "invalid_request_error", message: "private" } }), { via: "owner-page", code: "invalid_request" });
+  assert.equal(await page({ error: { message: "private" } }), undefined);
+  // A code that is not a usable name shows no refusal: the approval simply did not finish.
+  assert.equal(await page({ error: { code: "" } }), undefined);
+  assert.equal(await page({ error: "not a code!" }), undefined);
+  assert.equal(await page({ data: [] }), undefined);
+});
+
 test("a notice whose element carries the error code reports that code", async () => {
   const journey = journeyWith("[data-testid=notice]", "This request cannot be approved", ["[data-testid=notice]"], { attribute: "data-error-code", value: "invalid_authorization_details" });
   assert.deepEqual(await journey.shownRefusal(), { via: "owner-page", code: "invalid_authorization_details" });

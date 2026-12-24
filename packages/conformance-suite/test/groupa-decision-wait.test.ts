@@ -10,7 +10,7 @@ test("a slow decision is given the signed adapter's 30 seconds, not two", async 
   const page = {
     url: async () => url,
     navigate: async (next: string) => { url = next; },
-    waitForLoad: async () => {},
+    pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => {},
     html: async () => "<html></html>",
     cookieHeader: async () => "",
     // The page's network events, which the owner reads for its own writes; this page sends none.

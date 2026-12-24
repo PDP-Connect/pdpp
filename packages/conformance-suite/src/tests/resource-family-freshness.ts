@@ -485,18 +485,23 @@ const instancesCase: FamilyCase<"resources"> = {
           [surface.response]
         );
       }
-      const named = judge("The instance identifiers of a client records page", fetched, [page]);
-      const pageEntries = listed.find(({ response }) => response === page)?.entries;
+      // Core 2175 lets a server attach the array to any of the three surfaces; the handle rule holds on each.
+      const named = judge("The instance identifiers of a client record and its freshness", fetched, [
+        page,
+        ...responses,
+      ]);
       const pageInstance = dataOf(page)[0]?.instance_id;
-      if (pageEntries === undefined || typeof pageInstance !== "string") {
-        named.unresolved("A client records page that carries a record and a freshness array");
+      if (listed.length === 0 || typeof pageInstance !== "string") {
+        named.unresolved("A client record and a client response that carries a freshness array");
       } else {
-        named.expect(
-          authorizedHandles.includes(pageInstance) && ids(pageEntries).includes(pageInstance),
-          "The record and freshness named the same independently issued client handle.",
-          "The record or freshness did not use the independently issued client handle.",
-          [page]
-        );
+        for (const surface of listed) {
+          named.expect(
+            authorizedHandles.includes(pageInstance) && ids(surface.entries).includes(pageInstance),
+            `The record and freshness on ${surface.label} named the same independently issued client handle.`,
+            `The record or freshness on ${surface.label} did not use the independently issued client handle.`,
+            [page, surface.response]
+          );
+        }
       }
       const owned = await ownerFreshness(family);
       const shape = kind.outcome();
@@ -628,7 +633,6 @@ const granularityCase: FamilyCase<"resources"> = {
         ]);
       }
       const listed = arraysOf(carried);
-      const onPage = listed.filter(({ response }) => response === before);
       const decodedDocument = document.status === 200 && Object.keys(object(document.json)).length > 0;
       const declared = object(document.json).pdpp_freshness_granularity_seconds;
       const granularity =
@@ -700,14 +704,14 @@ const granularityCase: FamilyCase<"resources"> = {
 
       const ended = judge("A client last_success_at against the time it was read", fetched, [
         document,
-        ...onPage.map(({ response }) => response),
+        ...listed.map(({ response }) => response),
       ]);
-      const pageValues = readable(onPage);
-      if (granularity === undefined || pageValues.length === 0) {
-        ended.unresolved("A declared granularity and a readable last_success_at on a client records page");
+      const readValues = readable(listed);
+      if (granularity === undefined || readValues.length === 0) {
+        ended.unresolved("A declared granularity and a readable last_success_at in client freshness");
       } else {
-        for (const { surface, at } of pageValues) {
-          expectIntervalEnded(ended, surface, document, at + granularity, receivedAt);
+        for (const { surface, at } of readValues) {
+          expectIntervalEnded(ended, surface, document, at + granularity, received.get(surface.response) ?? receivedAt);
         }
       }
 
@@ -750,11 +754,27 @@ const granularityCase: FamilyCase<"resources"> = {
           family.controls?.write,
           reason.control("resources.controls.write", "A control that changes the store's records")
         );
-        const earlier = freshnessOf(before);
-        if (!Array.isArray(earlier)) {
-          outside.unresolved("A client records page that carries a freshness array");
+        const source = [before, metadata, listing]
+          .map((response) => listed.find((surface) => surface.response === response))
+          .find((surface) => surface !== undefined);
+        if (source === undefined) {
+          outside.unresolved("A client response that carries a freshness array");
           return;
         }
+        const earlier = source.value as readonly unknown[];
+        outside.adopt(fetched, source.response);
+        const reread = async () => {
+          if (source.response === before) {
+            const response = await outside.get(family, path, { token, query: { limit: "10" } });
+            return { response, value: freshnessOf(response) };
+          }
+          if (source.response === metadata) {
+            const response = await outside.get(family, `/streams/${names.primary}`, { token });
+            return { response, value: freshnessOf(response) };
+          }
+          const response = await outside.get(family, "/streams", { token });
+          return { response, value: carriedOn(response, names.primary, [])[0]?.value };
+        };
         await write({
           kind: "upsert",
           stream: names.primary,
@@ -763,16 +783,15 @@ const granularityCase: FamilyCase<"resources"> = {
           data: { title: "Outside the grant" },
         });
         try {
-          const after = await outside.get(family, path, { token, query: { limit: "10" } });
+          const { response: after, value: later } = await reread();
           const afterAt = Date.now() / 1000;
-          const later = freshnessOf(after);
           if (!Array.isArray(later)) {
-            outside.unresolved("A second client records page that carries a freshness array");
+            outside.unresolved("A second client response that carries a freshness array");
             return;
           }
           const same = compareObservedSuccessTimes(later, earlier);
           if (same === undefined) {
-            outside.unresolved("A last_success_at value on both client records reads");
+            outside.unresolved("A last_success_at value on both client reads");
             return;
           }
           const step = granularity ?? LEAST_GRANULARITY;
@@ -785,7 +804,7 @@ const granularityCase: FamilyCase<"resources"> = {
             same,
             "A change to records outside the grant left the client's freshness as it was.",
             "A change to records outside the grant moved the client's freshness.",
-            [before, after]
+            [source.response, after]
           );
         } finally {
           await write({ kind: "remove", stream: names.primary, instanceId: instances.second, id: records.absent });
@@ -825,23 +844,21 @@ const snapshotCase: FamilyCase<"resources"> = {
     const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
     const firstFreshness = object(first.json).freshness;
     if (decoded(first) && firstFreshness === undefined) {
-      // Core 2175: the resource server MAY attach freshness, and Core 2197 binds the session's pages only to a snapshot
-      // it took. A first page without the array shows the duty does not apply only when no other surface carries
-      // freshness either; a server that attaches it elsewhere and drops it from the session's first page has not
-      // shown it takes no snapshot, so that page leaves the records unverified.
-      const listing = await fetched.get(family, "/streams", { token });
-      const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
+      // Core 2175 makes attaching a MAY on each surface, and Core 2197 binds the session's pages to the array the
+      // server attaches to them. A server that attaches none to its records pages, sync or ordinary, is not bound.
+      // One that attaches it to an ordinary records page and not to the session's first page stays unverified.
       const plain = await fetched.get(family, path, { token, query: { limit: "1" } });
-      const carried = carriedOn(listing, names.primary, [
-        ["the stream metadata", metadata],
-        ["the records page", plain],
-      ]);
-      if (carried.length === 0) {
-        return freshnessNotAttached(fetched, SNAPSHOT_RECORDS, names.primary, [
-          ["the stream listing", listing],
-          ["the stream metadata", metadata],
-          ["the records page", plain],
-        ]);
+      if (decoded(plain) && object(plain.json).freshness === undefined) {
+        return whenFreshnessAbsent(SNAPSHOT_RECORDS, {
+          outcome: "not-applicable",
+          evidence: [
+            {
+              source: "First client sync page and client records page",
+              observation: "Both returned 200 and neither carries a `freshness` member.",
+            },
+          ],
+          exchanges: [first.evidence, plain.evidence],
+        });
       }
     }
     const opened = judge("The first page of a sync session", fetched, [first]);

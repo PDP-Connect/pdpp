@@ -337,6 +337,26 @@ function freshnessIntervalCase(
   });
 }
 
+/** Core 2040 on ordinary client reads: freshness is attached, so the metadata declares its granularity. */
+export const GRANULARITY_ADVERTISED: ConformanceCase = freshnessCase(
+  "client-freshness-granularity-is-advertised",
+  "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
+  CONDITION_8_5_4,
+  async (capture) => {
+    const { metadata, decisive, evidence } = await capture.metadata();
+    const outcome = freshnessDeclarationOutcome(metadata, decisive);
+    if (outcome === "undecided") {
+      return inconclusive("Requires a protocol decision from protected resource metadata.", evidence);
+    }
+    return outcome === "pass"
+      ? pass(evidence)
+      : fail(
+          "Client freshness was present without a granularity declaration in protected resource metadata.",
+          evidence
+        );
+  }
+);
+
 export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-14/compound-key-schema-requires-each-string-component",
@@ -659,24 +679,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         : pass([response.evidence]);
     }
   ),
-  freshnessCase(
-    "client-freshness-granularity-is-advertised",
-    "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
-    CONDITION_8_5_4,
-    async (capture) => {
-      const { metadata, decisive, evidence } = await capture.metadata();
-      const outcome = freshnessDeclarationOutcome(metadata, decisive);
-      if (outcome === "undecided") {
-        return inconclusive("Requires a protocol decision from protected resource metadata.", evidence);
-      }
-      return outcome === "pass"
-        ? pass(evidence)
-        : fail(
-            "Client freshness was present without a granularity declaration in protected resource metadata.",
-            evidence
-          );
-    }
-  ),
+  GRANULARITY_ADVERTISED,
   freshnessCase(
     "client-freshness-omits-failure-time",
     "Sampled client freshness entries omit last_failure_at.",

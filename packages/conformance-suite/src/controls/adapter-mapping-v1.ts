@@ -57,6 +57,8 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   fanInSelectionAttempt: "suite fixture",
   issueMultiInstanceGrant: "suite fixture",
   issueRefreshableGrant: "suite fixture",
+  companionBinding: "deployment",
+  issueSharedGrants: "suite fixture",
   lifecycleDeployment: "deployment",
   lifecycleWireTrace: "drop: white-box",
   limits: "deployment",

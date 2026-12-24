@@ -13,6 +13,7 @@ import { assertionId, makeContext, notRun, runCases, runFamilyAssertions, splitD
 import { withAbsenceProbes } from "./report/absence-probes.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
+import { withUndetectedRestoreDeclaration } from "./report/undetected-restore-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type {
@@ -353,6 +354,7 @@ type FamilyAssessmentTarget = Pick<
   | "declarations"
   | "disposableTarget"
   | "families"
+  | "lifecycleDeployment"
   | "limits"
   | "targetId"
   | "targetVersion"
@@ -483,11 +485,17 @@ export async function assessFamiliesObserved(
   const decidedMultiCondition = results.some(
     ({ caseId, outcome }) => multiCaseIds.has(caseId) && (outcome === "pass" || outcome === "fail")
   );
+  const declarations = withUndetectedRestoreDeclaration(
+    CORE_RECORDS,
+    adapter.declarations,
+    adapter.lifecycleDeployment?.detectedRestorePaths,
+    adapter.lifecycleDeployment?.singleStoreNoReplica
+  );
   const effectiveDeclarations = decidedMultiCondition
-    ? adapter.declarations
+    ? declarations
     : withMultiInstanceDeclaration(
         CORE_RECORDS,
-        adapter.declarations,
+        declarations,
         options.capabilityAnswers,
         options.capabilityResourceRead,
         legacyResults
@@ -773,7 +781,7 @@ async function assembleRun({
   const assessedReport = withAssessedRecords(report, assessment);
   // Once per run, while the server still runs: the build it reports against the run's declared build.
   const answering = adapter.answeringBuild
-    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared)).comparison
+    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared, undefined, adapter.answeringBuild.healthBuildHeader)).comparison
     : undefined;
   const family = observed?.family ?? [];
   const selected = rerun?.caseIds ?? options.group;

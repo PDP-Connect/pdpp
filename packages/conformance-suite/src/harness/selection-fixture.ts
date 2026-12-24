@@ -154,8 +154,14 @@ export interface DeclarationFetchAttempt {
   readonly connection?: { readonly address: string; readonly at: number };
   /** Names of credential-bearing request headers actually sent on this hop (Authorization, Cookie, Proxy-Authorization). */
   readonly credentialHeaders: readonly string[];
-  /** 0 is the declared pointer, 1 is the first redirect target, and so on. */
+  /** How many redirects led here: 0 for the declared pointer and every request the product makes itself. */
   readonly hop: number;
+  /** The answer to this attempt asked for a credential (401 with `WWW-Authenticate`). */
+  readonly challenged?: boolean;
+  /** SHA-256, lowercase hex, of the token sent in `Authorization`. Never the token. */
+  readonly credentialSha256?: string;
+  /** SHA-256 of each token the answer to this attempt issued. */
+  readonly issuedTokenSha256?: readonly string[];
   readonly remoteSchemaRetrieved: boolean;
   readonly url: string;
   /** The network-policy decision recorded for this hop. `allowed` is the validated subset of `resolved`. */
@@ -169,6 +175,8 @@ export interface DeclarationFetchAttempt {
 export interface DeclarationFetchTrace {
   readonly attempts: readonly DeclarationFetchAttempt[];
   readonly outcome: "accepted" | "rejected";
+  /** Why the product refused, in its own words. A rejected trace without it cannot be checked. */
+  readonly refusal?: string;
 }
 
 /** One rendered image on the consent page, classified by the renderer that produced it. */
@@ -490,6 +498,11 @@ export type OwnerSelectionResult =
          * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
          * offers no explanation, and omit the hook when its availability is unobservable. */
         readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
+        /**
+         * The date wording the owner's page showed for the request, given when the choice was made on the product's review
+         * route because the page has no control for it: that route's terms are not text the owner read.
+         */
+        readonly pageTimeExplanation?: string;
         readonly shown: SelectionReviewTerms;
         readonly artifact?: SelectionReviewTerms;
         /** The display values the review route says it chose, with their languages (AS-34). */
@@ -645,6 +658,8 @@ export interface SelectionFixture {
   readonly declarationSnapshot?: () => object;
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
+  /** The same connection under the name the kit writes it with, for a product whose owner pages use that name. */
+  readonly writtenAs?: string;
   /** This client's handle for a live instance of another source the owner holds: it exists, is well formed, and is no
    * instance of the fixture source's streams. Null or omitted when the owner holds none. */
   readonly otherSourceInstanceId?: () => Promise<string | null>;

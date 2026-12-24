@@ -138,7 +138,7 @@ describe("starting the owner on the declared address", () => {
     let url = "about:blank"; let navigations = 0;
     const page = {
       navigate: async (to: string) => { navigations += 1; if (navigations > 1 && landsOnSecond) url = to; },
-      waitForLoad: async () => {},
+      pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => {},
       url: async () => url,
       html: async () => "<html></html>",
       // The page's network events, which the owner reads for its own writes; this page sends none.

@@ -27,7 +27,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
-import { packagesAbsentPath } from "./lifecycle-absent-path.ts";
+import { advanceErasureAbsent, fromAdvanceErasure, noAdvanceErasureFor, packagesAbsentPath } from "./lifecycle-absent-path.ts";
 import {
   endedAsAnswered,
   entry,
@@ -43,9 +43,12 @@ import {
   recorded,
   refreshExchange,
   restoreFromBackup,
+  restorePathGate,
   time,
+  endsWithWindow,
+  windowClosed,
 } from "./lifecycle-case.ts";
-import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedByAssessment, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 import {
   beforeEnding,
@@ -62,6 +65,7 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 import { forRecord } from "./lifecycle-record-verdict.ts";
+import { supersededRevocationUndecided } from "./lifecycle-revocation.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -138,8 +142,8 @@ async function closedSingleUse(
       `the first single-use access token lasts until ${iso(single.tokenExpiresAt)}, longer than a real wait of 30 minutes, and its lifetime is set by the server's own configuration`
     );
   }
-  await fixture.advanceTo(single.tokenExpiresAt + 1000);
-  return matches(entry(await query(single), single), "window_closed", "permitted")
+  await fixture.advanceTo((endsWithWindow(single) ? Math.max(single.expiresAt, single.tokenExpiresAt) : single.tokenExpiresAt) + 1000);
+  return windowClosed(entry(await query(single), single), single, "permitted")
     ? single
     : notRun(
         reason.fixture(
@@ -308,7 +312,11 @@ const expiry = (advanceElection: boolean) =>
       ? "P6. An advance erasure election leaves read authority open until expiry and becomes effective exactly then."
       : "P6. Expiry ends reads and by itself gives no erasure instruction.",
     "protocol-visible",
-    async (fixture, query) => {
+    async (fixture, query, deployment) => {
+      const noElection = advanceElection ? advanceErasureAbsent(deployment) : undefined;
+      if (noElection) {
+        return noElection;
+      }
       if (!fixture.read) {
         return notRun(
           reason.control("lifecycleDeployment.open.read", "No normal read endpoint for a before and after control.")
@@ -364,12 +372,13 @@ const lifecycleAuthentication = lifecycleCase(
   // only an expired token. Nothing moves a clock.
   async (fixture, query) => {
     const foreign = await fixture.issue({ client: "fixture-b" });
+    // Both comparison grants are issued first: the short grant's clock runs from its own issuance.
+    const uncovered = await fixture.issue({ client: REAL_EXPIRY_CLIENT });
     const issued = await issueShortGrant(fixture);
     if (!isShortGrant(issued)) {
       return issued;
     }
     const { grant, deadline } = issued;
-    const uncovered = await fixture.issue({ client: REAL_EXPIRY_CLIENT });
     if (
       !(uncovered && foreign) ||
       grant.clientId !== uncovered.clientId ||
@@ -1238,7 +1247,7 @@ const staleElection = lifecycleCase(
   "D1-stale-advance-election-never-establishes-erasure",
   "D1. A stale advance election may not supply obsolete effective or stop-use times.",
   "protocol-visible",
-  async (fixture, query) => {
+  fromAdvanceErasure(async (fixture, query) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore or replica controls.");
     }
@@ -1296,7 +1305,7 @@ const staleElection = lifecycleCase(
       )
       ? pass()
       : fail("A restore exposed the old election or inferred new erasure clocks from stale state.");
-  },
+  }),
   { restores: "database-only" }
 );
 
@@ -1464,19 +1473,80 @@ export async function loseNewestHistory(
 /** The owner stages that say a terminal event is recorded: an applied delete is shown at one of these, never as pending. */
 const RECORDED_OR_LATER: ReadonlySet<string> = new Set(["recorded", "sent", "receipt-reported", "completed"]);
 
+/**
+ * Core 1814: a lost history the deployment does not declare detected is a limitation of it, not a failure. A kit that can
+ * lose and give back the history takes the case whatever it declares. One that cannot leaves the case at its declaration
+ * only when it declares the path undetected and also one store and no replica: a server with a single store that detects
+ * no restore has no state in which it runs but knows its history is unavailable. Without that the case stays undecided.
+ */
+const undetectedHistoryLoss = (fixture: LifecycleFixture, deployment: LifecycleDeployment): CaseVerdict | undefined =>
+  fixture.loseHistory && fixture.restoreAuthoritativeHistory
+    ? undefined
+    : deployment.singleStoreNoReplica && deployment.detectedRestorePaths && restorePathGate(deployment, "history-loss");
+
+/** What else leaves a history-loss case undecided: a loss declared undetected without the one-store declaration. */
+const oneStoreNeed = (deployment: LifecycleDeployment): string =>
+  deployment.detectedRestorePaths?.includes("history-loss") === false && !deployment.singleStoreNoReplica
+    ? " The kit declares no history loss detected but not `singleStoreNoReplica`, without which this rule stays undecided."
+    : "";
+
+/**
+ * Core 1739: "When the AS cannot compute an answer from ordered state, it returns HTTP 503 `temporarily_unavailable` with
+ * `Retry-After`." The rule needs no lost history: a history the AS cannot read for a while leaves it just as unable to
+ * compute. The operator takes the store the history is kept in out of the AS's reach, asks, and puts it back; the same
+ * question answered before and after shows that the store was what the answer depended on.
+ */
+async function unreadableHistoryAnswer(fixture: LifecycleFixture, query: LifecycleClient): Promise<CaseVerdict> {
+  const { interruptHistoryReads, repairHistoryReads } = fixture;
+  if (!(interruptHistoryReads && repairHistoryReads)) {
+    return lifecycleControlGap(fixture, ["interruptHistoryReads", "repairHistoryReads"], "No history the operator can take out of the AS's reach and put back.");
+  }
+  const grant = await fixture.issue({});
+  const allowed = async () => grant !== null && matches(entry(await query(grant), grant), "active", "permitted");
+  if (!(grant && (await allowed()))) {
+    return notRun(reason.fixture("live-grant-before-history-fault", "No live grant or working assessment before the fault."));
+  }
+  await interruptHistoryReads();
+  let answer: PdppResponse;
+  try {
+    answer = await decidingRun(() => query(grant));
+  } finally {
+    await repairHistoryReads();
+  }
+  if (!(await allowed())) {
+    return inconclusive("The lifecycle query did not answer for the live grant again once its history could be read.", [answer.evidence]);
+  }
+  if (answer.status === 0) {
+    return inconclusive("The lifecycle query got no HTTP answer while the history could not be read.", [answer.evidence]);
+  }
+  return answer.status === 503 && object(answer.json).error === "temporarily_unavailable" && answer.headers.get("retry-after")
+    ? pass([answer.evidence])
+    : fail("While its history could not be read, the lifecycle query did not answer HTTP 503 temporarily_unavailable with Retry-After.", [
+        answer.evidence,
+      ]);
+}
+
 const historyLoss = disruptiveCase(lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
   "adapter-observed",
   async (fixture, query, deployment, _metadata, adapter) => {
+    const undetected = undetectedHistoryLoss(fixture, deployment);
+    if (undetected) {
+      return { ...undetected, byRecord: { "7-1739-3": await unreadableHistoryAnswer(fixture, query) } } as CaseVerdict;
+    }
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
-      return lifecycleControlGap(
+      const gap = lifecycleControlGap(
         fixture,
         ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "exchangeRefresh", "introspect"],
-        "No history loss, authoritative recovery, and enforcement probes."
+        `No history loss, authoritative recovery, and enforcement probes.${oneStoreNeed(deployment)}`
       );
+      // A server that declares the loss undetected owes the answer it cannot compute all the same (Core 1739).
+      return deployment.detectedRestorePaths?.includes("history-loss") === false
+        ? ({ ...gap, byRecord: { "7-1739-3": await unreadableHistoryAnswer(fixture, query) } } as CaseVerdict)
+        : gap;
     }
     const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({ refresh: true });
@@ -1491,7 +1561,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
     // and the moment history is back.
-    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lossAt = clock.real ? productNow(fixture) : clock.T0 + 2 * clock.HOUR;
     const lost = await loseNewestHistory(fixture, adapter, deployment);
     if ("stopped" in lost) {
       return lost.stopped;
@@ -1539,7 +1609,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
       }
       let restoredAt = lossAt + 2 * HOUR;
       if (clock.real) {
-        await advance(fixture, clock, Date.now() + clock.HOUR);
+        await advance(fixture, clock, productNow(fixture) + clock.HOUR);
       } else {
         await fixture.advanceTo(restoredAt);
       }
@@ -1550,7 +1620,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
       }
       const { after } = recovered;
       if (clock.real) {
-        restoredAt = Date.now();
+        restoredAt = productNow(fixture);
       }
       const endedAt = time(after.ended_at);
       if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
@@ -1588,13 +1658,17 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
   "D4. While history is unavailable, an owner action the AS cannot record durably is not acknowledged, or is applied before the first recovered answer.",
   "adapter-observed",
   async (fixture, query, deployment, _metadata, adapter) => {
+    const undetected = undetectedHistoryLoss(fixture, deployment);
+    if (undetected) {
+      return undetected;
+    }
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, failNextPendingActionWrite, observePendingActionWriteFailure } =
       fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && failNextPendingActionWrite && observePendingActionWriteFailure)) {
       return lifecycleControlGap(
         fixture,
         ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "failNextPendingActionWrite", "observePendingActionWriteFailure"],
-        "No history loss, authoritative recovery, owner review, and failing record write for one request."
+        `No history loss, authoritative recovery, owner review, and failing record write for one request.${oneStoreNeed(deployment)}`
       );
     }
     const clock = await lifecycleClock(fixture);
@@ -1603,7 +1677,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
       return notRun(reason.fixture("live-grant-before-history-loss", "No live grant or working pre-loss assessment."));
     }
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
-    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lossAt = clock.real ? productNow(fixture) : clock.T0 + 2 * clock.HOUR;
     const lost = await loseNewestHistory(fixture, adapter, deployment);
     if ("stopped" in lost) {
       return lost.stopped;
@@ -1627,7 +1701,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
     const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
     let restoredAt = lossAt + 2 * HOUR;
     if (clock.real) {
-      await advance(fixture, clock, Date.now() + clock.HOUR);
+      await advance(fixture, clock, productNow(fixture) + clock.HOUR);
     } else {
       await fixture.advanceTo(restoredAt);
     }
@@ -1638,7 +1712,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
     }
     const { after } = recovered;
     if (clock.real) {
-      restoredAt = Date.now();
+      restoredAt = productNow(fixture);
     }
     const endedAt = time(after.ended_at);
     const applied = endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt);
@@ -1716,11 +1790,25 @@ const packageCase = (
 async function packageDisconnect(
   fixture: LifecycleFixture,
   bundle: LifecyclePackageFixture
-): Promise<PdppResponse | null> {
+): Promise<{ readonly status: number | null; readonly json?: unknown; readonly headers?: Headers } | null> {
   const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   const endpoint = object(metadata.json).pdpp_package_disconnect_endpoint;
-  if (metadata.status !== 200 || typeof endpoint !== "string") {
+  if (metadata.status !== 200) {
     return null;
+  }
+  if (typeof endpoint !== "string") {
+    // Core 2781: a revocation of the refresh token conveys the owner's choice for every grant that its family or package covers.
+    if (!(bundle.refreshToken && fixture.revokeToken)) {
+      return null;
+    }
+    let headers: Headers | undefined;
+    const status = await fixture.revokeToken(bundle.refreshToken, "refresh_token", {
+      disposition: "delete",
+      observeHeaders: (seen) => {
+        headers = seen;
+      },
+    });
+    return { status, ...(headers && { headers }) };
   }
   return await request(fixture.metadataUrl, endpoint, {
     method: "POST",
@@ -1745,7 +1833,7 @@ async function checkPartialDisconnect(
   fixture: LifecycleFixture,
   query: LifecycleClient,
   bundle: LifecyclePackageFixture,
-  response: PdppResponse | null
+  response: Awaited<ReturnType<typeof packageDisconnect>>
 ): Promise<CaseVerdict | undefined> {
   const [a, b] = bundle.children;
   const result = object(response?.json);
@@ -1754,7 +1842,7 @@ async function checkPartialDisconnect(
   if (
     response?.status !== 503 ||
     result.error !== "temporarily_unavailable" ||
-    !response.headers.get("retry-after") ||
+    !response.headers?.get("retry-after") ||
     rows.length !== 2 ||
     !rows.some((row) => row.grant_id === a.grantId && row.status === "pending") ||
     !rows.some((row) => row.grant_id === b.grantId && row.status === "recorded")
@@ -1782,7 +1870,7 @@ const pause = waitForCaseWallClock;
  * P1a without the clock: the child's ending and the later package delete are separated by a short real pause, and
  * every ending is judged against the answer's own times (Core 2783: 200 only when every requested ending is durable).
  */
-async function packageDeleteIncludesEndedChild(
+export async function packageDeleteIncludesEndedChild(
   fixture: LifecycleFixture,
   query: LifecycleClient,
   bundle: LifecyclePackageFixture
@@ -1806,6 +1894,9 @@ async function packageDeleteIncludesEndedChild(
   }
   await pause(REAL_PAUSE_MS);
   const result = await packageDisconnect(fixture, bundle);
+  if (result !== null && result.status === null) {
+    return inconclusive("The client's delete for the whole package got no answer that decides it.");
+  }
   if (result?.status !== 200 || !endedByAssessment(entry(await query(b), b), "revoked", "erase")) {
     return fail("Authenticated delete did not complete for both children.");
   }
@@ -1813,6 +1904,79 @@ async function packageDeleteIncludesEndedChild(
   return endedByAssessment(endedAnswer, "revoked", "erase") && time(endedAnswer.ended_at) === time(keptAnswer.ended_at)
     ? pass()
     : fail("The ended child was skipped or its original ending was replaced.");
+}
+
+/**
+ * P1a's variant through the client's ordinary revocation (Core 2781, 2783), for an AS that advertises no package endpoint.
+ * The write that ends the active child fails once. The request is then not complete (503), each child has its earlier
+ * answer or its whole result, and the retry completes both without a change of the first ending or of a recorded instruction.
+ */
+export async function interruptedFamilyDelete(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  bundle: LifecyclePackageFixture
+): Promise<CaseVerdict> {
+  const [a, b] = bundle.children;
+  if (!(bundle.refreshToken && fixture.revokeToken && fixture.failNextChildWrite && fixture.observeChildWriteInterruption)) {
+    return lifecycleControlGap(
+      fixture,
+      ["revokeToken", "failNextChildWrite", "observeChildWriteInterruption"],
+      "No client revocation of a credential that covers two grants, with a witnessed failure of one write."
+    );
+  }
+  const { acknowledged } = await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" });
+  const kept = entry(await query(a), a);
+  if (!(acknowledged && endedByAssessment(kept, "revoked", "permitted") && matches(entry(await query(b), b), "active", "permitted"))) {
+    return notRun(
+      reason.fixture("package-with-revoked-and-active-children", "The fixture did not establish a package with one revoked and one active child.")
+    );
+  }
+  await pause(REAL_PAUSE_MS);
+  await fixture.failNextChildWrite(b.grantId);
+  const interrupted = await packageDisconnect(fixture, bundle);
+  const witness = await fixture.observeChildWriteInterruption();
+  if (witness?.grantId !== b.grantId) {
+    return notRun(reason.fixture("independently-witnessed-interrupted-write", "No independent witness that the write for the active child failed."));
+  }
+  if (interrupted?.status !== 503) {
+    return interrupted === null || interrupted.status === null
+      ? inconclusive("The interrupted delete got no answer.")
+      : fail(`The client's delete was answered HTTP ${interrupted.status}, not 503, although the write for one grant had failed.`);
+  }
+  if (interrupted.headers && !interrupted.headers.get("retry-after")) {
+    return fail("The client's delete was answered HTTP 503 without Retry-After.");
+  }
+  const firstEnding = (answer: WireObject) => time(answer.ended_at) === time(kept.ended_at);
+  const between = [entry(await query(a), a), entry(await query(b), b)] as const;
+  const erased = between.map((answer) => endedByAssessment(answer, "revoked", "erase"));
+  if (
+    !((erased[0] || endedByAssessment(between[0], "revoked", "permitted")) && firstEnding(between[0])) ||
+    !(erased[1] || matches(between[1], "active", "permitted"))
+  ) {
+    return fail("After the interrupted delete a grant had neither its earlier answer nor its whole result.");
+  }
+  await pause(REAL_PAUSE_MS);
+  // The second request is a retry of the first; the third repeats a request that is complete.
+  const answers: (readonly [WireObject, WireObject])[] = [];
+  for (const step of ["retry", "repeat"] as const) {
+    const reply = await packageDisconnect(fixture, bundle);
+    if (reply === null || supersededRevocationUndecided(reply.status)) {
+      return inconclusive(`The ${step} of the client's delete got no answer that decides it.`);
+    }
+    const now = [entry(await query(a), a), entry(await query(b), b)] as const;
+    if (reply.status !== 200 || !now.every((answer) => endedByAssessment(answer, "revoked", "erase")) || !firstEnding(now[0])) {
+      return fail(`The ${step} did not give both grants the delete, or it replaced the ended child's first ending.`);
+    }
+    const earlier = answers.at(-1) ?? between.map((answer, i) => (erased[i] ? answer : now[i]));
+    if (!now.every((answer, i) => sameInstruction(earlier[i] as WireObject, answer) && time(answer.ended_at) === time((earlier[i] as WireObject).ended_at))) {
+      return fail(`The ${step} changed an instruction or an ending that was already recorded.`);
+    }
+    answers.push(now);
+    await pause(REAL_PAUSE_MS);
+  }
+  return interrupted.headers
+    ? pass()
+    : notRun(reason.control("lifecycleDeployment.open.revokeToken", "revokeToken handed over no headers, so Retry-After on the 503 was not read."));
 }
 
 const PARTIAL_RESULT_NEED = reason.control(
@@ -1841,6 +2005,9 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
       }
       if (!partial) {
         return packageDeleteIncludesEndedChild(fixture, query, bundle);
+      }
+      if (typeof object((await request(fixture.metadataUrl, fixture.metadataUrl)).json).pdpp_package_disconnect_endpoint !== "string") {
+        return interruptedFamilyDelete(fixture, query, bundle);
       }
       const [a, b] = bundle.children;
       await fixture.advanceTo(T0 + HOUR);
@@ -1900,22 +2067,47 @@ export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict 
   );
 }
 
+const COVERAGE_NOTE =
+  "The product declares no read that names one grant of a shared key. Which grants the key still covers was read from the server's authenticated introspection of the key, from which a separate resource server must enforce (Core, Token introspection).";
+
+/**
+ * Whether a shared key still reads under one of its grants, as a status. A product whose child read the kit does not
+ * declare is asked through introspection: a grant the answer lists is served, one it leaves out, or a key it reports
+ * inactive, is refused, and any other answer decides nothing.
+ */
+function packageChildReader(fixture: LifecycleFixture): LifecycleFixture["readPackageChild"] {
+  const { introspect, readPackageChild } = fixture;
+  if (readPackageChild || !introspect) {
+    return readPackageChild;
+  }
+  return async (accessToken, grantId) => {
+    const answer = object(await introspect(accessToken));
+    if (answer.active === false) {
+      return 401;
+    }
+    if (answer.active !== true || !Array.isArray(answer.authorization_details)) {
+      return 0;
+    }
+    return answer.authorization_details.some((detail) => object(object(detail).grant).grant_id === grantId) ? 200 : 403;
+  };
+}
+
 const observeWithdrawPackageChild = packageCase(
   "AS-26",
   "P2-package-sibling-remains-readable",
   "P2. Withdrawing one package child with delete leaves the sibling readable and lifecycle permitted.",
   async (fixture, query) => {
     const bundle = await fixture.issuePackage?.();
-    if (!(bundle && fixture.readPackageChild)) {
+    const readPackageChild = packageChildReader(fixture);
+    if (!(bundle && readPackageChild)) {
       return notRun(
         reason.fixture("issued-package-and-child-read", "No package issuance and resource read observation.")
       );
     }
     const [a, b] = bundle.children;
-    const { readPackageChild } = fixture;
     if (
       (await readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
-      (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200
+      (await readPackageChild(bundle.accessToken, b.grantId)) !== 200
     ) {
       return notRun(
         reason.fixture("readable-package-children", "The shared credential did not originally read both children.")
@@ -1935,7 +2127,7 @@ const observeWithdrawPackageChild = packageCase(
     const openAfterWithdrawal = served(withdrawnRead)
       ? fail("The revoked package child still read after withdrawal.")
       : undefined;
-    return await completeLifecycleVerdicts(
+    const verdict = await completeLifecycleVerdicts(
       byRecord,
       async () => {
         const withdrawn = await query(a);
@@ -1972,6 +2164,9 @@ const observeWithdrawPackageChild = packageCase(
       },
       openAfterWithdrawal
     );
+    return fixture.readPackageChild
+      ? verdict
+      : { ...verdict, observation: { kind: "protocol-visible", provenanceNote: COVERAGE_NOTE } };
   },
   {},
   { packageReply: true }
@@ -2151,12 +2346,11 @@ const distinctWithdrawal = lifecycleCase(
     }
     const ids = [continuous.grantId, single.grantId];
     // The consumed grant's window was waited out by moving the product's clock: the ending is stamped on that clock.
-    const productNow = () => fixture.now?.() ?? Date.now();
-    const sentAt = productNow();
+    const sentAt = productNow(fixture);
     const ending = await decidingRun(() =>
       fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" })
     );
-    const receivedAt = productNow();
+    const receivedAt = productNow(fixture);
     const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
     if (!ending.acknowledged) {
       return fail(failure);
@@ -2166,10 +2360,16 @@ const distinctWithdrawal = lifecycleCase(
     const evidence = [kept.evidence, erased.evidence];
     const keptUnavailable = isNonDecision(kept.status);
     const erasedUnavailable = isNonDecision(erased.status);
+    // Core 1731: a grant keeps its first ending. One that expired with its window stays `expired` and only takes the choice.
+    const alreadyExpired = endsWithWindow(single);
+    const erasedAsChosen = () =>
+      alreadyExpired
+        ? windowClosed(entry(erased, single), single, "erase")
+        : endedWithinRequest(entry(erased, single), "revoked", "erase", sentAt, receivedAt);
     if (
       !(keptUnavailable || endedWithinRequest(entry(kept, continuous), "revoked", "permitted", sentAt, receivedAt)) ||
-      !(erasedUnavailable || endedWithinRequest(entry(erased, single), "revoked", "erase", sentAt, receivedAt)) ||
-      (!(keptUnavailable || erasedUnavailable) &&
+      !(erasedUnavailable || erasedAsChosen()) ||
+      (!(keptUnavailable || erasedUnavailable || alreadyExpired) &&
         time(entry(kept, continuous).ended_at) !== time(entry(erased, single).ended_at))
     ) {
       return fail(failure, evidence);
@@ -2432,7 +2632,14 @@ const heldDataAtExpiry = (elected: boolean) =>
       ? "An advance deletion election answers erase at the original expiry."
       : "An expired grant with no election answers expired and permitted.",
     "protocol-visible",
-    async (fixture, query) => {
+    async (fixture, query, deployment) => {
+      const noElection = elected ? advanceErasureAbsent(deployment) : undefined;
+      if (noElection) {
+        return {
+          ...noElection,
+          byRecord: { "P6-3": noAdvanceErasureFor(noElection, { coreLine: 2672, condition: "the owner elected deletion in advance" }) },
+        };
+      }
       const issued = await issueShortGrant(fixture);
       if (!isShortGrant(issued)) {
         return issued;

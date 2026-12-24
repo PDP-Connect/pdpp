@@ -15,6 +15,7 @@ import type {
   ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, request } from "../harness/http.ts";
@@ -395,6 +396,8 @@ async function agesOut(
   rule: string
 ): Promise<void> {
   const facet = facetOf(family);
+  // An ordinary token of an hour never comes near its exp in a case: ask for short ones before the grant is issued.
+  if (change === "exp-soon") await facet.shortenTokens?.();
   const { instances, streams } = family.fixture.cast;
   const { primary } = streams;
   const declared = family.fixture.streams.find(({ name }) => name === primary);
@@ -659,7 +662,7 @@ function resolvesLocally(family: ResourcesFamily): boolean {
  * ended through the product's ordinary revocation, and the next read is refused as an inactive token. The server
  * resolved the bearer from its own state, so the refusal can only come from that resolution.
  */
-function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
+export function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
   const seen = new Observation("Client read before and after the product revokes the grant");
   return observeLeg(seen, async () => {
     const facet = facetOf(family);
@@ -689,7 +692,9 @@ function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
       "The response omitted the required Bearer invalid_token challenge.",
       "a response to the revoked bearer"
     );
-    expectRefused(seen, after, "a grant the product revoked", { status: 401, code: "authentication_error" });
+    // Core 2434: an RS that reads grant lifecycle state itself, as a co-located one does, may name the cause.
+    const code = matchesResourceError(after, "grant_revoked") ? "grant_revoked" : "authentication_error";
+    expectRefused(seen, after, "a grant the product revoked", { status: 401, code });
     seen.cite(
       "A client token with an active answer but no resolved grant cannot be built on a co-located server: token_kind is NOT NULL, and a token with no grant resolves inactive (tokens.ts:489-497). The revoked grant is the reachable arm."
     );
@@ -757,6 +762,11 @@ export async function measuredCoLocation(family: ResourcesFamily): Promise<Measu
 
 const asksItself = async (family: ResourcesFamily): Promise<boolean> => (await coLocationOf(family))?.askedItself === true;
 
+/** The suite's own log (not a verdict): why no co-location was measured, so the cases that then do not run can be read. */
+function unmeasured(why: string): undefined {
+  process.stderr.write(`co-location not measured: ${why}\n`);
+}
+
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | undefined> {
@@ -768,13 +778,29 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
     if (!(outbound && resolvesLocally(family))) return undefined;
     const mark = await outbound.mark();
     const reads = await localRevokedRead(family);
-    if (reads.outcome !== "pass") return undefined;
+    if (reads.outcome !== "pass") return unmeasured(`the revoked read did not pass: ${JSON.stringify(reads).slice(0, 600)}`);
     const source = "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)";
     const own = await outbound.ownListeners?.();
     if (own) {
       const all = (await outbound.since(0)).filter(({ port }) => port !== DNS_PORT);
       const toItself = ({ address, port }: { readonly address: string; readonly port: number }) => LOOPBACK_ADDRESSES.has(address) && own.ports.includes(port);
-      if (!all.every(toItself)) return undefined;
+      const elsewhere = all.filter((connect) => !toItself(connect));
+      if (elsewhere.length > 0) {
+        const named = elsewhere.slice(0, 5).map(({ address, port }) => `${address}:${port}`).join(", ");
+        // A server may look for updates when it starts. Such a connection decides about a later token only while it is open.
+        const quiet = await quietReads(family, outbound, toItself);
+        if (typeof quiet === "string") return unmeasured(`it connected elsewhere: ${named}; ${quiet}`);
+        return {
+          askedItself: quiet.askedItself || all.some(toItself),
+          evidence: [
+            ...own.evidence,
+            {
+              source: `${source}, and the connections that process held open`,
+              observation: `The process had connected elsewhere after its start (${named}). Once it held no connection open but those between its own two listeners (none excepted), it issued a new client grant, served it, ended it and refused it, and it opened no connection to anything but itself in that time (DNS and the run's own client-document host excepted), so no other server decided about that token.`,
+            },
+          ],
+        };
+      }
       return {
         askedItself: all.length > 0,
         evidence: [
@@ -787,7 +813,7 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
       };
     }
     const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
-    if (connects.length > 0) return undefined;
+    if (connects.length > 0) return unmeasured(`it opened ${connects.length} connections during the reads`);
     // The product's own replies say which authorization server it names: a trace alone is the launcher's word.
     const served = await servedOwnAuthorizationServer(family);
     if (!served) return undefined;
@@ -805,6 +831,39 @@ function coLocationOf(family: ResourcesFamily): Promise<MeasuredCoLocation | und
   })().catch(() => undefined);
   measuredColocation.set(key, measured);
   return measured;
+}
+
+/** One second each: longer than an HTTP client keeps an idle connection, and short beside the time a case has. */
+const QUIET_TRIES = 15;
+
+/**
+ * The grant, read, ending and refusal of `localRevokedRead` made while the process holds no connection to another server.
+ * The mark comes before the look at the open connections, so one opened in between is in the trace that is read after.
+ * A connection already open is excepted for nothing but the server itself: name lookups and the run's client-document host
+ * are excepted only for connections opened during the reads. Returns why it was not seen, as text.
+ */
+async function quietReads(
+  family: ResourcesFamily,
+  outbound: NonNullable<ResourceIntrospectionFacet["outbound"]>,
+  toItself: (connect: { readonly address: string; readonly port: number }) => boolean
+): Promise<string | { readonly askedItself: boolean }> {
+  for (let tries = 0; tries < QUIET_TRIES; tries += 1) {
+    const mark = await outbound.mark();
+    const open = await outbound.open?.();
+    if (open === undefined) return "the launcher does not say which connections are open";
+    if (!open.every(toItself)) {
+      await waitForCaseWallClock(1000);
+      continue;
+    }
+    const reads = await localRevokedRead(family);
+    if (reads.outcome !== "pass") return `the revoked read did not pass while no connection was open: ${JSON.stringify(reads).slice(0, 300)}`;
+    const during = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
+    const elsewhere = during.filter((connect) => !toItself(connect));
+    return elsewhere.length === 0
+      ? { askedItself: during.length > 0 }
+      : `it opened ${elsewhere.length} connections elsewhere during the reads`;
+  }
+  return "it always held a connection elsewhere open";
 }
 
 /**
@@ -847,6 +906,10 @@ function localUnstoredBinding(family: ResourcesFamily): Promise<AssertionOutcome
     const after = await seen.get(family, path, { token: grant.token, query });
     if (!decidedRead(after)) {
       seen.unresolved("a decided protected reply after the owner ended the granted connection");
+      return;
+    }
+    if (after.status === 200 && family.ownerRemovalDeletes === false) {
+      seen.unresolved("a removal that leaves no stored connection: the client still reads after `instanceDisconnect`, which may keep the records, and the kit names no `instanceDelete` route");
       return;
     }
     expectRefused(seen, after, "a binding that names no stored instance", GRANT_INVALID);

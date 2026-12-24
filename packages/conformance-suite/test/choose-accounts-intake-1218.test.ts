@@ -24,7 +24,7 @@ describe("choose-accounts repeats over the owner's account picks", () => {
 
   it("intake allows both lists in a choose-accounts task only, and the choice lists in narrow", () => {
     assert.deepEqual(EACH_FOR["choose-accounts"], ["decision.pickInstances", "decision.afterPicks"]);
-    assert.equal(EACH_FOR.approve, undefined);
+    assert.deepEqual(EACH_FOR.approve, ["decision.declineDetails"]);
     assert.equal(EACH_FOR.narrow?.includes("decision.pickInstances"), false);
   });
 });

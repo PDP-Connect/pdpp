@@ -30,9 +30,11 @@ import {
   servedHandle,
 } from "./resource-family-kit.ts";
 import {
-  colocatedSingleSubject,
+  colocatedOwners,
   type IsolationRead,
   observeColocatedIsolation,
+  observeSharedServerIsolation,
+  sharedServerOwners,
 } from "./resource-family-colocated-owner.ts";
 import { active, awaitCacheLapse, open, openOrLocal, read } from "./resource-family-separated.ts";
 
@@ -79,7 +81,7 @@ function ownerCase(
   /** For a co-located target with no separated fixture: the case judges the product's own answers to ordinary requests. */
   local?: (probe: { family: ResourcesFamily; seen: Observation; get: Reader; owner: string }) => Promise<void>,
   /** When given, a target without a separated fixture takes `local` only if this holds; otherwise it stops as for no fixture. */
-  eligible?: typeof colocatedSingleSubject
+  eligible?: typeof colocatedOwners
 ) {
   return defineCase(slug, [id], async (family, context) => {
     const facet = local ? await openOrLocal(family) : await open(family);
@@ -194,17 +196,20 @@ const ignoresForeignSubject = ownerCase(
     );
   },
   "real-wait",
-  singleSubjectVariant("detail"),
-  colocatedSingleSubject
+  colocatedVariant("detail"),
+  colocatedOwners
 );
 
 /**
- * A co-located server serves one subject, so no introspection answer can be switched inside it. The variant reads with
- * two owners on two servers instead (resource-family-colocated-owner.ts) and says what that cannot show.
+ * No introspection answer can be switched inside a co-located server. The variant reads with two owners instead, on one
+ * server where the product serves several and on two servers where it serves one each
+ * (resource-family-colocated-owner.ts), and says what that cannot show.
  */
-function singleSubjectVariant(read: IsolationRead) {
+function colocatedVariant(read: IsolationRead) {
   return ({ family, seen, owner }: { family: ResourcesFamily; seen: Observation; owner: string }) =>
-    observeColocatedIsolation(family, seen, owner, read);
+    sharedServerOwners(family)
+      ? observeSharedServerIsolation(family, seen, read)
+      : observeColocatedIsolation(family, seen, owner, read);
 }
 
 function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
@@ -270,8 +275,8 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
     },
     // Blocked: the subject change needs a crafted AS answer (facet.answer), which no ordinary control supplies.
     "fixture-clock",
-    singleSubjectVariant(sync ? "sync" : "list"),
-    colocatedSingleSubject
+    colocatedVariant(sync ? "sync" : "list"),
+    colocatedOwners
   );
 }
 

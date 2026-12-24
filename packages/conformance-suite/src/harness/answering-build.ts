@@ -19,7 +19,7 @@ export interface AnsweredBuild {
   readonly commit: string;
   readonly dirty: boolean;
   /** "embedded" (written at build time), "git" (read at start-up), or "launcher" (set by whoever started it). */
-  readonly source: BuildSource;
+  readonly source: BuildSource | "header";
 }
 
 const BUILD_SOURCES = ["embedded", "git", "launcher"] as const;
@@ -63,6 +63,16 @@ export function answeredBuildOf(health: unknown): AnsweredBuild | undefined {
  * Equal only when the commit and the dirty flag both match and the server measured its own build. A build the launcher
  * declared to the server is what the launcher said, not what the server ran, so it is kept apart and never equal.
  */
+/** A configured header reports a build without claiming how it was obtained. */
+export function headerBuildOf(value: string | null): AnsweredBuild | undefined {
+  const match = /^(?:[^,+\s]+\+)?([0-9a-f]{40}|[0-9a-f]{64})([+.-]dirty)?$/u.exec(value?.trim() ?? "");
+  if (!match?.[1]) return undefined;
+  return { commit: match[1], dirty: match[2] !== undefined, source: "header" };
+}
+
+export const isBuildHeaderName = (value: unknown): value is string =>
+  typeof value === "string" && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(value);
+
 export function compareBuild(
   declared: DeclaredBuild | undefined,
   answered: AnsweredBuild | undefined
@@ -102,7 +112,8 @@ export function comparisonNote(comparison: BuildComparison): string {
 export async function measureAnsweringBuild(
   healthUrl: string | undefined,
   declared: DeclaredBuild | undefined,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  healthBuildHeader?: string
 ): Promise<MeasuredBuild> {
   if (!declared) {
     return { comparison: compareBuild(undefined, undefined) };
@@ -125,7 +136,22 @@ export async function measureAnsweringBuild(
         evidence: reply.evidence,
       };
     }
-    return { comparison: compareBuild(declared, answeredBuildOf(reply.json)), evidence: reply.evidence };
+    const body = answeredBuildOf(reply.json);
+    if (healthBuildHeader !== undefined) {
+      if (!isBuildHeaderName(healthBuildHeader)) {
+        return { comparison: { kind: "absent", why: "The configured build header name is invalid.", declared }, evidence: reply.evidence };
+      }
+      const reported = headerBuildOf(reply.headers.get(healthBuildHeader));
+      if (!reported) {
+        return { comparison: { kind: "absent", why: `The answering server did not report one valid build in header ${healthBuildHeader}.`, declared }, evidence: reply.evidence };
+      }
+      if (body && (reported.commit !== body.commit || reported.dirty !== body.dirty)) {
+        return { comparison: { kind: "absent", why: `The answering server's build in header ${healthBuildHeader} disagrees with its body.`, declared }, evidence: reply.evidence };
+      }
+      // A matching launcher-declared body must not be promoted to an independently measured build.
+      return { comparison: compareBuild(declared, body ?? reported), evidence: reply.evidence };
+    }
+    return { comparison: compareBuild(declared, body), evidence: reply.evidence };
   } catch {
     return {
       comparison: {

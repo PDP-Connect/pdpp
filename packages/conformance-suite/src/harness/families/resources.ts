@@ -433,6 +433,8 @@ export interface ResourceIntrospectionFacet {
     readonly mark: () => Promise<number>;
     readonly since: (mark: number) => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[]>;
     /** On the traced instance: the two listener ports the suite saw one process hold, with that observation. Undefined otherwise. */
+    /** The outbound connections the server's process holds open now, those to the client document host set aside; undefined when the launcher does not say. */
+    readonly open?: () => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[] | undefined>;
     readonly ownListeners?: () => Promise<{ readonly ports: readonly number[]; readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] } | undefined>;
   };
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
@@ -465,6 +467,8 @@ export interface ResourceIntrospectionFacet {
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
   restore?: (token: string) => void | Promise<void>;
+  /** Start the product again so that the access tokens it issues from now on end within about two minutes. */
+  readonly shortenTokens?: () => Promise<void>;
   /** Revoke the issued grant at the AS while its signed token is still valid by signature and exp. */
   revoke?: (grant: ResourceGrant) => Promise<void>;
   /** A captured successful revocation exchange for the previously issued grant. */
@@ -695,6 +699,25 @@ export interface OtherOwnerServer {
   readonly close?: () => Promise<void>;
 }
 
+/**
+ * One throwaway server that serves two owners, for a deployment whose servers hold several people's stores. Each owner has
+ * an own credential and one record, in the same stream, that only that owner wrote.
+ */
+export interface SharedOwnerServer {
+  /** Absolute URL the server's Core endpoint paths extend (no trailing slash). */
+  readonly queryBase: string;
+  readonly stream: string;
+  /** For each owner, the bearer the server issued to them and the record that only they wrote. */
+  readonly owners: readonly [SharedServerOwner, SharedServerOwner];
+  /** Stops the server. The case that opened it calls this when it is done. */
+  readonly close?: () => Promise<void>;
+}
+
+export interface SharedServerOwner {
+  readonly ownerToken: string;
+  readonly recordId: string;
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
@@ -794,6 +817,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture | TargetEvidenceProfileFixture>;
   /**
+   * The kit's declaration answers that this deployment implements extensions of its own, so the measured deployment is
+   * one with extensions active. Its published metadata, not this answer, names them.
+   */
+  readonly implementsExtensions?: true;
+  /**
    * Provision the requested disposable configuration through normal deployment controls.
    * The complete installed profile set comes from the operator's inventory, independent of resource metadata.
    */
@@ -823,6 +851,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * on a disposable deployment, with an `afterCase` that puts the connection back.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
+  /**
+   * Called by a case just before the owner deletes a record the shared cast needs: the target may take a copy of its
+   * store, which its `afterCase` puts back. A product may never take an owner-deleted record again.
+   */
+  readonly beforeOwnerDelete?: () => Promise<void>;
+  /** True when `disconnectOwnerInstance` leaves no stored connection. Otherwise it may only stop the connection and keep its records. */
+  readonly ownerRemovalDeletes?: boolean;
   /**
    * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client
    * must authenticate to read. Read through the deployment's ordinary routes; nothing here is a control. The case asks
@@ -882,8 +917,18 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * Null when no such server can be offered.
    */
   readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
+  /**
+   * For a deployment that serves several owners on one server: a throwaway server with two of them, each with an own
+   * record. It lets the suite judge owner isolation inside one server. Null when no such server can be offered.
+   */
+  readonly openSharedOwnerServer?: () => Promise<SharedOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
+  /**
+   * The owner bearer in use now, for a product that issues a new one on every start: a case may change its stored kind for
+   * good, since the start that follows the change replaces it. The case asks again to see that it was replaced.
+   */
+  readonly renewedOwnerToken?: () => string | undefined;
   /**
    * Query members the product needs on every owner-token read, such as the connector the owner's records belong to.
    * Added to a request that carries the owner token; a member the case sets itself wins.
@@ -905,8 +950,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly profileTokenKindProbes?: readonly {
     readonly kind: string;
+    /** Another protected resource of the deployment accepts the kind; this resource refuses the valid credential (403). */
+    readonly otherResource?: true;
     readonly path: string;
-    readonly token: string;
+    /** The bearer, or how the run obtains one; undefined when this deployment gave none. */
+    readonly token: string | (() => Promise<string | undefined>);
   }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;

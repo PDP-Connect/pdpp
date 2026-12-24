@@ -190,6 +190,8 @@ export interface OwnerLifecycleHistory {
   disableLifecycle?: (token: string) => Promise<void>;
   /** Enable a disposable lifecycle query quota and exercise its actual HTTP 429 responses. */
   enableQueryLimit?: () => Promise<void>;
+  /** The product's own statement that it does not rate-limit lifecycle queries (`absentCapabilities.lifecycle-query-limit`). */
+  queryLimitAbsent?: string;
   /** Every reachable owner-ending surface for the fixture scope. */
   readonly endingSurfaces: readonly OwnerEndingSurface[];
   /** Exercise a real failed instruction write at the storage boundary before acknowledgement. */

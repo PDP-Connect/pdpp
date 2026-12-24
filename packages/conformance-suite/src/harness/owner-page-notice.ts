@@ -83,13 +83,28 @@ export function ownerPageNoticeText(value: OwnerPageNotice): string {
   return `Refusal shown on the owner's page${parts.length ? ` (${parts.join("; ")})` : ""}`;
 }
 
+/** The owner's page offers several accounts and takes one for a request, so no owner can approve two in one grant. */
+export class OneAccountPerRequest extends CaseStop {
+  static readonly said = "the owner's page takes one account for one request";
+  constructor() {
+    super({
+      outcome: "not-run",
+      reason: reason.control("owner-review.pick-several-accounts", "A page on which the owner can pick two accounts for one request"),
+      evidence: [{ source: "Owner's page (UI only)", observation: `Observed: ${OneAccountPerRequest.said}.` }],
+    });
+    this.name = "OneAccountPerRequest";
+  }
+}
+
 /** A typed stop on the product's page; deliberately not ProductAnswer and no synthetic exchange. */
 export class OwnerPageRefusal extends CaseStop {
   readonly notice: OwnerPageNotice;
   readonly member: string;
   /** The page named some, but not all, of the identifiers the refused request carried. The identifiers are never kept. */
   readonly singlesOut: boolean;
-  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice, options: { readonly singlesOut?: boolean } = {}) {
+  /** Only the opt-in entry observation can attest the shown document's navigation status. */
+  readonly documentStatusObserved: boolean;
+  constructor(member: string, raw: Readonly<Record<string, unknown>> | OwnerPageNotice, options: { readonly singlesOut?: boolean; readonly documentStatusObserved?: boolean } = {}) {
     const notice = ownerPageNotice(raw);
     const label = validProductMember(member) ? member : "request";
     const text = ownerPageNoticeText(notice);
@@ -102,5 +117,6 @@ export class OwnerPageRefusal extends CaseStop {
     this.notice = notice;
     this.member = label;
     this.singlesOut = options.singlesOut ?? false;
+    this.documentStatusObserved = options.documentStatusObserved ?? false;
   }
 }

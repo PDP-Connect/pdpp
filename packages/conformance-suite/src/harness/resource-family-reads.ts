@@ -5,7 +5,7 @@ import type { ControlObservationsV1 } from "../controls/v1.ts";
 import { decidingRun } from "./case-exchanges.ts";
 import { stop } from "./case-stop.ts";
 import type { ResourceFailureKind, ResourceFailureProbe, ResourceGrant, ResourcesFamily } from "./families/resources.ts";
-import { request } from "./http.ts";
+import { type PdppResponse, request } from "./http.ts";
 import { baseValues, type KitRun, routeContext } from "./kit/kit-config.ts";
 import { callRoute, expandAddress, jsonPath } from "./kit/route-template.ts";
 import type { OperatorDiagnosticControl } from "./case-channel-client.ts";
@@ -65,6 +65,8 @@ export interface ResourceKitParts {
    * against the discovery documents in both directions): the deployment is Core-only, and the suite's own family is it.
    */
   readonly coreOnlyDeployment?: true;
+  /** The kit's declaration answers that the deployment implements extensions of its own. */
+  readonly implementsExtensions?: true;
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
@@ -77,12 +79,17 @@ export interface ResourceKitParts {
   /** A product that serves one owner per server (the kit's `ownerSubjects`), and the second server the run starts for it. */
   readonly ownerSubjects?: ResourcesFamily["ownerSubjects"];
   readonly openOtherOwnerServer?: ResourcesFamily["openOtherOwnerServer"];
+  /** A product that serves several owners on one server: a second server the run starts with two of them. */
+  readonly openSharedOwnerServer?: ResourcesFamily["openSharedOwnerServer"];
   /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
   readonly introspection?: ResourcesFamily["introspection"];
   /** The co-located observation of a bearer's lifetime, given the family it reads through (kit/local-lifetime.ts). */
   readonly capturedLocalTokenValidation?: (family: () => ResourcesFamily) => NonNullable<ResourcesFamily["capturedLocalTokenValidation"]>;
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
   readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
+  readonly beforeOwnerDelete?: ResourcesFamily["beforeOwnerDelete"];
+  readonly renewedOwnerToken?: ResourcesFamily["renewedOwnerToken"];
+  readonly ownerRemovalDeletes?: ResourcesFamily["ownerRemovalDeletes"];
 }
 
 /**
@@ -93,15 +100,30 @@ export interface ResourceKitParts {
 export function resourceStatementsOfKit(
   bases: Readonly<Record<string, string>>,
   declaration: Readonly<Record<string, unknown>> | undefined
-): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes" | "coreOnlyDeployment"> {
+): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes" | "coreOnlyDeployment" | "implementsExtensions"> {
   const items = declaration?.items;
   const profiles = items && typeof items === "object" ? (items as Record<string, { answer?: unknown } | undefined>)["extension-profiles"] : undefined;
   const issuer = bases.as?.replace(/\/+$/u, "");
   return {
     ...(issuer && { authorizationServerInventory: [issuer] }),
     ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
+    ...(profiles?.answer === true && { implementsExtensions: true as const }),
     ...(profiles?.answer === false && (!Array.isArray(declaration?.profiles) || declaration.profiles.length === 0) && { coreOnlyDeployment: true as const }),
   };
+}
+
+/** The one profile token kind a kit states (`companionToken`), read with a credential the run's own two-detail request gives. */
+export function companionTokenProbe(
+  run: Pick<KitRun, "parameters">,
+  issuer: () => (() => Promise<PdppResponse | null>) | undefined
+): Pick<ResourceKitParts, "profileTokenKindProbes"> {
+  const stated = run.parameters.companionToken;
+  if (!stated) return {};
+  const token = async () => {
+    const reply = (await issuer()?.())?.json as { access_token?: unknown } | null | undefined;
+    return typeof reply?.access_token === "string" ? reply.access_token : undefined;
+  };
+  return { profileTokenKindProbes: [{ ...stated, token }] };
 }
 
 /**
@@ -241,8 +263,10 @@ export async function resourceFamilyFromReads(
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
     ...(kit?.ownerSubjects && { ownerSubjects: kit.ownerSubjects }),
     ...(kit?.openOtherOwnerServer && { openOtherOwnerServer: kit.openOtherOwnerServer }),
+    ...(kit?.openSharedOwnerServer && { openSharedOwnerServer: kit.openSharedOwnerServer }),
     ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
+    ...(kit?.implementsExtensions && { implementsExtensions: true as const }),
     ...(kit?.coreOnlyDeployment && {
       // The inventory is the kit's own (no profile installed); the registered-evidence configuration is one this kit does not offer.
       openExtensionDeployment: async (configuration: "core-only" | "registered-evidence") => {
@@ -254,6 +278,9 @@ export async function resourceFamilyFromReads(
     }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
+    ...(kit?.beforeOwnerDelete && { beforeOwnerDelete: kit.beforeOwnerDelete }),
+    ...(kit?.renewedOwnerToken && { renewedOwnerToken: kit.renewedOwnerToken }),
+    ...(kit?.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: kit.ownerRemovalDeletes }),
     ...(kit?.introspection && { introspection: kit.introspection }),
     ...(kit?.capturedLocalTokenValidation && { capturedLocalTokenValidation: kit.capturedLocalTokenValidation(() => family) }),
     ...(initialToken && { ownerToken: initialToken }),

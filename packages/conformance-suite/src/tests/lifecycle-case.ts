@@ -266,6 +266,12 @@ export function lifecycleControlGap(
   return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
 }
 
+/** Core 1578 makes the choice of a later deletion optional; the rules for that choice bind only an AS that offers it. */
+export const ADVANCE_ERASURE_CONDITION = {
+  coreLine: 1578,
+  condition: "The AS MAY let the owner elect deletion before a grant ends",
+} as const;
+
 /**
  * Features Core states only for a deployment that has them. The case is Not applicable only when the adapter declares
  * the feature absent with the product code that shows it (the declared `source`), and the Core sentence itself names
@@ -284,6 +290,11 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
     coreLine: 1829,
     condition: "It MAY compact resolved history to minimal terminal records",
     gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here, so the rule that compacted records hold no deleted source data has nothing to judge.",
+  },
+  "advance-erasure": {
+    feature: "a choice of deletion before a grant ends",
+    ...ADVANCE_ERASURE_CONDITION,
+    gap: "A deciding observation of a deletion that takes effect at once, which the other erasure cases make; no deletion is chosen in advance here, so the rules for that choice have nothing to judge.",
   },
 } as const;
 
@@ -359,6 +370,11 @@ export function lifecycleCase(
    */
   options?: {
     readonly restores?: RestorePath;
+    /**
+     * The declared absence of the optional feature the whole case is about. It is asked before the restore path: a rule
+     * for a feature the deployment does not have does not apply, whichever restore path it detects.
+     */
+    readonly optional?: (deployment: LifecycleDeployment) => CaseVerdict | undefined;
     /** This scenario registers verified repair with the shared case runner. */
     readonly verifiedHandback?: true;
     readonly lifetimes?: DeploymentLifetimes;
@@ -377,6 +393,10 @@ export function lifecycleCase(
   }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
+    const absent = options?.optional?.(deployment);
+    if (absent) {
+      return absent;
+    }
     const undetected = options?.restores && restorePathGate(deployment, options.restores);
     if (undetected) {
       return undetected;
@@ -650,6 +670,25 @@ export function matches(
     time(erasure.accepted_at) <= time(erasure.effective_at) &&
     time(erasure.stop_use_by) === time(erasure.effective_at) + 2 * DAY
   );
+}
+
+/**
+ * Whether a one-time grant ends together with its read window. A grant that lasts longer than its window reads
+ * `window_closed`; a product may also end the grant with its window, and that grant reads `expired` at its own end (Core 1726).
+ */
+export const endsWithWindow = ({ expiresAt, tokenExpiresAt }: Pick<LifecycleGrantFixture, "expiresAt" | "tokenExpiresAt">): boolean =>
+  // A token reply gives the window in whole seconds, rounded down, from the moment it was answered.
+  expiresAt <= tokenExpiresAt + 2000;
+
+/** Whether the answer shows that window closed. */
+export function windowClosed(
+  answer: WireObject,
+  grant: Pick<LifecycleGrantFixture, "expiresAt" | "tokenExpiresAt">,
+  heldData: "permitted" | "erase"
+): boolean {
+  if (!endsWithWindow(grant)) return matches(answer, "window_closed", heldData);
+  const endedAt = time(answer.ended_at);
+  return Math.abs(endedAt - grant.expiresAt) <= 1000 && matches(answer, "expired", heldData, endedAt);
 }
 
 /**

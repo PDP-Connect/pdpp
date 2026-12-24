@@ -8,6 +8,7 @@
 // never a passed step. The members only the product can supply (issue a grant, end it, erase it) come from the target;
 // one it does not supply ends the case `not-run` naming it, as the self-test adapter's fixture would.
 
+import { STORED_GRANT_CHANGE } from "./seed/persisted-state-load.ts";
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
 import { requireProductRepair, waitForCaseWallClock } from "./case-time-limit.ts";
@@ -25,7 +26,7 @@ export const REAL_WAIT_CAP_MS = 120_000;
 /** What only the product can do. Anything left out ends the case `not-run` naming it. */
 export type ProductLifecycleMembers = Partial<Omit<LifecycleFixture, RunMember | "metadataUrl" | "metadataIssuer" | "lifetimes">>;
 
-type RunMember = "advanceTo" | "restartAfterCrash" | "restartFromDurableHistory" | "wholeStore" | "healthUrl";
+type RunMember = "advanceTo" | "restartAfterCrash" | "restartFromDurableHistory" | "wholeStore" | "healthUrl" | "healthBuildHeader";
 
 export interface RunLifecycleFixture extends LifecycleFixture {
   /** A disposable second instance of the product (contract section 4.1, `PDPP_INSTANCE`); stopped by `close` if still up. */
@@ -40,6 +41,7 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  readonly healthBuildHeader?: string;
   /** The build the run declares it measured (the kit's pinned product commit). */
   readonly declaredBuild?: LifecycleDeployment["declaredBuild"];
   /** The RFC 7009 endpoint the kit states independently of the discovery document. */
@@ -50,6 +52,8 @@ export interface RunLifecycleOptions {
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** The kit's statement that the product keeps one store and runs no replica of it. */
+  readonly singleStoreNoReplica?: LifecycleDeployment["singleStoreNoReplica"];
   /** Independently supplied readings, still bound to the captured text at judgment. */
   readonly proseReadings?: LifecycleDeployment["proseReadings"];
   /** Features the product declares it does not offer, each with its own statement. */
@@ -153,6 +157,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
   const { channel } = options;
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+    ...(options.singleStoreNoReplica && { singleStoreNoReplica: options.singleStoreNoReplica }),
     ...(options.proseReadings && { proseReadings: options.proseReadings }),
     ...(options.declaredBuild && { declaredBuild: options.declaredBuild }),
     ...(options.absentCapabilities && {
@@ -230,7 +235,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...product,
         metadataUrl: options.metadataUrl,
         ...(options.metadataIssuer !== undefined && { metadataIssuer: options.metadataIssuer }),
-        ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
+        ...(options.healthBuildHeader !== undefined && { healthBuildHeader: options.healthBuildHeader }),
+        ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }), // optional build evidence route
         ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
@@ -350,8 +356,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           // damaged (sealed again) and the other stays as issued; what the file holds for each is read back from the file.
           ...(options.persistedGrantVersions && {
             openPersistedAuthorization: async (controlId: string, candidateId: string, example: "unknown-version" | "unsupported-shape" | "missing-binding") => {
-              const [change, selector] = { "unknown-version": ["grant-major", "0.9.0"], "unsupported-shape": ["floor-absent", undefined], "missing-binding": ["binding-absent", undefined] }[example];
-              await channel.storedFault?.(change as string, candidateId, selector);
+              const [change, selector] = STORED_GRANT_CHANGE[example];
+              await channel.storedFault?.(change, candidateId, selector);
               const read = async (grantId: string) => {
                 const said = (await channel.storedFault?.("grant-shape", grantId))?.after as { version?: unknown; bound?: unknown; floor?: unknown } | undefined;
                 return said && typeof said.version === "string"
@@ -416,6 +422,13 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             } catch {
               return false;
             }
+          },
+          // Section 4.12 `history-store-fault` and `history-store-repair`: the history the running product cannot read, and can again.
+          interruptHistoryReads: async () => {
+            await channel.fault("history-store-fault");
+          },
+          repairHistoryReads: async () => {
+            await channel.fault("history-store-repair");
           },
           // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
           // after the next terminal-event request answers is made as before.
@@ -501,7 +514,19 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       };
       if (inner.revokeToken && (abilities.fault || abilities.crash)) {
         const revoke = inner.revokeToken;
-        const send: typeof revoke = abilities.fault ? async (...request) => await released(() => revoke(...request)) : revoke;
+        const send: typeof revoke = abilities.fault
+          ? async (...request) => {
+              const grantId = childWrite.armed;
+              return await released(async () => {
+                if (grantId !== undefined) {
+                  // The client names a credential, not grants, so the first ending this one request writes is the one that fails.
+                  await channel.fault("child-write-arm", "1");
+                  childWrite = { sent: { grants: [grantId], grantId, position: 0 } };
+                }
+                return await revoke(...request);
+              });
+            }
+          : revoke;
         fixture.revokeToken = async (...request) => {
           const plan = revocationCrash;
           revocationCrash = undefined;
@@ -592,7 +617,11 @@ function parseChildWrite(output: string, sent: ChildWriteSent) {
   if (!text) return null;
   const seen: unknown = JSON.parse(text);
   if (typeof seen !== "object" || seen === null) return null;
-  const { grantId, precedingGrantId, instanceId } = seen as Record<string, unknown>;
-  if (typeof grantId !== "string" || typeof precedingGrantId !== "string" || typeof instanceId !== "string") return null;
-  return grantId === sent.grantId ? { grantId, precedingGrantId, instanceId } : null;
+  const { grantId, precedingGrantId, instanceId, together } = seen as Record<string, unknown>;
+  // No earlier result is a finding only when the launcher says the store undid the whole action; else it was not observed.
+  const undone = precedingGrantId === null && together === true;
+  // An answer that names an earlier result and says the action was undone contradicts itself.
+  if (together === true && !undone) return null;
+  if (typeof grantId !== "string" || !(typeof precedingGrantId === "string" || undone) || typeof instanceId !== "string") return null;
+  return grantId === sent.grantId ? { grantId, precedingGrantId: undone ? null : (precedingGrantId as string), instanceId } : null;
 }

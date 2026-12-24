@@ -23,7 +23,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { judgePairwiseEntities, pairwiseGrantDigest } from "../harness/pairwise-entity-table.ts";
-import { OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
+import { OneAccountPerRequest, OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../harness/retained-consent-binding.ts";
 import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
@@ -32,12 +32,13 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { judgeFloorFromReviewedRevision } from "./floor-from-reviewed-declaration.ts";
+import { ownerRefusalBefore } from "../harness/families/owner-refusal.ts";
 import { reviewedDeclarationRevision, reviewedDeclarationRevisions } from "./reviewed-declaration-revision.ts";
 import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { isTemporaryError } from "./public-refusal-answer.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import type { DeferralObservation } from "./authorization-family-support.ts";
+import type { DeferralObservation, Sent } from "./authorization-family-support.ts";
 import { joinWithReadings, maskedText, readingPending } from "./reading-statement.ts";
 import {
   affirmsDisclosure,
@@ -674,17 +675,24 @@ function refusalPart(
 const JSON_APPROVAL_REFUSALS: ReadonlySet<string> = new Set(["access_denied", "stale_review"]);
 
 /** The `error` member of an answer's JSON body, for an approval the owner's call refused directly. */
-async function answeredError(response: Response): Promise<string | undefined> {
+/** The error code a JSON answer names, at the top (OAuth) or inside the product's own error object. */
+function errorCodeOf(json: unknown): string | undefined {
+  const { error } = record(json);
+  const code = typeof error === "string" ? error : record(error).code;
+  return typeof code === "string" ? code : undefined;
+}
+
+export async function answeredError(response: Response): Promise<string | undefined> {
   if (response.status < 400 || isNonDecision(response.status)) {
     return undefined;
   }
-  const error = record(
+  // The owner's own call is no OAuth endpoint: a product may answer it with its error object, which names the code inside.
+  return errorCodeOf(
     await response
       .clone()
       .json()
       .catch(() => undefined)
-  ).error;
-  return typeof error === "string" ? error : undefined;
+  );
 }
 
 /**
@@ -1801,6 +1809,18 @@ async function exchangeGrant(
   return result;
 }
 
+/** The product refusing the owner's choice at the review step: an OAuth refusal, answered there or sent back to the client. */
+function refusesChoiceAtReview(error: unknown): error is ProductAnswer & { readonly errorCode: string } {
+  return (
+    error instanceof ProductAnswer &&
+    error.member === "authorization.review" &&
+    // A redirect back to the client with the error is the same refusal, sent the way Core's OAuth binding sends it.
+    [302, 303, 400, 403].includes(error.status) &&
+    error.errorCode !== undefined &&
+    REFUSAL_ERRORS.has(error.errorCode)
+  );
+}
+
 /** A token without a Core grant decides the delivery check, but gives no grant to inspect for another duty. */
 function requireGrantForDetails({
   issued,
@@ -1986,18 +2006,27 @@ const EXACT_REVIEW_RECORDS = [
   "7.2-17"
 ] as const;
 
-/** The sorted record keys of a successful record list, or null when the answer is not one. */
-async function recordKeys(response: Response): Promise<string[] | null> {
+/** A successful record list as each record's key and content (its `data`), or null when the answer is not one. */
+async function listedRecords(response: Response): Promise<(readonly [string, Readonly<Record<string, unknown>>])[] | null> {
   const body = record(await response.json().catch(() => undefined));
   if (response.status !== 200 || !Array.isArray(body.data)) {
     return null;
   }
-  return body.data
-    .map((row) => {
-      const item = record(row);
-      return String(item[FIXTURE.floor] ?? record(item.data)[FIXTURE.floor] ?? item.key ?? "");
-    })
-    .sort();
+  return body.data.map((row) => {
+    const item = record(row);
+    return [String(item[FIXTURE.floor] ?? record(item.data)[FIXTURE.floor] ?? item.key ?? ""), record(item.data)] as const;
+  });
+}
+
+/** The sorted record keys of a successful record list, or null when the answer is not one. */
+const recordKeys = async (response: Response): Promise<string[] | null> =>
+  (await listedRecords(response))?.map(([key]) => key).sort() ?? null;
+
+/** True when two reads of one record give some plain value of the same field differently. */
+function contentDiffers(own: Readonly<Record<string, unknown>>, read: Readonly<Record<string, unknown>>): boolean {
+  // A nested value (a reference, a blob's address) may name things as each reader knows them, so it is not compared.
+  const plain = (value: unknown) => value !== undefined && (value === null || typeof value !== "object");
+  return Object.entries(read).some(([field, value]) => plain(value) && plain(own[field]) && own[field] !== value);
 }
 
 const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
@@ -2136,7 +2165,7 @@ export async function secondInstanceHandle(
  * 7-1398-4 beyond the ordinary grant's one handle. The target gives the owner a second eligible instance of the fixture
  * source (setSecondInstance answers the source's instance handles as the owner's own routes list them) and the owner
  * picks both. An issued grant is judged on that stream's handles. A refusal is kept as measured: when the AS refuses the
- * two-instance pick but issues a grant for each instance picked alone, no issued stream can list more than one handle,
+ * two-instance pick (or the owner's page takes one account only) but issues a grant for each instance picked alone, no issued stream can list more than one handle,
  * so uniqueness among several handles does not arise (Core 1398: "Multiple handles authorize fan-in only when
  * explicitly listed"). The verdict names that part as not applicable and the handle checks as observed. Nothing is
  * returned (the ordinary grant's outcome stands) when the target cannot arrange two instances.
@@ -2172,6 +2201,8 @@ async function multipleInstanceHandles(
         refusal = ownerPageNoticeText(error.notice);
       } else if (error instanceof ProductAnswer && error.status >= 400 && error.status < 500) {
         refusal = `${error.member} answered HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}`;
+      } else if (error instanceof OneAccountPerRequest) {
+        refusal = OneAccountPerRequest.said;
       } else {
         throw error;
       }
@@ -2202,7 +2233,9 @@ async function multipleInstanceHandles(
       return {};
     }
     // The control: each instance picked alone is issued with exactly that one handle, so the refusal is of the pair.
-    const alone = await Promise.all(picked.map((handle) => attempt(family, detail, picking([handle]))));
+    const alone: Awaited<ReturnType<typeof attempt>>[] = [];
+    // biome-ignore lint/performance/noAwaitInLoops: The owner browser carries one review at a time.
+    for (const handle of picked) alone.push(await attempt(family, detail, picking([handle])));
     const singleIssued = alone.every(({ issued, grant }) => {
       const row = issued ? streamOf(grant) : undefined;
       return !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, grant) && Array.isArray(row.instance_ids) && row.instance_ids.length === 1;
@@ -2431,7 +2464,9 @@ export function decisionMembers(
   } = terms;
   const rendered = Object.fromEntries(
     Object.entries(clientDisplay ?? {}).filter(
+      // A member a read of the review or the record gives as null is one it does not have.
       ([name, value]) =>
+        value !== null &&
         !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay === undefined)
     )
   );
@@ -2774,7 +2809,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ...as,
             review: async (...args: Parameters<typeof reviewAnswer>) => {
               const captured = await withExchangeLog(() => reviewAnswer.call(as, ...args));
-              reviewedVersion = reviewedDeclarationRevision(captured.exchanges);
+              reviewedVersion = reviewedDeclarationRevision(captured.exchanges, as.reviewedRevisionPath);
               return captured.value;
             },
           }
@@ -2944,7 +2979,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           return async (...args: Parameters<typeof review>) => {
             const captured = await withExchangeLog(() => review.call(target, ...args));
             if (captured.value) {
-              for (const revision of reviewedDeclarationRevisions(captured.exchanges)) observedRevisions.add(revision);
+              for (const revision of reviewedDeclarationRevisions(captured.exchanges, family.reviewedRevisionPath)) observedRevisions.add(revision);
             }
             return captured.value;
           };
@@ -3298,29 +3333,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       const sendEach = (value: readonly unknown[]) =>
         Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
       const sentControl = await sendEach([withResource(canonical)]);
-      const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
-      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
-      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
-      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
-      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
-      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
-      const ownHandle = text(
-        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
-      );
-      const otherHandle =
-        (await family.controls?.otherSourceInstance?.(family.client.id)) ??
-        (await secondInstanceHandle(family, name, fields, ownHandle));
-      const releaseSecond = async () => family.controls?.dropSecondInstance?.().catch(() => undefined);
-      const twoHandles =
-        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
-          ? await sendEach([
-              selection({
-                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
-              }),
-            ])
-          : undefined;
-      // The owner's one connection is the only choice again for every review that follows.
-      await releaseSecond();
+      // Each bad key is sent only when it is judged. The owner's browser carries one review at a time, and a pushed request
+      // lives a few minutes, so a request sent with the others could expire before its turn.
+      const sentBad: Sent[][] = [];
       const TWO_HANDLES_PROBE = badKeys.length;
       // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
       // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.
@@ -3352,20 +3367,47 @@ export const AUTHORIZATION_GRANT_CASES = [
       // spelled and only too short, so its public refusal could rest on nothing but the declaration.
       const dependent = await resourceKeyDeferrals(
         acceptance,
-        sentBad.length,
+        badKeys.length,
         (index) =>
           observeDeferral(family, sentBad[index] ?? [], sentControl, `Resource key ${index + 1}`, undefined, {
             requireNeutralClientRefusal: true,
           }),
-        async (index) => index !== 2 && (await refusedAtEntry(family, sentBad[index] ?? []))
+        async (index) => {
+          const row = await sendEach([withResource(badKeys[index] ?? "")]);
+          sentBad[index] = row;
+          return index !== 2 && (await refusedAtEntry(family, row));
+        }
       );
+      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
+      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
+      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
+      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
+      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
+      const ownHandle = text(
+        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
+      );
+      const otherHandle =
+        (await family.controls?.otherSourceInstance?.(family.client.id)) ??
+        (await secondInstanceHandle(family, name, fields, ownHandle));
+      const releaseSecond = async () => family.controls?.dropSecondInstance?.().catch(() => undefined);
+      const twoHandles =
+        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
+          ? await sendEach([
+              selection({
+                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
+              }),
+            ])
+          : undefined;
+      // The owner's one connection is the only choice again for every review that follows.
+      await releaseSecond();
       const {
         decisions,
         controlResponses,
         probeResponses: badResponses,
       } = await decideSentRefusals(
         family,
-        sentControl,
+        // Sent afresh for the same reason: the first one waited for every bad key's review.
+        await sendEach([withResource(canonical)]),
         [
           ...sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row)),
           ...(twoHandles ? [twoHandles] : []),
@@ -3740,10 +3782,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         true,
         staleAnswer
       );
+      // The journey returns to the app only when the owner declines after the refusal: the refusal itself is then read beside it.
+      const ownerRefusal = ownerRefusalBefore(noLongerEligible.response);
       eligibilityInReview = noLongerEligible.code
         ? held(false, "an authorization code was issued after eligibility changed")
         : noLongerEligible.query
-          ? lacks("The owner's own answer to an approval after eligibility changed (the target sent a client callback)")
+          ? ownerRefusal === undefined
+            ? lacks("The owner's own answer to an approval after eligibility changed (the target sent a client callback)")
+            : held(
+                errorCodeOf(ownerRefusal.json) === "access_denied",
+                `approval after eligibility changed was refused in the owner's own answer before the owner went back to the app (it answered ${shownValue(errorCodeOf(ownerRefusal.json))})`
+              )
           : isNonDecision(noLongerEligible.response.status)
             ? lacks(`A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`)
             : held(
@@ -3796,26 +3845,59 @@ export const AUTHORIZATION_GRANT_CASES = [
     // The instance the review named is the one the client's handle reads: a read under the client's token returns the
     // records the owner's own read finds in the connection the review named.
     let instanceBound: Part = lacks("A read under the client's handle and the owner's read of the reviewed connection");
-    if (binding) {
-      const bound = await issue(family, selection());
+    /** The reviewed connection's records, as the owner read them while the owner had only that connection. */
+    let chosenRecords: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map();
+    /** Undefined without a binding: the client's handle and the owner's name for a connection then have no common reading. */
+    const readsReviewedConnection = async (issued: { readonly body: Detail }): Promise<Part | undefined> => {
+      if (!binding) return undefined;
       const token = requiredObservation(
-        text(bound.body.access_token),
+        text(issued.body.access_token),
         reason.fixture("issued-grant-observation", "A client credential for the reviewed connection")
       );
       const reviewedRows = await decidingRun(async () => {
         const [client, owner] = [await binding.client(token, FIXTURE.stream), await binding.owner(FIXTURE.stream)];
-        return { client: await recordKeys(client), owner: await recordKeys(owner) };
+        const owned = await listedRecords(owner);
+        chosenRecords = new Map(owned ?? []);
+        return { client: await recordKeys(client), owner: owned?.map(([key]) => key).sort() ?? null };
       });
-      instanceBound =
-        reviewedRows.client && reviewedRows.owner
-          ? held(
-              reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
-              `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
-            )
-          : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+      return reviewedRows.client && reviewedRows.owner
+        ? held(
+            reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
+            `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
+          )
+        : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+    };
+    /**
+     * The same tie, read with the grant under judgment itself. It may name single records, so what it reads is some of the
+     * reviewed connection's records and nothing else: under its keys, with its content where both reads give it.
+     */
+    const readsWithinChosen = async (issued: { readonly body: Detail }, kept: string): Promise<Part> => {
+      if (!binding || chosenRecords.size === 0) return lacks("The owner's own read of the reviewed connection's records");
+      const token = requiredObservation(
+        text(issued.body.access_token),
+        reason.fixture("issued-grant-observation", "A client credential for the later grant")
+      );
+      const read = await decidingRun(async () => ({ rows: await listedRecords(await binding.client(token, FIXTURE.stream)) }));
+      if (!read.rows) return lacks("A successful read under the later grant's handle");
+      const outside = read.rows.filter(([key, content]) => {
+        const own = chosenRecords.get(key);
+        return !own || contentDiffers(own, content);
+      }).length;
+      return held(
+        read.rows.length > 0 && outside === 0,
+        `${kept}, as a read under that grant shows (it returned ${read.rows.length} records, ${outside} of them not in the chosen connection)`
+      );
+    };
+    /** The client's handles in the grant that the read above tied to the reviewed connection. */
+    let boundHandles: unknown;
+    if (binding) {
+      const bound = await issue(family, selection());
+      instanceBound = (await readsReviewedConnection(bound)) ?? instanceBound;
+      boundHandles = "ok" in instanceBound && instanceBound.ok ? stream(bound.grant).instance_ids : undefined;
     }
     if (secondInstanceReady && secondInstanceControl) {
-      await secondInstanceControl();
+      // The owner's names for the connections of the source, where the control states them.
+      const listed: readonly string[] = (await secondInstanceControl()) || [];
       // A step the target's review cannot show leaves its part out.
       try {
         const noChoice = await (await stage(family, detail)).finish();
@@ -3825,18 +3907,26 @@ export const AUTHORIZATION_GRANT_CASES = [
         noChoiceRefused = undefined;
       }
       try {
-        chosenKept =
-          instance === undefined
-            ? lacks("Previous review's eligible instance handle")
-            : held(
-                isDeepStrictEqual(
-                  stream(
-                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                  ).instance_ids,
-                  [instance]
-                ),
-                "the instance the owner chose stayed the only instance in the later grant"
-              );
+        if (instance === undefined) {
+          chosenKept = lacks("Previous review's eligible instance handle");
+        } else {
+          const choice = { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } };
+          const later = await issue(family, detail, choice);
+          const handles = stream(later.grant).instance_ids;
+          const kept = "the instance the owner chose stayed the only instance in the later grant";
+          // The owner's name for the connection and the client's handle for it can differ (see `binding` above). The handle
+          // is then the one already tied to the reviewed connection by a read, or, for an AS that gives each grant its own
+          // handle, is judged by what this grant itself reads.
+          const [handle] = Array.isArray(handles) && handles.length === 1 ? handles.map(text) : [];
+          if (isDeepStrictEqual(handles, [instance]) || (boundHandles !== undefined && isDeepStrictEqual(handles, boundHandles))) {
+            chosenKept = held(true, kept);
+          } else if (handle === undefined || (listed.includes(instance) && listed.includes(handle))) {
+            // Both named among the owner's connections and not the same: two different connections.
+            chosenKept = held(false, kept);
+          } else {
+            chosenKept = binding ? await readsWithinChosen(later, kept) : held(false, kept);
+          }
+        }
       } catch (error) {
         if (!unshownInstanceChoice(error)) throw error;
         chosenKept = undefined;
@@ -3844,9 +3934,11 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     // A review whose surface states no client identifier cannot differ from the artifact in it; the page's client name is compared.
     const unstatedClient = output?.clientId === undefined;
+    // Nor can one whose expiry nothing read (`null` is a review read to state no end date): it lacks an input.
+    const unreadExpiry = !!output && output.expiresAt === undefined && (artifact?.expiresAt !== undefined || retained?.expiresAt !== undefined);
     const members = (terms: NonNullable<typeof output>, boundTo?: NonNullable<typeof output>): Record<string, unknown> => {
-      const { clientId: _client, ...rest } = decisionMembers(terms, boundTo);
-      return unstatedClient ? rest : { clientId: _client, ...rest };
+      const { clientId, expiresAt, ...rest } = decisionMembers(terms, boundTo);
+      return { ...rest, ...(!unstatedClient && { clientId }), ...(!unreadExpiry && { expiresAt }) };
     };
     const exactlyBound = [
       // A review read from the owner's page shows a client name, not its identifier: an identifier the surface did not
@@ -3854,6 +3946,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       unstatedClient
         ? lacks("The client identifier the final review states")
         : fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
+      ...(unreadExpiry ? [lacks("When access ends, as the final review states it")] : []),
       fromArtifact(
         `the final review equals the approval artifact in the members Core 1411 lists and the bound display text${
           output && artifact ? differingMembers(members(output, artifact), members(artifact)) : ""
@@ -4657,13 +4750,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             return finished;
           } catch (error) {
             // The product refusing the owner's choice at the review step is its refusal of that choice.
-            if (
-              error instanceof ProductAnswer &&
-              error.member === "authorization.review" &&
-              (error.status === 400 || error.status === 403) &&
-              error.errorCode !== undefined &&
-              REFUSAL_ERRORS.has(error.errorCode)
-            ) {
+            if (refusesChoiceAtReview(error)) {
               return { query: new URLSearchParams({ error: error.errorCode }), code: undefined, response: undefined };
             }
             if (stopOutcomeOf(error) === undefined) {
@@ -4694,6 +4781,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The owner adds a field outside the request. A code that issues is exchanged and its grant read: a grant that
         // holds only the requested fields kept the ceiling, so the issuance itself is not the violation.
         let overResult: Awaited<ReturnType<typeof attempt>> | undefined;
+        let overRefusedAtReview = false;
         try {
           overResult = await decidingRun(() =>
             attempt(family, detail, {
@@ -4702,6 +4790,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           );
         } catch (error) {
           if (stopOutcomeOf(error) === undefined) throw error;
+          // The review step refusing the wider choice keeps the ceiling, as it does for the other probes.
+          overRefusedAtReview = refusesChoiceAtReview(error);
         }
         const timeResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
@@ -4815,7 +4905,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           });
         }
         const overProbeOf = async (result: typeof overResult): Promise<Check> => {
-          if (result === undefined) return NARROWING;
+          if (result === undefined) return overRefusedAtReview ? true : NARROWING;
           if (result.issued) {
             const row = (Array.isArray(result.grant.streams) ? result.grant.streams : [])
               .map(record)
@@ -4971,7 +5061,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "6.15-10":
               timeControl && (timeControl.issued || timeControl.query)
                 ? observed(
-                    "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's page",
+                    "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's own owner review",
                     timeControl.issued && holdsMinimum(timeControlRow),
                     "The issued time window contains the whole minimum window.",
                     "The issued time window does not contain the whole minimum window."

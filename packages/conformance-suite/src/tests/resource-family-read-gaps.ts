@@ -140,6 +140,7 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
   const clientMissing = issuedFor.fanInRefused ? undefined : await seen.get(family, path, { token });
   const ownerMissing = await seen.get(family, path, { token: owner });
   const blobMissing = issuedFor.fanInRefused ? undefined : await fetchBlob(false);
+  await family.beforeOwnerDelete?.();
   const deleteMissing = await seen.get(family, path, { token: owner, method: "DELETE" });
   for (const [label, reply, control] of [
     ...(clientMissing ? ([["client detail", clientMissing, clientDetail]] as const) : []),

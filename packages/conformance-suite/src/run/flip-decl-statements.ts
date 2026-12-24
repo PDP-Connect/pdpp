@@ -37,6 +37,11 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
  * still applies. An empty list means no test can be tied to the feature. A feature with no row is refused.
  */
 export const FEATURE_TIES: Readonly<Record<string, readonly string[]>> = {
+  "advance-erasure": [
+    "core-1578: The AS MAY let the owner elect deletion before a grant ends",
+    "core-1746: If an advance instruction exists",
+    "core-2672: the owner elected deletion in advance",
+  ],
   "blob-range": ["core-2370: if range requests are supported"],
   "declaration-retrieval": [
     "declaration-retrieval",

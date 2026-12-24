@@ -55,9 +55,7 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
 
 // Pin the supported fixture's evidence gaps independently of case-judgements.ts.
-const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
-  "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
-};
+const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {};
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
 
 

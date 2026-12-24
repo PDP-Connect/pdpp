@@ -14,7 +14,7 @@
 //
 // Nothing here answers for the product: every outcome is read from what the product served.
 
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, ownerReadScopeOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import type { Evidence } from "../../report/result.ts";
 import type { FanInSelectionAttempt, MultiInstanceFixture, OwnerGrantListing, TargetAdapter } from "../adapter.ts";
@@ -77,10 +77,13 @@ export function kitMultiInstance(parts: MultiInstanceParts): Members | undefined
     }
     const context = routeContext(run, await parts.session());
     const minted = mintedOwner(run, context, { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias });
-    const token = await minted?.reader();
+    // A product that names connections itself mints no credential: its owner's own one covers every connection.
+    const token = run.parameters.routes?.instanceCreate ? context.credentials.owner : await minted?.reader();
     if (!token) return null;
     const ownerScope = {
       disposable: true as const,
+      // The source parameter only: a connection parameter would narrow the read to one of the two.
+      ownerQuery: ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias),
       instanceIds: [first.instanceId, second.instanceId] as [string, string],
       records: written.map(({ fixture, id }) => ({ id, instanceId: fixture.instanceId })),
       token,

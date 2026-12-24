@@ -357,6 +357,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         );
       }
       const { stream, id, instanceId, token } = fixture;
+      const scoped = fixture.query ?? query;
       const expectedFields = Object.entries(fixture.expectedData ?? {});
       if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
         return notRun(
@@ -369,14 +370,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const explicit = await requestCore(adapter.baseUrl, endpoint, {
         token,
-        query: { ...query, instance_id: instanceId },
+        query: { ...scoped, instance_id: instanceId },
       });
       if (!readsSeededRecord(explicit, fixture, expectedFields)) {
         return inconclusive("The explicit selector did not return the owner fixture record with its seeded data.", [
           explicit.evidence,
         ]);
       }
-      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query: scoped });
       const evidence = [explicit.evidence, omitted.evidence];
       const interruption = multiInstanceNonDecision(
         omitted.status,
@@ -719,7 +720,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
       const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
       const query = (instance?: string) => ({
-        ...adapter.ownerReadParams,
+        ...(scope?.ownerQuery ?? adapter.ownerReadParams),
         ...(instance === undefined ? {} : { instance_id: instance }),
       });
       const send = (method: "GET" | "DELETE", id: string, instance?: string) =>
@@ -958,7 +959,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
             return stuck;
           }
           const expectedAlone = alone[slot] ?? [];
-          const seenAlone = result.pages.flatMap((page) => page.ids);
+          // Other cases write to this stream too: the order is judged on the rows this case wrote.
+          const seenAlone = result.pages.flatMap((page) => page.ids).filter((id) => expectedAlone.includes(id));
           if (result.stoppedAt) {
             return inconclusive(NO_NEXT_CURSOR_SKIP);
           }
@@ -982,7 +984,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         recordIdentity(first, "\u{10000}"),
         recordIdentity(second, "a"),
       ];
-      const seen = result.pages.flatMap((page) => page.ids);
+      // Other cases write to this stream too: the order is judged on the rows this case wrote.
+      const seen = result.pages.flatMap((page) => page.ids).filter((id) => expected.includes(id));
       const wrong = (result.stoppedAt ? seen : expected).some((_id, index) => seen[index] !== expected[index]);
       if (wrong || (!result.stoppedAt && seen.length !== expected.length)) {
         return fail(

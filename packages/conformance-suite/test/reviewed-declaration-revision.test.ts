@@ -9,6 +9,12 @@ const answer = (body: unknown, status = 200) => ({ response: { status, headers: 
 const review = (revision: string, status = 200) =>
   answer({ review: { data: { source_declaration_version: revision } } }, status);
 
+test("the revision is read where the kit says the product's review states it", () => {
+  const own = answer({ approval_review: { source_declaration: { version: "r7" } } });
+  assert.equal(reviewedDeclarationRevision([own, review("other-shape")], "$.approval_review.source_declaration.version"), "r7");
+  assert.equal(reviewedDeclarationRevision([own]), undefined);
+});
+
 test("the declaration revision is learned from the successful owner review, not a fixture or grant", () => {
   const grant = { source_declaration: { version: "different" } };
   const observed = reviewedDeclarationRevision([review("selection-base-4"), answer({ grant })]);

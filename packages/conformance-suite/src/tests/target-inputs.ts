@@ -39,16 +39,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
     ),
   },
-  "AS-48a/authorization-family-retrieval-policy-audit": {
-    "AS-48b": reason.fixture(
-      "retrieval-policy-audit",
-      "The operator's per-hop policy decision (URL, decision, time) for each redirect and the final URL, correlated to the fixture's redirect events."
-    ),
-    "AS-48c": reason.fixture(
-      "retrieval-policy-audit",
-      "The operator's record of the socket destination of each connection, with the address validated immediately before it."
-    ),
-  },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.L2184a": reason.control(
       "resources.openCollectionTimeline",

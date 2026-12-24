@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
+import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { restoreStage } from "../harness/restore-timeline.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
@@ -16,7 +17,10 @@ import type {
   TokenOwnerChoice,
   TokenRoute,
 } from "../harness/families/tokens.ts";
-import { TokenFamilyCapture } from "../harness/families/tokens.ts";
+import type { CompanionAuthorization } from "../harness/families/authorization.ts";
+import { ownerEndingResult, TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { waitForCaseWallClock } from "../harness/case-time-limit.ts";
+import { REVOCATION_PROPAGATION } from "./lifecycle-case.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { basicCredentials, type ClientProof, provenForm } from "../harness/kit/client-proof.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
@@ -316,6 +320,9 @@ export async function oauth(
   let lastRedemption: Record<string, string> | undefined;
   /** An owner-approved authorization code with the form that redeems it, nothing redeemed yet. */
   async function authorize(details: readonly unknown[], choice?: TokenOwnerChoice): Promise<Record<string, string>> {
+    // A recovery request asks for no new grant, so the owner's decision on it has no end date to choose.
+    const recovery = details.some((detail) => object(detail).type === LIFECYCLE_RECOVERY);
+    const expiryChoice = client.id === family.expiryClient?.id && !recovery ? family.expiryClientChoice?.() : undefined;
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
@@ -348,7 +355,7 @@ export async function oauth(
       for (const [name, value] of Object.entries(query)) {
         owner.searchParams.set(name, value);
       }
-      location = await family.approve(owner.href, choice, { state, redirectUri: client.redirectUri });
+      location = await family.approve(owner.href, choice ?? expiryChoice, { state, redirectUri: client.redirectUri });
     } else {
       established(
         !choice,
@@ -548,6 +555,7 @@ function combines(decisions: readonly Decision[]): Decision {
 
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
 const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
+  "AS-26": ["POST lifecycle endpoint", "Token introspection"],
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
@@ -808,6 +816,17 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
       ""
     );
   }
+  if (answer.error === undefined && family.companionAuthorization?.statedBinding?.() !== undefined) {
+    const shared = await sharedGrants(family, family.companionAuthorization);
+    if (shared.length > 1) {
+      return observed(
+        "A request with two Core data-access details, approved by the owner",
+        true,
+        "Both tokens were bound to their own grant; the product's own credential for two details covered two separate grants.",
+        ""
+      );
+    }
+  }
   const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
   if (companion?.kind === "declared" && companion.coveredGrants > 1) {
     // A companion binding covers several grants, so the one-grant duty and the multi-detail refusal do not apply to it.
@@ -819,9 +838,13 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     );
   }
   if (companion?.kind !== "known-absent" || !companion.inventoryObserved) {
+    const statement =
+      answer.error === undefined
+        ? ". A product whose own credential covers several grants states it with kit parameters.companionToken, or advertises pdpp_package_disconnect_endpoint in its authorization server metadata"
+        : "";
     return unresolved(
       boundEvidence,
-      "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
+      `An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed${statement}`
     );
   }
   if (answer.error === undefined) {
@@ -2871,6 +2894,42 @@ const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure
 
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
+/** What the first exchange of a device code after its grant ended showed, or why that exchange could not be judged. */
+interface DevicePath {
+  readonly decision: Decision;
+  readonly why?: string;
+}
+
+/** RFC 8628 3.5: these ask the client to poll again, so they refuse nothing. */
+const DEVICE_CODE_WAITING = new Set(["authorization_pending", "slow_down"]);
+
+/**
+ * A device code first exchanged after its grant ended: a token contradicts the ending, a decoded OAuth error refuses it.
+ * `unproven` says why a token's own reply does not show an ended grant, where the case could not know the end itself.
+ */
+async function endedDeviceCodeDecision(
+  redeem: () => Promise<{ readonly status: number; readonly body: unknown }>,
+  unproven: (body: Readonly<Record<string, unknown>>) => string | undefined = () => undefined
+): Promise<DevicePath> {
+  const reply = await redeem().catch(() => undefined);
+  const body = object(reply?.body);
+  if (text(body.access_token) || text(body.refresh_token)) {
+    const why = unproven(body);
+    return why ? { decision: "undecided", why } : { decision: "fail" };
+  }
+  const refused = reply?.status === 400 && typeof body.error === "string" && !DEVICE_CODE_WAITING.has(body.error);
+  return { decision: refused ? "pass" : "undecided" };
+}
+
+/** With no end chosen by the owner, only the reply's own `expires_at` shows that the token's grant has ended. */
+function grantNotShownEnded(body: Readonly<Record<string, unknown>>): string | undefined {
+  const ends = (Array.isArray(body.authorization_details) ? body.authorization_details : [])
+    .map((detail) => Date.parse(String(object(object(detail).grant).expires_at)))
+    .filter(Number.isFinite);
+  if (ends.length === 0) return "the token reply names no expires_at, and the owner chose no end, so its grant may still run";
+  return ends.some((at) => at > Date.now()) ? "the token reply shows a grant that has not ended yet" : undefined;
+}
+
 /**
  * The AS-44c paths (Core 2560, 1818) beyond the refresh exchange and the lifecycle answer, probed after the grant ended:
  * the grant's own authorization code presented again (the code exchange and re-delivery of a token already minted), a
@@ -2883,7 +2942,8 @@ async function endedGrantPathDecisions(
   as: OAuth,
   clientId: string,
   granted: { readonly id: string },
-  endedToken: string
+  endedToken: string,
+  deviceEnded?: DevicePath
 ): Promise<{ readonly decision: Decision; readonly failed: readonly string[]; readonly open: readonly string[] }> {
   const paths: [string, Decision][] = [];
   const redelivery = await as.redeemAgain().catch(() => undefined);
@@ -2910,7 +2970,10 @@ async function endedGrantPathDecisions(
       device = "pass";
     }
   }
-  paths.push(["device-code exchange", device]);
+  paths.push([
+    deviceEnded?.why ? `device-code exchange (${deviceEnded.why})` : "device-code exchange",
+    deviceEnded?.decision ?? device,
+  ]);
   let fanOut: Decision = "undecided";
   if (document) {
     fanOut = document.pdpp_package_disconnect_endpoint === undefined ? "pass" : "undecided";
@@ -2955,7 +3018,19 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
     : "undecided";
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const tokenOutcome: Decision = token.active === true ? "fail" : token.active === false ? "pass" : "undecided";
-  const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh);
+  // The device flow issues its own grant: it is ended first, and only then is its device code exchanged.
+  const device = await family.deviceGrant?.([family.ordinaryDetail], family.client.id).catch(() => undefined);
+  let deviceEnded: DevicePath | undefined;
+  if (device?.grantId) {
+    await end(device.grantId, "keep");
+    deviceEnded = await endedDeviceCodeDecision(device.redeem);
+  } else if (device) {
+    deviceEnded = {
+      decision: "undecided",
+      why: device.unnamed ?? "nothing names the grant of a device code before its first exchange: the flow does not, and the owner's grant list showed no single new grant",
+    };
+  }
+  const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh, deviceEnded);
   const outcome = combines([refreshOutcome, lifecycleOutcome, tokenOutcome, others.decision]);
   const source = "Issuance, introspection and assessment paths after the owner ended the grant";
   if (outcome === "undecided") {
@@ -2983,6 +3058,7 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const expiryClient = family.expiryClient;
   if (!expiryClient) needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const as = await oauth(family, expiryClient ?? family.client);
+  const askedAt = Date.now();
   const granted = await issue(family, as, false, expiryClient ? undefined : { expiresAt: requestedGrantEnding() });
   const refresh = needed(
     granted.refresh,
@@ -3009,7 +3085,21 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
     : "undecided";
-  const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh);
+  // The owner's chosen end is known exactly. Otherwise every grant of the short-lived client lasts no longer than the
+  // one above did from the moment it was asked for.
+  const choice = family.expiryClientChoice?.();
+  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id, choice).catch(() => undefined) : undefined;
+  let deviceEnded: DevicePath | undefined;
+  if (device) {
+    const endsAt = choice?.expiresAt === undefined ? Date.now() + (ending - askedAt) : Date.parse(choice.expiresAt);
+    if (endsAt - Date.now() <= 90_000) {
+      await waitPastEnding(endsAt + 1000);
+      deviceEnded = await endedDeviceCodeDecision(device.redeem, choice?.expiresAt === undefined ? grantNotShownEnded : undefined);
+    } else {
+      deviceEnded = { decision: "undecided", why: "the grant of the device code ends more than 90 seconds from now" };
+    }
+  }
+  const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh, deviceEnded);
   const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome, others.decision]);
   const source = "Issuance, introspection and assessment paths after the grant's expiry";
   if (outcome === "undecided") {
@@ -3633,8 +3723,13 @@ const requestErrors = defineCase(
     // know; it is judged only when the AS answers that as failed client authentication (401 invalid_client).
     const confidential = family.client.authentication === "confidential";
     const probeClientId = confidential ? family.client.id : "conformance-unknown-client";
-    const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], wrongProof({ ...family.client, id: probeClientId }));
-    const authLegApplies = confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
+    const asked = await as.lifecycleForm([["grant_id", granted.id]], wrongProof({ ...family.client, id: probeClientId }));
+    const failedAuthentication = confidential || (asked.status === 401 && object(asked.json).error === "invalid_client");
+    // An AS that takes no client secret does not read that as a failed authentication. The target's confidential client then
+    // presents a wrong proof of its own kind.
+    const confidentialClient = failedAuthentication ? undefined : await family.confidentialClient?.();
+    const wrongSecret = confidentialClient ? await as.lifecycleForm([["grant_id", granted.id]], wrongProof(confidentialClient)) : asked;
+    const authLegApplies = failedAuthentication || confidentialClient !== undefined;
     await disable(granted.token);
     const disabled = await as.lifecycleForm([
       ["grant_id", granted.id],
@@ -5302,15 +5397,58 @@ const revocationAdvertised = defineCase(
   undefined
 );
 
+/** The two separate grants one credential covers after the owner approved two details of one request; none when any part of that is not shown. */
+async function sharedGrants(family: TokenLifecycleFamily, companion: CompanionAuthorization): Promise<readonly string[]> {
+  const approved = { detail: object(family.ordinaryDetail), approve: true };
+  const outcomes = await companion.authorize([approved, approved]);
+  const approvals = (outcomes ?? []).filter(({ decision, codeIssued, grantIds }) => decision === "approved" && codeIssued && grantIds.length === 1);
+  const [first, second] = approvals.flatMap(({ grantIds }) => grantIds);
+  return approvals.length === 2 && outcomes?.length === 2 && first !== undefined && second !== undefined && first !== second && companion.sharesCredential?.(first, second) === true
+    ? [first, second]
+    : [];
+}
+
 // Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
 // with that input for every record the case cites.
 const sharedCredentialEnding = defineCase(
   "AS-26",
   "token-family-shared-credential-ending",
-  async () =>
-    needsInput(
-      "Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential"
-    ),
+  async (family) => {
+    const companion = family.companionAuthorization;
+    if (companion?.credential === undefined) {
+      return needsInput(
+        "Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential"
+      );
+    }
+    const source = "One of two grants that share a credential, ended by its owner";
+    const [first, second] = await sharedGrants(family, companion);
+    if (first === undefined || second === undefined) {
+      return unresolved(source, "Two approved details that yielded two grants under one credential");
+    }
+    const { capture } = family;
+    const states = () =>
+      Promise.all([
+        companion.read(first, (reply) => capture.response("POST lifecycle endpoint", reply)),
+        companion.read(second, (reply) => capture.response("POST lifecycle endpoint", reply)),
+        companion.credential?.(second, (answer) => capture.introspection(answer)),
+      ]);
+    const before = await states();
+    if (before.some((state) => state !== "active") || !(await companion.end(first))) {
+      return unresolved(source, "Two active grants, an active credential that covers both, and the owner's ending of one");
+    }
+    // The ending may take the bounded time Core gives it; the other grant and the credential must hold throughout.
+    let [ended, kept, credential] = await states();
+    if (ended !== "ended" && kept !== "ended" && credential !== "ended") {
+      await waitForCaseWallClock(REVOCATION_PROPAGATION.waitMs);
+      [ended, kept, credential] = await states();
+    }
+    if (ended === "active" || kept === "ended" || credential === "ended") {
+      return observed(source, false, "", "The chosen grant did not end, or ending it also ended the other grant or the shared credential.");
+    }
+    return ended === "ended" && kept === "active" && credential === "active"
+      ? observed(source, true, "The chosen grant ended; the other grant and the shared credential stayed active.", "")
+      : unresolved(source, "A decided lifecycle answer for both grants and a decided introspection of the credential");
+  },
   ["S10-revocation-7"],
   "every-record"
 );
@@ -5711,7 +5849,7 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   const wanted = [first.id, second.id];
   const answer = await arrange("Owner action ending two grants of one client", () => endMany(wanted, "keep"));
   family.capture.ownerEnding(answer.status, answer.body);
-  const result = object(object(answer.body).result);
+  const result = object(ownerEndingResult(answer.body));
   const listed = rows(result.grants).map(object);
   if (!(Array.isArray(result.grants) && typeof result.complete === "boolean")) {
     return unresolved("Owner action answer", "A decoded result with a complete flag and a result for each grant");

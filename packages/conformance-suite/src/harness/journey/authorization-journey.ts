@@ -61,12 +61,17 @@ export interface OwnerPageChoice {
 export interface InstancePick {
   readonly stream: string;
   readonly instance: string;
+  /** The kit's own name for the connection (`connectionAliases`), where the product serves its rows under another handle. */
+  readonly named?: string;
 }
+
+/** The name the suite gives the client app it registers for itself. */
+const SUITE_CLIENT_NAME = "Conformance suite client";
 
 export function instancePickLists(picks: readonly InstancePick[] | undefined): PageLists {
   if (!picks || picks.length === 0) return {};
   return {
-    "decision.pickInstances": picks.map(({ stream, instance }) => ({ stream, instance })),
+    "decision.pickInstances": picks.map(({ stream, instance, named }) => ({ stream, instance: named ?? instance })),
     "decision.afterPicks": [{ picked: String(picks.length) }],
   };
 }
@@ -203,6 +208,8 @@ export class AuthorizationJourney {
   private readonly listener: Server;
   private readonly run: KitRun;
   private readonly clientId: string;
+  /** The name the suite registered its client under, when it registered it by route. */
+  private readonly registeredName: string | undefined;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
@@ -218,6 +225,7 @@ export class AuthorizationJourney {
     discoveryReply: PdppResponse;
     boundIssuerDocument: Readonly<Record<string, unknown>> | undefined;
     clientId: string;
+    registeredName?: string | undefined;
     listener: Server;
     run: KitRun;
     tokenUrl: string;
@@ -229,6 +237,7 @@ export class AuthorizationJourney {
     this.discoveryReply = init.discoveryReply;
     this.boundIssuerDocument = init.boundIssuerDocument;
     this.clientId = init.clientId;
+    this.registeredName = init.registeredName;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
     this.tokenUrl = init.tokenUrl;
@@ -285,6 +294,7 @@ export class AuthorizationJourney {
       }
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
+      let registeredName: string | undefined;
       if (client?.registration === "route") {
         const register = routes.clientRegister;
         if (!register) {
@@ -293,13 +303,14 @@ export class AuthorizationJourney {
         const registered = await callRoute(
           register,
           // The redirect address is the one client() hands every later request, so the registration and the flow agree.
-          { ...baseValues(run), client: { name: "Conformance suite client", redirectUri: `${origin}/callback` }, peer: { client: origin } },
+          { ...baseValues(run), client: { name: SUITE_CLIENT_NAME, redirectUri: `${origin}/callback` }, peer: { client: origin } },
           routeContext(run)
         );
         if (registered.reply.status < 200 || registered.reply.status >= 300) {
           throw new ProductAnswer("clientRegister", { status: registered.reply.status, body: registered.reply.json });
         }
         clientId = text(registered.returned.clientId);
+        registeredName = SUITE_CLIENT_NAME;
       }
       // flip:hosted: a client registered by a metadata document is the document's own address, published on the run's host.
       const hosted = await registerMetadataClients(run, `${origin}/callback`);
@@ -309,7 +320,7 @@ export class AuthorizationJourney {
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
       return new AuthorizationJourney({
-        arrivalLog, authorizeUrl, clientId, hosted, discoveryUrl: discovery,
+        arrivalLog, authorizeUrl, clientId, registeredName, hosted, discoveryUrl: discovery,
         discoveryReply: metadata, boundIssuerDocument: document, listener, run, tokenUrl,
       });
     } catch (error) {
@@ -404,8 +415,9 @@ export class AuthorizationJourney {
   }
 
   /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
-  client(): { readonly id: string; readonly redirectUri: string } {
-    return { id: this.clientId, redirectUri: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback` };
+  client(): { readonly id: string; readonly redirectUri: string; readonly registeredName?: string } {
+    const redirectUri = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback`;
+    return { id: this.clientId, redirectUri, ...(this.registeredName !== undefined && { registeredName: this.registeredName }) };
   }
 
   /**
@@ -442,7 +454,7 @@ export class AuthorizationJourney {
    * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
    * sign in and open the product's review page, then stop before any decision. One owner at a time.
    */
-  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview> {
+  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation, documentRefusal = false): Promise<OpenedReview> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
       // A product holding several instances may ask the owner to pick accounts before it shows the review, even
@@ -450,7 +462,7 @@ export class AuthorizationJourney {
       // leaving the owner stuck on the picker. The kit task is if-offered, so picks are safe when no picker shows.
       const choice = instancePicks && instancePicks.length > 0 ? { lists: instancePickLists(instancePicks), values: {} } : undefined;
       const arrival = () => this.callbackSince(arrivedBefore, callback);
-      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice);
+      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice, documentRefusal);
       const arrivalUrl = arrival();
       if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
       const opened = { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
@@ -491,6 +503,14 @@ export class AuthorizationJourney {
     });
     this.queue = next.catch(() => undefined);
     return next;
+  }
+
+  /** Whether the owner's tab still shows this review, so a decision on it needs no page opened again. */
+  async reviewStillOpen(opened: OpenedReview): Promise<boolean> {
+    await this.queue;
+    if (this.lastOpenedReview !== opened || opened.outcome.kind !== "awaiting-decision") return false;
+    const page = await this.ownerPage();
+    return (await page.url().catch(() => "")) === opened.outcome.url;
   }
 
   /**
@@ -574,9 +594,10 @@ export class AuthorizationJourney {
     return callback === undefined ? undefined : matchingOwnerCallback(this.arrivalLog, since, callback);
   }
 
-  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
+  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice, documentRefusal = false): Promise<OwnerOutcome> {
     return await this.withOwnerPlayback(returned, choice, (options) => playOwner({
       ...options, decision,
+      ...(documentRefusal && startUrl !== undefined && { documentRefusalOrigin: new URL(startUrl).origin }),
     }), startUrl);
   }
 
@@ -591,6 +612,7 @@ export class AuthorizationJourney {
       origins: declaredOrigins(this.run),
       page,
       returned,
+      ...(this.run.parameters.refusalNotice !== undefined && { refusalNotice: this.run.parameters.refusalNotice }),
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
       ...(startUrl !== undefined && { startUrl }),
@@ -674,7 +696,38 @@ export class AuthorizationJourney {
         body: { error: decided.error, ...(decided.description && { error_description: decided.description }) },
       });
     }
-    return decided.grant;
+    return await this.withEveryHandle(selection, options, decided.grant);
+  }
+
+  readonly #handles = new Map<string, Map<string, string>>();
+  /**
+   * A grant that lists several instances of a stream does not say which handle names which one. Core fixes the handle for
+   * one issuer, subject and client, so an ordinary grant to the same client that lists the instance alone tells it. It is
+   * asked for once for each client and instance, and only when the product's handles are not the ones the request named.
+   */
+  private async withEveryHandle(
+    selection: readonly ResourceStreamSelection[],
+    options: Pick<AuthorizeOptions, "sourceId" | "client">,
+    grant: ResourceGrant
+  ): Promise<ResourceGrant> {
+    const key = JSON.stringify([options.client?.id ?? this.clientId, options.sourceId]);
+    const known = this.#handles.get(key) ?? new Map<string, string>();
+    this.#handles.set(key, known);
+    for (const [instance, handle] of Object.entries(grant.handles ?? {})) known.set(instance, handle);
+    const learn = async (stream: ResourceStreamSelection, instance: string): Promise<string | undefined> => {
+      if (!known.has(instance)) {
+        const alone = await this.decide([{ name: stream.name, fields: stream.fields, instanceIds: [instance] }], {
+          sourceId: options.sourceId,
+          ...(options.client && { client: options.client }),
+          decision: "approve",
+        }).catch(() => undefined);
+        const handle = alone?.kind === "granted" ? alone.grant.handles?.[instance] : undefined;
+        if (handle !== undefined) known.set(instance, handle);
+      }
+      return known.get(instance);
+    };
+    const handles = await fanInHandles(selection, grant, learn);
+    return Object.keys(handles).length === 0 ? grant : { ...grant, handles: { ...grant.handles, ...handles } };
   }
 
   /**
@@ -866,6 +919,7 @@ export class AuthorizationJourney {
       origins: declaredOrigins(run),
       page,
       returned: () => arrivalForRequest() !== undefined,
+      ...(run.parameters.refusalNotice !== undefined && { refusalNotice: run.parameters.refusalNotice }),
       ...(decision !== "deny" && {
         decisionEvidence: {
           streams: selection.map(({ name }) => name),
@@ -982,7 +1036,10 @@ export class AuthorizationJourney {
     const raw = await page.evaluate<string>("document.body ? document.body.innerText.slice(0, 8192) : ''").catch(() => "");
     try {
       const shown = object(JSON.parse(raw));
-      return typeof shown.error === "string" ? ownerPageNotice({ code: shown.error }) : undefined;
+      // A refusal in the OAuth form (`error` is the code) or in the Core envelope (`error.code`).
+      const code = typeof shown.error === "string" ? shown.error : object(shown.error).code;
+      const notice = ownerPageNotice({ code });
+      return notice.code === undefined ? undefined : notice;
     } catch {
       return undefined;
     }
@@ -1100,6 +1157,39 @@ export function grantedHandles(
   }
   const named = [...found].filter((entry): entry is [string, string] => entry[1] !== null);
   return named.length === 0 ? undefined : Object.fromEntries(named);
+}
+
+/**
+ * The handle of each instance of the streams that were granted with several. A handle `learn` gives counts only when the
+ * grant lists it; the last instance of a stream has the one handle that is left. Nothing is matched by position.
+ */
+export async function fanInHandles(
+  selection: readonly ResourceStreamSelection[],
+  grant: Pick<ResourceGrant, "issuedGrant">,
+  learn: (stream: ResourceStreamSelection, instance: string) => Promise<string | undefined>
+): Promise<Readonly<Record<string, string>>> {
+  const rows = object(grant.issuedGrant).streams;
+  const found: Record<string, string> = {};
+  for (const stream of selection) {
+    const row = (Array.isArray(rows) ? rows : []).map(object).find(({ name }) => name === stream.name);
+    const listed = Array.isArray(row?.instance_ids) ? row.instance_ids.filter((id): id is string => typeof id === "string") : [];
+    if (stream.instanceIds.length < 2 || listed.length !== stream.instanceIds.length || stream.instanceIds.every((id) => listed.includes(id))) {
+      continue;
+    }
+    const left = new Set(listed);
+    const mine: Record<string, string> = {};
+    for (const [at, instance] of stream.instanceIds.entries()) {
+      const last = at === stream.instanceIds.length - 1 && left.size === 1;
+      // biome-ignore lint/performance/noAwaitInLoops: one owner approves one request at a time.
+      const handle = last ? [...left][0] : (found[instance] ?? (await learn(stream, instance)));
+      if (handle === undefined || !left.delete(handle)) {
+        break;
+      }
+      mine[instance] = handle;
+    }
+    if (left.size === 0) Object.assign(found, mine);
+  }
+  return found;
 }
 
 /** Evaluate the page just before the final approval action, never the first screen. */

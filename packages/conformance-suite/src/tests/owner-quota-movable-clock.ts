@@ -6,7 +6,7 @@ import type { CaseVerdict, FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
-import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
+import { lifecycleQueriesUnlimited, OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
 import { needOwnerEvidence } from "./owner-lifecycle-kit.ts";
 
 // The same lifecycle query quota case (7.21-21b) on a throwaway server whose clock is moved forward inside its own
@@ -44,6 +44,12 @@ async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
   const realWait = OWNER_LIFECYCLE_AUTHORITY_CASES.find((c) => c.caseId === REAL_WAIT_CASE);
   if (!realWait) {
     throw new Error(`The real-wait case ${REAL_WAIT_CASE} is missing.`);
+  }
+  // The long-lived tokens of the case below matter only for the wait after an HTTP 429, and a product may have no setting
+  // for them. Whether it limits the queries at all is asked first, on the product as it is.
+  const unlimited = await lifecycleQueriesUnlimited(open);
+  if (unlimited) {
+    return { byRecord: { "7.21-21b": unlimited } };
   }
   let control = "preload";
   const verdict = await realWait.run({

@@ -71,3 +71,13 @@ it("an active element introduced in a sink with its own control fails", async ()
   const result = await renderOutcome([...complete, ...attribute]);
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
+
+it("the page's own words around a value are allowed when they are the same around every value", async () => {
+  const framed = (value: string, shown = value) => field(value, "purpose", { visibleText: `This app says: “${shown}”` });
+  const passed = await renderOutcome(VALUES.map((value) => framed(value)));
+  assert.equal(legacyOutcomeName(passed.outcome), "pass", legacyDetail(passed));
+  const decoded = await renderOutcome([...VALUES.slice(0, 2).map((value) => framed(value)), framed("Fish &amp; Chips", "Fish & Chips")]);
+  assert.equal(legacyOutcomeName(decoded.outcome), "fail", legacyDetail(decoded));
+  const unframed = await renderOutcome([framed(VALUES[0] as string), field("A & B < 3", "purpose")]);
+  assert.equal(legacyOutcomeName(unframed.outcome), "fail", legacyDetail(unframed));
+});

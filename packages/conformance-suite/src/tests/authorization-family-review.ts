@@ -217,6 +217,26 @@ export async function capture(family: AuthorizationFamily, response: Response, n
 
 type Exchange = Awaited<ReturnType<typeof capture>>;
 
+/**
+ * A sign-in redirect may repeat the request it came from in its return address. Two trials that send different details on
+ * purpose then differ by the client's own words, which tell the client nothing. Only the exact text the client sent is set
+ * aside, at any depth of URL encoding up to two; anything the product adds beside it is still compared.
+ */
+export function withoutOwnDetails<E extends Pick<Exchange, "headers">>(exchange: E, sent: readonly unknown[]): E {
+  const { location } = exchange.headers;
+  if (location === undefined) {
+    return exchange;
+  }
+  const encodings = (value: string) => [encodeURIComponent(value), new URLSearchParams({ v: value }).toString().slice(2)];
+  const raw = JSON.stringify(sent);
+  const once = encodings(raw);
+  const forms = [...once.flatMap(encodings), ...once, raw].sort((a, b) => b.length - a.length);
+  return {
+    ...exchange,
+    headers: { ...exchange.headers, location: forms.reduce((text, form) => text.replaceAll(form, "own-details"), location) },
+  };
+}
+
 /** Alternating delimiters (even indexes) and value tokens (odd indexes). */
 const VALUE_TOKENS = /([A-Za-z0-9_.~-]+)/u;
 /** Token positions that differ between two answers to the same request; `all` when the answers do not even share a shape. */
@@ -407,7 +427,7 @@ async function comparison(
     ? await client.follow(handle, undefined, "signed-out")
     : await client.direct([requestDetail], {}, undefined, "signed-out");
   const stagedMs = performance.now() - before;
-  const prior = await capture(family, pending, "interaction");
+  const prior = withoutOwnDetails(await capture(family, pending, "interaction"), [requestDetail]);
   const consumed = handle ? await capture(family, await client.follow(handle, undefined, "signed-out")) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.
@@ -1094,16 +1114,22 @@ function unlimitedRetentionWording(rows: ReviewRows) {
  * is "refused", a review shown for it "reviewed"; anything else (no owner interaction available, a sign-in that did not
  * finish) says nothing.
  */
-async function openedByOwner(
+export async function openedByOwner(
   family: Parameters<typeof reviewFrom>[0],
   response: Response
 ): Promise<"refused" | "reviewed" | undefined> {
   try {
-    await reviewFrom(family, response);
+    await reviewFrom(family, response, undefined, undefined, true);
     return "reviewed";
   } catch (error) {
-    // The owner's page showing the product's refusal by its code is that refusal; without a code it says nothing.
+    // The browser's own terminal document status is evidence only in this owner-entry observation.
     if (error instanceof OwnerPageRefusal) {
+      if (error.notice.code === "access_denied") return undefined;
+      if (error.documentStatusObserved) {
+        const status = error.notice.status;
+        return status !== undefined && status >= 400 && status < 500 && ![401, 408, 429].includes(status)
+          ? "refused" : undefined;
+      }
       return error.notice.code === "invalid_request" ? "refused" : undefined;
     }
     // A client error that names the request as invalid. A sign-in demand, a timeout, a rate limit or the owner-ineligible
@@ -3350,8 +3376,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
       return observed(source, false, "", "A submitted review value was interpreted as a live HTML element.");
     }
     const visible = renderedConsentText(html);
-    if (values.every((value) => containsInertReviewProbe(visible, value))) {
-      return observed(source, true, "The submitted requester name, purpose and claim were observed as inert text.", "");
+    // Core's metadata resolution puts a registered name before the inline one, so a review that shows the name the suite
+    // registered owes nothing for the inline name. The per-sink case registers a client under the probe name itself.
+    const { registeredName } = family.client;
+    const owed = registeredName !== undefined && visible.includes(registeredName) ? [sinks.purpose, sinks.claim] : values;
+    if (owed.every((value) => containsInertReviewProbe(visible, value))) {
+      return observed(
+        source,
+        true,
+        owed === values
+          ? "The submitted requester name, purpose and claim were observed as inert text."
+          : "The submitted purpose and claim were observed as inert text; the review shows the client's registered name.",
+        ""
+      );
     }
     return {
       outcome: "not-run" as const,

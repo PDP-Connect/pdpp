@@ -409,7 +409,7 @@ const invalidTime = storageCase(
     seen.cite(describeResourceExchange(stored));
     seen.cite(describeResourceExchange(positive));
     seen.cite(
-      `Operator diagnostic for that stored value on the same read: ${reported ? "present" : "absent from the captured sink"}.`
+      `Operator diagnostic for that stored value, up to the end of this read: ${reported ? "present" : "absent from the captured sink"}.`
     );
     seen.expect(
       reported,

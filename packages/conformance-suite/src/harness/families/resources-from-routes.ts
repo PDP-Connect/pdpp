@@ -223,7 +223,7 @@ export function declarationControlsFromRoutes(options: {
 
   const publishPreset: DeclarationControls["publishPreset"] = declarationSubmit
     ? async (name, streams) => {
-        const preset = { id: name, name, label: name, streams: streams.map(({ name: stream, fields }) => ({ name: stream, fields: [...fields] })) };
+        const preset = { id: name, label: name, streams: streams.map(({ name: stream, fields }) => ({ name: stream, fields: [...fields] })) };
         changed = true;
         await submit(fresh({ ...declaration, presets: [preset] }));
       }

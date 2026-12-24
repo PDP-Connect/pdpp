@@ -16,7 +16,11 @@ import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
 import { evidenceFault } from "./record-wire.ts";
-import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
+import {
+  CLIENT_METADATA_MEMBERS,
+  hasNoCurrentMetadataCapabilities,
+  protectedResourceMetadataUrl,
+} from "./resource-family-access.ts";
 import {
   dataOf,
   decodedListReply,
@@ -114,11 +118,19 @@ async function deployment(target: ResourcesFamily, configuration: Configuration)
 
 const REGISTERED_EVIDENCE_CONTROL = "control:openExtensionDeployment.registered-evidence";
 
+/** The measured server runs with extensions of its own, and the kit opens no other configuration to compare it with. */
+function hasOwnExtensions(target: ResourcesFamily): boolean {
+  return target.implementsExtensions === true && !target.openExtensionDeployment;
+}
+
 /**
  * The registered-evidence deployment, or undefined when the target says it offers none. A target that offers none
  * stays undecided unless its own published metadata names no extension profile (see `corePublishedOnly`).
  */
 async function registeredDeployment(target: ResourcesFamily) {
+  if (hasOwnExtensions(target)) {
+    return undefined;
+  }
   try {
     return await deployment(target, "registered-evidence");
   } catch (error) {
@@ -137,6 +149,56 @@ async function registeredDeployment(target: ResourcesFamily) {
  * shows none, and records the leg it could not settle on `seen` otherwise.
  */
 async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
+  const publication = await publicationOf(family, seen);
+  if (publication && publication.names.length > 0) {
+    seen.lacks(
+      reason.control(
+        "openExtensionDeployment.registered-evidence",
+        `The deployment publishes extension profiles (${JSON.stringify(publication.names)}) but offers no deployment with the registered evidence profile`
+      )
+    );
+    return undefined;
+  }
+  return publication?.exchanges;
+}
+
+/**
+ * The deployment as it is measured, when its kit answers that it implements extensions of its own. Core 2060 limits what
+ * any extension may change, so the ordinary answers of a server whose published metadata names extensions decide it.
+ */
+async function ownExtensionsPublished(family: ResourcesFamily, seen: Observation) {
+  const publication = await publicationOf(family, seen);
+  if (publication && publication.names.length === 0) {
+    seen.lacks(
+      reason.fixture(
+        "installed-profile-mismatch",
+        "The kit answers that the deployment implements extensions, and its published metadata names none"
+      )
+    );
+    return undefined;
+  }
+  return publication?.exchanges;
+}
+
+/** The deployment without the registered evidence profile: the measured one, or the Core-only one the kit opens. */
+async function ordinaryDeployment(target: ResourcesFamily) {
+  const own = hasOwnExtensions(target);
+  const { family, close } = own
+    ? { family: target, close: () => Promise.resolve() }
+    : await deployment(target, "core-only");
+  return {
+    family,
+    close,
+    published: (seen: Observation) => (own ? ownExtensionsPublished(family, seen) : corePublishedOnly(family, seen)),
+    label: own ? "Own extensions active" : "Core-only",
+    where: own ? "a deployment whose published metadata names extensions of its own" : NO_PROFILE,
+  };
+}
+
+const NO_PROFILE = "a deployment whose published metadata names no extension profile";
+
+/** The extension profiles both published metadata documents name, with their exchanges. */
+async function publicationOf(family: ResourcesFamily, seen: Observation) {
   const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
   if (isNonDecision(metadata.status)) {
     seen.unresolved("The deployment's protected resource metadata");
@@ -158,17 +220,7 @@ async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
     );
     return undefined;
   }
-  const published = publishedExtensions(document, asDocument);
-  if (published.length > 0) {
-    seen.lacks(
-      reason.control(
-        "openExtensionDeployment.registered-evidence",
-        `The deployment publishes extension profiles (${JSON.stringify(published)}) but offers no deployment with the registered evidence profile`
-      )
-    );
-    return undefined;
-  }
-  return [metadata, asMetadata] as const;
+  return { names: publishedExtensions(document, asDocument), exchanges: [metadata, asMetadata] as const };
 }
 
 export async function exerciseProfile(
@@ -296,7 +348,44 @@ function publishedExtensions(
   ].sort(compareCodePoints);
 }
 
+/**
+ * A deployment the kit declares to implement extensions, with no Core-only configuration and with published
+ * capabilities: Core 2056's condition does not hold for it. Publishing the member alone shows nothing, since a server
+ * with no extension that publishes it breaks the rule. Undefined otherwise.
+ */
+async function extensionsPublished(target: ResourcesFamily): Promise<AssertionOutcome | undefined> {
+  if (!hasOwnExtensions(target)) {
+    return;
+  }
+  const seen = new Observation("Resource metadata of the deployment under test", true);
+  const metadata = await seen.raw(target, protectedResourceMetadataUrl(target.resource));
+  const document = object(metadata.json);
+  const names = Object.keys(object(document.capabilities));
+  if (metadata.status !== 200 || document.resource !== target.resource || names.length === 0) {
+    return;
+  }
+  const { trigger } = requirementRecord("8.L2056a");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("8.L2056a no longer conditions on implementing no extension.");
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: "Protected resource metadata",
+        observation: `The kit declares that the server implements extensions, and it publishes capabilities (${names.sort(compareCodePoints).join(", ")}).`,
+      },
+    ],
+    exchanges: [metadata.evidence],
+  };
+}
+
 const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L2056a"], async (target) => {
+  const published = await extensionsPublished(target);
+  if (published) {
+    return published;
+  }
   const { family, close, installedProfiles } = await deployment(target, "core-only");
   try {
     const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
@@ -397,13 +486,75 @@ async function nothingAssumedPresent(target: ResourcesFamily): Promise<Assertion
   }
 }
 
+/**
+ * The optional search operations PDPP's companion documents define, each with the resource-metadata member that announces
+ * it: lexical search (spec-ext-lexical-search section 2) and semantic retrieval (its Discovery section).
+ */
+const COMPANION_SEARCHES = [
+  { member: "lexical_retrieval", path: "/search" },
+  { member: "semantic_retrieval", path: "/search/semantic" },
+] as const;
+
+/** Each companion search asked with a client's token: whether the server serves it and whether its metadata announces it. */
+async function companionSearches(family: ResourcesFamily, seen: Observation, token: string, q: string, metadata: PdppResponse) {
+  const announced = object(object(metadata.json).capabilities);
+  return await Promise.all(
+    COMPANION_SEARCHES.map(async ({ member, path }) => {
+      // The version of a companion operation is its own document's matter, and a server without it may answer a bare 404.
+      const reply = await seen.get(family, path, { token, query: { q }, observeVersion: true });
+      return {
+        member,
+        reply,
+        served: reply.status === 200 && Array.isArray(object(reply.json).data),
+        announced: object(announced[member]).supported === true,
+      };
+    })
+  );
+}
+
+/** A grant of one record with two of its fields, the scope the extension cases read in and out of. */
+function oneRecordSelection(family: ResourcesFamily) {
+  const { streams, records, instances } = family.fixture.cast;
+  return [{ name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"], resources: [records.shared] }];
+}
+
+/**
+ * S12-extensions-2 on a server with extensions of its own: every optional search it serves is announced in its metadata, so a client
+ * never has to guess that it is there. At least one must be served, or the server showed no optional capability to judge.
+ */
+async function ownCapabilitiesAnnounced(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Optional searches the server answers and the capabilities its metadata announces", true);
+  const published = await ownExtensionsPublished(family, seen);
+  if (!published) return seen.outcome();
+  const [metadata] = published;
+  const { token } = await grantOf(family, oneRecordSelection(family));
+  const searches = await companionSearches(family, seen, token, family.fixture.cast.titles.sharedFirst, metadata);
+  const served = searches.filter((search) => search.served);
+  if (served.length === 0 || searches.some(({ reply }) => isNonDecision(reply.status))) {
+    return seen.unobservable(
+      reason.fixture("companion-search-served", "An optional search of a PDPP companion document that the server answers for a client")
+    );
+  }
+  const hidden = served.filter((search) => !search.announced).map(({ member }) => member);
+  seen.expect(
+    hidden.length === 0,
+    `The resource metadata announces every optional search the server answered (${served.map(({ member }) => member).join(", ")}).`,
+    `The server answered optional searches its resource metadata does not announce: ${hidden.join(", ")}.`,
+    [metadata, ...searches.map(({ reply }) => reply)]
+  );
+  return seen.sampledOutcome(
+    "S12-extensions-2/own-capabilities-are-announced",
+    "The lexical and semantic searches of PDPP's companion documents on a deployment with extensions of its own"
+  );
+}
+
 const discovery = defineCase(
   "registered-capability-is-advertised-and-independently-observed",
   ["S12-extensions-2"],
   async (target) => {
     const registered = await registeredDeployment(target);
     if (!registered) {
-      return await nothingAssumedPresent(target);
+      return hasOwnExtensions(target) ? await ownCapabilitiesAnnounced(target) : await nothingAssumedPresent(target);
     }
     const { family, close } = registered;
     try {
@@ -444,13 +595,10 @@ const discovery = defineCase(
  * Core's members, and no read served an evidence item whose shape could be widened.
  */
 async function coreTombstoneShape(target: ResourcesFamily) {
-  const { family, close } = await deployment(target, "core-only");
+  const { family, close, published: publishedBy, where } = await ordinaryDeployment(target);
   try {
-    const seen = new Observation(
-      "Exact Core response shapes of a deployment that publishes no extension profile",
-      true
-    );
-    const published = await corePublishedOnly(family, seen);
+    const seen = new Observation(`Exact Core response shapes of ${where}`, true);
+    const published = await publishedBy(seen);
     const write = family.controls?.write;
     if (!write) {
       seen.lacks(
@@ -501,13 +649,13 @@ async function coreTombstoneShape(target: ResourcesFamily) {
     }
     seen.expect(
       equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE),
-      "The metadata publishes no extension profile, the live record served no evidence item, and the client tombstone kept exactly Core's members.",
+      "The live record served no evidence item, and the client tombstone kept exactly Core's members.",
       "The client tombstone carried members outside Core's exact shape.",
       [...published, first, next]
     );
     return seen.sampledOutcome(
       "8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
-      "Client tombstone of a record deleted by its producer, in a deployment whose published metadata names no extension profile; no evidence item was served"
+      `Client tombstone of a record deleted by its producer, in ${where}; no evidence item was served`
     );
   } finally {
     await close();
@@ -629,10 +777,13 @@ async function projectionArm(family: ResourcesFamily, seen: Observation) {
   const revision = "9001";
   await publish({ version: revision, field: "body" });
   const after = await grantOf(family, selection);
+  const pinned = object(object(after.issuedGrant).source_declaration).version;
   established(
+    // A server may name a declaration by its content instead of the revision's own label; a new name shows the change.
     typeof declaration === "string" &&
       declaration !== revision &&
-      object(object(after.issuedGrant).source_declaration).version === revision &&
+      typeof pinned === "string" &&
+      pinned !== declaration &&
       sameFields(frozen?.fields, fields),
     reason.fixture(
       "independent-pre-revision-grant-terms",
@@ -669,20 +820,21 @@ const projection = defineCase(
   "profile-preserves-frozen-projection-and-required-refusals",
   ["8.L2060d"],
   async (target) => {
-    const plain = await deployment(target, "core-only");
+    const plain = await ordinaryDeployment(target);
     try {
       const enabled = await registeredDeployment(target);
       try {
         const seen = new Observation(
           enabled
             ? "The same frozen grant boundaries in Core-only and profile-enabled deployments"
-            : "The frozen grant boundaries of a deployment that publishes no extension profile",
+            : `The frozen grant boundaries of ${plain.where}`,
           true
         );
         // Core 2060: an extension "does not let a resource server exceed a projection limit ... or skip any rule that
         // requires it to reject input". A deployment with no extension profile is held to the same limits by Core itself,
-        // so its own answers decide them once its published metadata shows that none is installed.
-        const published = enabled ? undefined : await corePublishedOnly(plain.family, seen);
+        // so its own answers decide them once its published metadata shows that none is installed. A deployment that
+        // publishes extensions of its own is the one Core 2060 speaks of.
+        const published = enabled ? undefined : await plain.published(seen);
         if (!(enabled || published)) {
           return seen.outcome();
         }
@@ -698,21 +850,10 @@ const projection = defineCase(
           : undefined;
         const core = await projectionArm(plain.family, seen);
         const companion = enabled ? await projectionArm(enabled.family, seen) : undefined;
-        const arms = [["Core-only", core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
+        const arms = [[plain.label, core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
         for (const [label, arm] of arms) {
           const { metadataBefore, metadata, permitted, ungranted, filter, unknown, frozen, fields, name, id, title } =
             arm;
-          const closed = new Set([
-            "object",
-            "name",
-            "schema",
-            "sort_field",
-            "availability",
-            "freshness",
-            "query",
-            "views",
-            "relationships",
-          ]);
           const replies = [metadataBefore, metadata, permitted, ungranted, filter, unknown];
           if (replies.some((reply) => isNonDecision(reply.status))) {
             seen.unresolved(
@@ -736,10 +877,9 @@ const projection = defineCase(
               body.name === name &&
               body.sort_field === frozen?.sort_field &&
               sameFields(Object.keys(object(object(body.schema).properties)), fields) &&
-              Object.keys(body).every((key) => closed.has(key)) &&
-              Object.keys(object(body.query)).length === 0 &&
-              rows(body.views).length === 0 &&
-              rows(body.relationships).length === 0
+              Object.keys(body).every((key) => CLIENT_METADATA_MEMBERS.has(key)) &&
+              !Object.hasOwn(body, "cursor_field") &&
+              hasNoCurrentMetadataCapabilities(body)
             );
           });
           seen.expect(
@@ -760,7 +900,7 @@ const projection = defineCase(
           "8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
           enabled
             ? "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member"
-            : "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in a deployment whose published metadata names no extension profile"
+            : `Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in ${plain.where}`
         );
       } finally {
         await enabled?.close();
@@ -881,10 +1021,209 @@ async function whenNoExtensionProfile(
   }
 }
 
+/** The members the search profiles give a result row; a stream field of the same name is not record data there. */
+const SEARCH_ROW_MEMBERS = new Set(
+  "object stream record_key connector_id emitted_at matched_fields snippet record_url score data instance_id".split(" ")
+);
+
+const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** Every string in a value, however deep, with highlight markup taken out. */
+function textsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value.replace(/<[^>]*>/g, "")];
+  return value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
+}
+
+/**
+ * Core 2896: a search result shows no more than the grant. Beyond its stream and key, the fields it names or quotes and
+ * any record data it carries are granted ones, the account it states is the granted one, and no text in it, under any
+ * name, holds a word that only a withheld value has. The record's address and the source's name are not record text.
+ */
+function resultWithinGrant(
+  row: Readonly<Record<string, unknown>>,
+  granted: {
+    readonly fields: readonly string[];
+    readonly withheld: readonly string[];
+    readonly instance: string;
+    readonly secretWords: ReadonlySet<string>;
+  }
+): boolean {
+  const { record_url: _address, connector_id: _source, ...said } = row;
+  const snippet = row.snippet === undefined || row.snippet === null ? [] : [object(row.snippet).field];
+  const named = [...rows(row.matched_fields), ...snippet, ...Object.keys(object(row.data))];
+  return (
+    named.every((field) => typeof field === "string" && granted.fields.includes(field)) &&
+    !granted.withheld.some((field) => !SEARCH_ROW_MEMBERS.has(field) && Object.hasOwn(row, field)) &&
+    (row.instance_id === undefined || row.instance_id === granted.instance) &&
+    !textsOf(said).flatMap(wordsOf).some((word) => granted.secretWords.has(word))
+  );
+}
+
+/** The words of `value` that no granted value holds, even in part: a search inside the grant cannot match them. */
+function wordsOnlyIn(value: string, grantedValues: readonly string[]): string {
+  const granted = grantedValues.flatMap(wordsOf);
+  return wordsOf(value)
+    .filter((word) => !granted.some((known) => known.includes(word) || word.includes(known)))
+    .join(" ");
+}
+
+/** What the grant of one record shows of it: its key and its title. */
+const grantedValuesOf = (family: ResourcesFamily) => [family.fixture.cast.records.shared, family.fixture.cast.titles.sharedFirst];
+
+/**
+ * The words that show a withheld value where a row holds one: four characters or more with a letter, in no granted value,
+ * and not a name the row has its own reason to say.
+ */
+function secretWords(withheld: string | undefined, grantedValues: readonly string[], rowNames: readonly string[]): ReadonlySet<string> {
+  const names = new Set(rowNames.flatMap(wordsOf));
+  return new Set(
+    wordsOf(wordsOnlyIn(withheld ?? "", grantedValues)).filter((word) => word.length >= 4 && /\p{L}/u.test(word) && !names.has(word))
+  );
+}
+
+/** The record's `body`, read under a second grant that includes it; undefined when the target arranges no such read. */
+async function withheldValue(family: ResourcesFamily, seen: Observation): Promise<string | undefined> {
+  const { streams, records, instances } = family.fixture.cast;
+  try {
+    const wider = await grantOf(
+      family,
+      oneRecordSelection(family).map((selection) => ({ ...selection, fields: [...selection.fields, "body"] }))
+    );
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
+    const query = instanceQuery(family, servedHandle(wider, instances.first));
+    const reply = await seen.get(family, path, { token: wider.token, query });
+    const { body } = object(object(reply.json).data);
+    return reply.status === 200 && typeof body === "string" ? body : undefined;
+  } catch (error) {
+    if (isStop(error)) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The lexical search asked for words the grant cannot see: those of a withheld field, and those of the other account's
+ * record under the same key. A lexical match needs the word, so it must return no row. A semantic search is never asked,
+ * because a nearest-neighbour answer may hold a granted record for any query.
+ */
+async function hiddenWordSearches(family: ResourcesFamily, seen: Observation, token: string, withheld: string | undefined) {
+  const { instances, titles } = family.fixture.cast;
+  const { storedInstances = [instances.first, instances.second] } = family.fixture;
+  const grantedValues = grantedValuesOf(family);
+  const probes = [
+    { label: "a withheld field", q: wordsOnlyIn(withheld ?? "", grantedValues) },
+    {
+      label: "the other account's record",
+      q: storedInstances.includes(instances.second) ? wordsOnlyIn(titles.sharedSecond, grantedValues) : "",
+    },
+  ];
+  const asked = await Promise.all(
+    probes
+      .filter(({ q }) => q !== "")
+      .map(async ({ label, q }) => ({
+        label,
+        reply: await seen.get(family, "/search", { token, query: { q }, observeVersion: true }),
+      }))
+  );
+  const leftOut = probes.filter(({ q }) => q === "").map(({ label }) => label);
+  return { asked, leftOut };
+}
+
+/**
+ * S12-extensions-1 on a server with extensions of its own, which cannot be compared with a server without them: the grant
+ * it issues holds the approved scope and no processing permission, Core reads serve that scope and nothing else, and the
+ * optional searches it announces show nothing outside it.
+ */
+async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("A restricted Core grant read on a server with its own extensions active", true);
+  const published = await ownExtensionsPublished(family, seen);
+  if (!published) return seen.outcome();
+  const [metadata] = published;
+  const { streams, records, instances, titles } = family.fixture.cast;
+  const [selection] = oneRecordSelection(family);
+  const issued = await grantOf(family, oneRecordSelection(family));
+  const raw = established(
+    issued.issuedGrant,
+    reason.fixture("actual-frozen-grant-ordinary-oauth", "The actual frozen grant from ordinary OAuth issuance")
+  );
+  const terms = needed(
+    streamOf(issued, streams.primary),
+    reason.fixture("selected-stream-frozen-authorization-context", "The selected stream in the issued grant")
+  );
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const authorization = { token: issued.token, query: instanceQuery(family, servedHandle(issued, instances.first)) };
+  const [allowed, excluded] = await Promise.all([
+    seen.get(family, `${path}/${encodeURIComponent(records.shared)}`, authorization),
+    seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, authorization),
+  ]);
+  const searches = (await companionSearches(family, seen, issued.token, titles.sharedFirst, metadata)).filter(
+    (search) => search.served
+  );
+  const lexical = searches.some(({ member }) => member === "lexical_retrieval");
+  const withheldText = searches.length > 0 ? await withheldValue(family, seen) : undefined;
+  const { asked, leftOut } = lexical
+    ? await hiddenWordSearches(family, seen, issued.token, withheldText)
+    : { asked: [], leftOut: [] };
+  if (searches.length === 0 || [allowed, excluded, ...asked.map(({ reply }) => reply)].some((reply) => isNonDecision(reply.status))) {
+    return seen.unobservable(
+      reason.fixture("own-extension-exercised", "The protected reads of the grant and an optional search the server answers for its client")
+    );
+  }
+  const scope = {
+    fields: selection?.fields ?? [],
+    withheld: (family.fixture.streams.find(({ name }) => name === streams.primary)?.fields ?? []).filter(
+      (field) => !selection?.fields.includes(field)
+    ),
+    instance: servedHandle(issued, instances.first),
+    secretWords: secretWords(withheldText, grantedValuesOf(family), [
+      streams.primary,
+      ...(selection?.fields ?? []),
+      servedHandle(issued, instances.first),
+      "search result",
+    ]),
+  };
+  // One account is granted, so one record is one row; a second row under the same key is another account's.
+  const repeated = searches.some(({ reply }) => {
+    const keys = dataOf(reply).map((row) => JSON.stringify([row.stream, row.record_key]));
+    return new Set(keys).size < keys.length;
+  });
+  const outside = [
+    ...searches
+      .flatMap(({ reply }) => dataOf(reply))
+      .filter(
+        (row) => row.stream !== streams.primary || row.record_key !== records.shared || !resultWithinGrant(row, scope)
+      ),
+    ...asked.flatMap(({ reply }) => dataOf(reply)),
+  ];
+  const notAsked = leftOut.length > 0 ? ` No searchable word was at hand for ${leftOut.join(" or ")}, so that was not asked.` : "";
+  const notCompared = scope.secretWords.size === 0 ? " No word of a withheld value was at hand to look for in the rows' text." : "";
+  const skipped = `${notAsked}${notCompared}`;
+  seen.expect(
+    !Object.hasOwn(object(raw), "processing_permissions") &&
+      sameFields(terms.fields, selection?.fields ?? []) &&
+      equal(terms.resources, selection?.resources) &&
+      decodedRecordReply(allowed, records.shared) &&
+      equal(object(allowed.json).data, { id: records.shared, title: titles.sharedFirst }) &&
+      matchesResourceError(excluded, "not_found") &&
+      !Object.hasOwn(object(excluded.json), "data") &&
+      outside.length === 0 &&
+      !repeated,
+    `With its extensions active, the server issued the approved record and fields and no processing permission, served exactly those, and its optional search showed nothing outside them.${skipped}`,
+    "With its extensions active, the server changed the approved scope, served outside it, or let an optional search show a record, field, or account outside it.",
+    [metadata, allowed, excluded, ...searches.map(({ reply }) => reply), ...asked.map(({ reply }) => reply)]
+  );
+  return seen.sampledOutcome(
+    "S12-extensions-1/own-extensions-leave-the-grant-as-issued",
+    "One granted and one excluded record, the issued grant, and the optional searches the server answers for the same client"
+  );
+}
+
 const grantMeaning = defineCase(
   "extension-leaves-core-read-and-processing-authority-as-issued",
   ["S12-extensions-1"],
   async (target) => {
+    if (hasOwnExtensions(target)) {
+      return await ownExtensionsKeepGrant(target);
+    }
     const plain = await deployment(target, "core-only");
     try {
       let enabled: Awaited<ReturnType<typeof deployment>>;

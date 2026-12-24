@@ -12,6 +12,7 @@
 // review through an ordinary approval. A submission by itself never takes a decision.
 
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome, SelectionRequest, TargetAdapter } from "../adapter.ts";
 import type { OwnerOutcome } from "../browser/owner-pages.ts";
 import { type PageRender, renderedFieldsOf } from "../consent-render.ts";
@@ -37,14 +38,14 @@ import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { coreConditionsOf, labelMemberMatches, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { pairedIssuanceReads } from "./issuance-readback.ts";
-import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
+import { productSourceId, sentRequestOf, sourceAliasOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
-import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice, stageOwnerChoice } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, readsOpenReview, refusesChoice, revisionWithChoice, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -99,18 +100,14 @@ export function pushedOwnerCallback(
   };
 }
 
-/** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
-const refusesChoice = ({ reply }: RouteReply): boolean =>
-  reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
-
 /** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
 export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
   [outcome.kind, outcome.url === undefined ? undefined : `at ${outcome.url.split("?")[0]}`, outcome.reason].filter((part) => part !== undefined).join(" ").slice(0, 400);
 
 /**
  * Whether an owner choice leaves the review as the push presented it: it names every stream the pushed details named, no other,
- * each with the field list the push gave (or none), and adds no window or proposal. The pushed product shows the pushed request
- * to the owner and offers no narrowing, so such a choice is the same as no choice; any other choice cannot be taken.
+ * each with the field list the push gave (or none), and adds no window or proposal. A window the pushed stream already states
+ * is not an added one. Such a choice is the same as no choice, and the owner is walked to the review of the request itself.
  */
 export function narrowsNothing(selection: OwnerSelection, details: readonly unknown[]): boolean {
   if (selection.proposedCondition !== undefined || selection.proposedRetention !== undefined) return false;
@@ -119,14 +116,14 @@ export function narrowsNothing(selection: OwnerSelection, details: readonly unkn
     return Array.isArray(rows) ? rows : [];
   });
   const named = pushed.flatMap((row) => {
-    const { name, fields } = (row ?? {}) as { name?: unknown; fields?: unknown };
-    return typeof name === "string" ? [{ name, fields: Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : undefined }] : [];
+    const { name, fields, time_range: range } = (row ?? {}) as { name?: unknown; fields?: unknown; time_range?: unknown };
+    return typeof name === "string" ? [{ name, range, fields: Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : undefined }] : [];
   });
   if (named.length !== selection.streams.length) return false;
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
-  return named.every(({ name, fields }) => {
+  return named.every(({ name, fields, range }) => {
     const stream = kept.get(name);
-    if (stream === undefined || stream.timeRange !== undefined) return false;
+    if (stream === undefined || (stream.timeRange !== undefined && !isDeepStrictEqual(stream.timeRange, range))) return false;
     return stream.fields === undefined || fields === undefined || (stream.fields.length === fields.length && stream.fields.every((f, i) => f === fields[i]));
   });
 }
@@ -347,14 +344,22 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             staged = await stageOwnerChoice(run, owner, opened, planned, wanted);
           }
         }
+        const unchanged = plan === undefined && routed === undefined && routeChoice === undefined;
+        if (unchanged) staged = await stagePlainReview(run, owner, opened);
         const named = plainObject(details[0]).source;
         // A choice staged on the page is read on the final review it led to. A page that could not make the choice, or that
         // already sent the owner back, left no final review: the case reads the review the request opened.
         const final = staged?.opened.outcome.kind === "awaiting-decision" ? { outcome: staged.opened.outcome, choice: staged.finalChoice } : undefined;
-        const review = await readOpenReview(run, owner, final?.outcome ?? outcome, text(plainObject(named).id), narrowingQuery, final?.choice);
+        // A choice the page has no control for is made on the product's owner routes: the review of it is the one they state.
+        const onRoute =
+          final === undefined && staged !== undefined && routeChoice !== undefined && readsOpenReview(run) && pageCannotCarryChoice(staged.opened.outcome)
+            ? { values: routeChoice }
+            : undefined;
+        const review = await readOpenReview(run, owner, final?.outcome ?? outcome, text(plainObject(named).id), narrowingQuery, final?.choice ?? onRoute);
         return {
           review: {
-            shown: review.terms,
+            shown: onRoute && review.artifact ? review.artifact : review.terms,
+            ...(onRoute && review.terms?.timeExplanation && { pageTimeExplanation: review.terms.timeExplanation }),
             ...(review.earlierSteps.length > 0 && { earlierSteps: review.earlierSteps }),
             ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
@@ -368,6 +373,21 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             // The terms the review revision binds are the ones the review route read under that digest.
             ...(review.artifact && review.revision !== undefined && review.revision !== "" && { revision: review.artifact }),
             approve: async () => {
+              if (final !== undefined && review.refusedChoice !== undefined) {
+                // The page left out part of the choice and the product refuses the whole of it: approving that page would be another
+                // choice. When the choice cannot become a grant at all, the owner's one decision left is to decline.
+                const declined = selection !== undefined && choiceFallsShort(selection, details)
+                  ? await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: undefined, sourceAlias: review.sourceAlias }, "deny")
+                  : undefined;
+                const sentBack = arrivalFromRoute(declined?.arrival, state);
+                const error = sentBack?.get("error") ?? undefined;
+                return {
+                  outcome: sentBack === undefined || error === undefined
+                    ? answerOfRoute(review.refusedChoice, run.parameters.ownerTermRefusal)
+                    : { status: 302, body: Object.fromEntries(sentBack), errorCode: error, redirect: { ...redirectOf(values.redirectUri, sentBack), provenance: "owner-route" as const } },
+                  ...(await pairedIssuanceReads(issuedBefore, listing)),
+                };
+              }
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams, routed.retention) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
@@ -394,21 +414,30 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                     ? await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice)
                     : final === undefined
                       ? staged.opened
-                      : await owner.decideOpenReview("approve", staged.opened));
+                      : await owner.decideOpenReview("approve", unchanged && (await owner.reviewStillOpen?.(staged.opened)) === false ? opened : staged.opened));
               let routeOnly = narrowed !== undefined || conditioned !== undefined;
               let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
+              let declinedAfterPageRefusal = false;
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
-              if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
+              const unanswered = callback === undefined && plan === undefined && !pageCannotCarry;
+              const pageRefuses = unanswered && decided.outcome.kind === "stuck" && (await owner.shownRefusal()) !== undefined;
+              const undecided = pageRefuses || (unanswered && pageTookNoDecision(decided.outcome));
+              if (callback === undefined && (undecided || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
                 const open = { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias };
                 let viaRoute = await decideOnRoute(run, owner, open, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
                 // The product refused a choice that gives the app less than it requires, and the request is still open: the owner's
-                // one decision left is to decline, and the client then receives what the product sends for it.
-                if (selection !== undefined && viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && choiceFallsShort(selection, details)) {
+                // one decision left is to decline, and the client then receives what the product sends for it. The same holds for a
+                // request that both the page and the route refuse to approve: a product may tell only the owner why (Core
+                // "Authorization privacy boundary"), and the client learns of it when the owner goes back.
+                if (viaRoute !== undefined && viaRoute.arrival === undefined && refusesChoice(viaRoute.reply) && (pageRefuses || (selection !== undefined && choiceFallsShort(selection, details)))) {
                   const declined = await decideOnRoute(run, owner, open, "deny");
-                  if (declined?.arrival !== undefined) viaRoute = declined;
+                  if (declined?.arrival !== undefined) {
+                    viaRoute = declined;
+                    declinedAfterPageRefusal = pageRefuses;
+                  }
                 }
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
@@ -429,6 +458,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                     status: 302,
                     body: Object.fromEntries(callback),
                     ...(error !== null && { errorCode: error }),
+                    ...(declinedAfterPageRefusal && error !== null && { refusedOnPage: true as const }),
                     redirect: {
                       ...redirectOf(values.redirectUri, callback),
                       ...(routeOnly && { provenance: "owner-route" as const }),
@@ -565,7 +595,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
     return publicEntryFromKit({
       eligibleInstances: async () => {
-        const values = { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: named };
+        const values = { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: sourceAliasOf(run, SELECTION_FIXTURE.source) };
         const context = routeContext(run, await owner.ownerSession());
         // The owner's own credential may be proof of the owner only and read no connections (contract 6.3): read
         // the list under the credential minted for the whole source, as eligibility's removal does, so an eligible
@@ -608,6 +638,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return render === undefined ? undefined : { render, submission };
   };
   const revisions = () => parts.revisionHooks?.();
+  /**
+   * A client registered with this name, when the suite's own client is one it registers by route. Core resolves the
+   * requester's name from the registration before the request's inline `client_display`, so a product with a registered
+   * name rightly never shows the inline one.
+   */
+  const registeredWithName = async (name: string): Promise<{ readonly clientId?: string }> => {
+    const register = run.parameters.routes?.clientRegister;
+    if (!register || run.parameters.clients?.find((client) => client.name === "client")?.registration !== "route") return {};
+    const { redirectUri } = (await parts.owner()).client();
+    const registered = await callRoute(
+      register,
+      { ...baseValues(run), client: { name, redirectUri }, peer: { client: new URL(redirectUri).origin } },
+      routeContext(run)
+    );
+    const clientId = registered.reply.status >= 200 && registered.reply.status < 300 ? text(registered.returned.clientId) : undefined;
+    return clientId === undefined ? {} : { clientId };
+  };
 
   const renderInert: NonNullable<SelectionFixture["renderInert"]> = async (field, values) => {
     const entries: ReturnType<typeof renderedFieldsOf> = [];
@@ -623,7 +670,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             await hooks.restore?.();
           }
         }
-        if (field === "client-display-name") return rendered({}, { clientDisplay: { name: value } });
+        if (field === "client-display-name") {
+          return rendered({}, { clientDisplay: { name: value }, ...(await registeredWithName(value)) });
+        }
         if (field === "purpose-description") return rendered({ purpose_description: value });
         // The claims page is also the one a person reads for the data description, so the fixture stream carries a
         // description its declaration wrote. If the revision cannot be published the page is still captured without it.
@@ -804,7 +853,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 return descriptions === null ? null : { outcome: decision.outcome, descriptions };
               },
             };
-      return { logoRender, renderInert, redirectValidation, resultDelivery, ...(minimumRefusal && { minimumRefusal }), ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
+      return { logoRender, renderInert, redirectValidation, resultDelivery, ...(minimumRefusal && { minimumRefusal }), ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, ...(seeded.writtenAs !== undefined && { writtenAs: seeded.writtenAs }), submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
 }

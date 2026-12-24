@@ -999,7 +999,8 @@ export async function reviewFrom(
   family: Pick<AuthorizationFamily, "client" | "playedEntry" | "review">,
   response: Response,
   choice?: AuthorizationOwnerChoice,
-  sent?: AnswerAttributionReceipt
+  sent?: AnswerAttributionReceipt,
+  documentRefusal = false
 ) {
   const built = builtRequests.get(response);
   const receipt: AnswerAttributionReceipt | undefined =
@@ -1047,7 +1048,9 @@ export async function reviewFrom(
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
-    await attributedReview(() => review(location, choice, authoredCallbacks.get(response)), receipt).catch((error: unknown) => {
+    await attributedReview(() => documentRefusal
+      ? review(location, choice, authoredCallbacks.get(response), true)
+      : review(location, choice, authoredCallbacks.get(response)), receipt).catch((error: unknown) => {
       if (error instanceof ProductAnswer && error.member === "authorization.review") {
         const expected = authoredCallbacks.get(response);
         refusedReviewEntries.set(error, { location, ...(expected && { callback: expected }) });
@@ -1700,7 +1703,7 @@ export async function acceptanceOutcome(
       outcome: {
         outcome: "inconclusive" as const,
         reason: reason.rerun(
-          `The target's final answer to ${subject}, with the owner approving it (a correlated authorization code): ${undecided.join("; ")}`
+          `The target's final answer to ${subject} did not establish acceptance (a correlated authorization code): ${undecided.join("; ")}`
         ),
       },
       responses,
@@ -1710,7 +1713,7 @@ export async function acceptanceOutcome(
     outcome: observed(
       source,
       true,
-      `${subject[0]?.toUpperCase() ?? ""}${subject.slice(1)} was finished with the owner approving it, and ended in a correlated authorization code.`,
+      `${subject[0]?.toUpperCase() ?? ""}${subject.slice(1)} ended in a correlated authorization code.`,
       ""
     ),
     responses,
@@ -2132,7 +2135,8 @@ async function followToOwner(
     }
     // The owner's review showed no review and sent the browser back to the client's registered callback with
     // `access_denied`, the one code Core 1228 gives a refusal after sign-in. Any other code is not taken as a refusal here:
-    // Core 1222 forbids telling the client of an error that rests on the source's declaration.
+    // Core 1222 forbids telling the client of an error that rests on the source's declaration. This is the answer of an
+    // adapter that reports the code only; a callback reported whole is judged above, its state and single error included.
     if (
       error instanceof ProductAnswer &&
       error.member === "authorization.review" &&
@@ -2196,7 +2200,7 @@ export function refusalCallbackParameters(params: URLSearchParams | undefined, s
   const errors = params?.getAll("error");
   const states = params?.getAll("state");
   return errors?.length === 1 && errors[0] === "access_denied" &&
-    (state === undefined || (states?.length === 1 && states[0] === state));
+    (states?.length ?? 0) <= 1 && (state === undefined || states?.[0] === state);
 }
 
 /** The RFC 6749 §4.1.2.1 error a callback carried, when it is a temporary one: the reason an answer decides nothing. */

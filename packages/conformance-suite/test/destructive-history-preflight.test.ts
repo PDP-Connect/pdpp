@@ -104,10 +104,12 @@ for (const missing of ["read", "recovery", "not-current"] as const) {
       },
     };
     const target = { ...base, lifecycleDeployment: guarded };
+    // Declared detected: without that, a deployment with no way to give the history back leaves D4 at its declaration.
+    const detecting = { ...base, lifecycleDeployment: { ...guarded, detectedRestorePaths: ["history-loss"] as const } };
     const d4 = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith("/D4-history-loss-pends-owner-action-and-fails-closed"));
     const compaction = LIFECYCLE_ERASURE_EVIDENCE_CASES.find(({ caseId }) => caseId.endsWith("/resolved-compaction-preserves-rollback-enforcement"));
     assert.ok(d4 && compaction);
-    const first = await runCase(d4, makeContext(target, []));
+    const first = await runCase(d4, makeContext(detecting, []));
     const second = await runCase(compaction, makeContext(target, []));
     const exact = await observeCompactionRecord(guarded);
     assert.deepEqual([first.outcome, second.outcome, exact.outcome], ["not-run", "not-run", "not-run"]);

@@ -55,7 +55,10 @@ function sameUrl(advertised: unknown, configured: string): boolean {
   }
 }
 
-const singleOptions = { accessMode: "single_use", expiresAt: T0 + DAY } as const;
+// The end asked for is a day after the product's own clock: a product on the real clock refuses an owner-chosen end in
+// the past. A stand-in with no clock of its own starts at T0.
+const fixtureNow = (fixture: LifecycleFixture): number => fixture.now?.() ?? T0;
+const singleOptions = (fixture: LifecycleFixture) => ({ accessMode: "single_use" as const, expiresAt: fixtureNow(fixture) + DAY });
 
 function lifecycleDecision(response: Awaited<ReturnType<typeof request>>, grant: LifecycleGrantFixture) {
   if (response.status !== 200) {
@@ -75,7 +78,7 @@ const expiry = deploymentCase(
   "The first token has a finite expiry no later than the issued single-use grant's expiry.",
   "protocol-visible",
   async (fixture) => {
-    const first = await fixture.issue(singleOptions);
+    const first = await fixture.issue(singleOptions(fixture));
     const grant = first && firstGrant(first);
     if (!(first && grant && fixture.introspect && Number.isFinite(time(grant.expires_at)))) {
       return notRun(
@@ -109,7 +112,7 @@ const expiry = deploymentCase(
     }
     const expiresAt = Number(wireExpiresAt) * 1000;
     // Not in the past: against the product's own `iat` when it reports one, else the deployment's opening time.
-    const issuedAt = Number.isSafeInteger(status.iat) ? Number(status.iat) * 1000 : T0;
+    const issuedAt = Number.isSafeInteger(status.iat) ? Number(status.iat) * 1000 : fixtureNow(fixture);
     return expiresAt > issuedAt && expiresAt <= time(grant.expires_at)
       ? pass(introspection)
       : fail("The active first token had a non-future expiry or outlasted its grant.", introspection);
@@ -239,7 +242,7 @@ const eligibility = deploymentCase(
   "protocol-visible",
   async (fixture) => {
     const control = await fixture.issue({ refresh: true, accessMode: "continuous" });
-    const first = await fixture.issue({ ...singleOptions, refresh: true });
+    const first = await fixture.issue({ ...singleOptions(fixture), refresh: true });
     if (!(first && firstGrant(first))) {
       return notRun(
         reason.fixture(

@@ -40,6 +40,12 @@ const fields = (value: unknown): Readonly<Record<string, unknown>> | undefined =
     ? (value as Readonly<Record<string, unknown>>)
     : undefined;
 
+/** The rows of one owner action are the answer itself or its `result` member: Core states what they say, not where. */
+export const ownerEndingResult = (body: unknown): Readonly<Record<string, unknown>> | undefined => {
+  const answer = fields(body);
+  return fields(answer?.result) ?? answer;
+};
+
 const present = (condition: boolean): string => (condition ? "present" : "absent");
 
 /** One run owns its capture buffer. Evidence projects onto fixed route names and wire shape only. */
@@ -103,7 +109,7 @@ export class TokenFamilyCapture {
 
   /** The owner action's own answer: only whether it decoded to a result with a per-grant list. */
   ownerEnding(status: number, body: unknown): void {
-    const result = fields(fields(body)?.result);
+    const result = ownerEndingResult(body);
     const listed = Array.isArray(result?.grants) ? result.grants.length : undefined;
     this.exchanges.push({
       route: "Owner action ending grants",
@@ -367,6 +373,20 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
   readonly authorizationEntry?: "direct";
   /**
+   * A device code the owner has approved and the client has not exchanged yet, so that the first exchange (`redeem`) can
+   * happen after its grant ended (Core 1818). `grantId` names that grant; it is absent when nothing names the grant
+   * before the exchange. Absent altogether when the kit names no device authorization request.
+   */
+  readonly deviceGrant?: (details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => Promise<
+    | {
+        readonly grantId?: string;
+        /** Why `grantId` is absent, when the target knows. */
+        readonly unnamed?: string;
+        readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }>;
+      }
+    | undefined
+  >;
+  /**
    * The target's own client entry for an authorization request, when it serves none at the advertised
    * `authorization_endpoint` (a target whose request is a JSON POST, with no pushed endpoint). The suite sends the
    * client's request through it only for the first answer to a refused request; the answer is the target's own.
@@ -374,6 +394,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly request?: (request: Request) => Promise<Response>;
   /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
   readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
+  /** One request with several details, for a product whose own credential covers several grants (Core 1333). */
+  readonly companionAuthorization?: import("./authorization.ts").CompanionAuthorization;
   /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
   /**
    * Whether the credentials the suite itself issued are kept as digests, read from the product's stored state by the run
@@ -405,6 +427,11 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * registers none.
    */
   readonly expiryClient?: TokenLifecycleFamily["client"];
+  /**
+   * The end the owner sets for each grant of `expiryClient`, on a target where the owner's review sets it and not the
+   * registration. Absent when the target gives that client a short lifetime by itself.
+   */
+  readonly expiryClientChoice?: () => TokenOwnerChoice;
   /**
    * The kit's second client (`client2`), held under the id its grants name: for a client registered by a hosted
    * metadata document that id is the document's URL, and its redirect is the one the document lists. A recovery
@@ -461,6 +488,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
+  /** Two selections of the same stream that differ in fields, instance and records, where the source has two instances. */
+  readonly detailsApart?: readonly [Readonly<Record<string, unknown>>, Readonly<Record<string, unknown>>];
   /** Ordinary read with the token under the selected 0.1 contract. */
   read: (token: string) => Promise<Response>;
 }

@@ -436,7 +436,7 @@ test("publishPreset sends a new revision whose one preset names the streams and 
     const built = declarationControlsFromRoutes({ declaration, ownerReadScope: {}, ownerToken: () => Promise.resolve("owner"), primary: "notes", queryBase: `${origin}/v1`, run: kit(origin, ["declarationSubmit"]), sourceAlias: "https://fixture.invalid/source" });
     assert.ok(built.publishPreset);
     await built.publishPreset("disposable-reader", [{ name: "notes", fields: ["id", "body"], instanceIds: [] }]);
-    assert.deepEqual((bodies[0] as unknown as SentDeclaration).presets, [{ id: "disposable-reader", name: "disposable-reader", label: "disposable-reader", streams: [{ name: "notes", fields: ["id", "body"] }] }]);
+    assert.deepEqual((bodies[0] as unknown as SentDeclaration).presets, [{ id: "disposable-reader", label: "disposable-reader", streams: [{ name: "notes", fields: ["id", "body"] }] }]);
     assert.notEqual((bodies[0] as unknown as SentDeclaration).source.version, "1", "a new declaration version");
     await built.restore();
     assert.equal((bodies[1] as unknown as SentDeclaration).presets, undefined);

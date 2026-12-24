@@ -226,6 +226,11 @@
           "type": "string",
           "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$"
         },
+        "healthBuildHeader": {
+          "description": "Optional HTTP field name whose health reply value reports the build.",
+          "type": "string",
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+        },
         "ownerDecision": {
           "type": "string",
           "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$",
@@ -583,6 +588,20 @@
         ]
       }
     },
+    "singleStoreNoReplica": {
+      "description": "The product's own statement that it keeps one store and runs no replica of it. With `detectedRestorePaths: []`, such a server has no state in which it runs but knows its history is unavailable, so the rules about a replica or about unavailable history (Core 1820, 1826) are not applicable. Without it those rules stay undecided. `source` cites where the product says so.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "persistedGrantVersions": {
       "description": "The grant-document versions the product's authorization reader supports, as the product publishes them. The persisted-reader cases (AS-21) damage the stored record of one of two grants (a version outside this list, no client binding, no required-fields list) and judge what the reader decides for each.",
       "type": "array",
@@ -719,7 +738,22 @@
         "lifecycle-compaction": {
           "$ref": "#/$defs/absentCapability"
         },
+        "advance-erasure": {
+          "$ref": "#/$defs/absentCapability"
+        },
         "provider-native-source": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "partial-update": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "browser-cross-origin": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "byte-ranges": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "lifecycle-query-limit": {
           "$ref": "#/$defs/absentCapability"
         }
       }
@@ -823,8 +857,59 @@
         }
       }
     },
+    "declarationRetrieval": {
+      "description": "The product retrieves source declarations, and `launcher fault declaration-fetch --arg <scenario>` prints one trace of what happened (contract section 4.13). `source` cites where the product retrieves them. The suite judges the trace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "declarationPointerProbe": {
+      "description": "Requests in which a client or operator could name a source declaration by URL. The suite sends each with `{declarationUrl}`, an address it listens on, and records the answers and whether anything connected. `{as}`, `{rs}`, `{clientId}` and `{redirectUri}` may also be used.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "requests"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requests": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "carrier",
+              "route"
+            ],
+            "properties": {
+              "carrier": {
+                "type": "string",
+                "minLength": 1
+              },
+              "route": {
+                "$ref": "#/$defs/route"
+              }
+            }
+          }
+        }
+      }
+    },
     "privacyStatusChannels": {
-      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
+      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. A channel with `poll` is read by the suite itself before, during and after the owner's review, as the client would, after one `register` call when it names one. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -855,6 +940,17 @@
                   "target",
                   "suite"
                 ]
+              },
+              "register": {
+                "$ref": "#/$defs/route"
+              },
+              "poll": {
+                "$ref": "#/$defs/route"
+              },
+              "minimumIntervalMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
               }
             }
           }
@@ -967,7 +1063,7 @@
       }
     },
     "ownerReadScope": {
-      "description": "Extra query parameters the product needs on an owner read to name the source. Values are exactly {source} or {sourceAlias}. Intake refuses a name Core's query interface defines.",
+      "description": "Extra query parameters the product needs on an owner read to name the source. Values are exactly {source}, {sourceAlias} or {instance}; a name with {instance} is how the product limits an owner read to one connection, and the suite sends it only on such a read. Intake refuses a name Core's query interface defines.",
       "type": "object",
       "maxProperties": 4,
       "propertyNames": {
@@ -976,7 +1072,8 @@
       "additionalProperties": {
         "enum": [
           "{source}",
-          "{sourceAlias}"
+          "{sourceAlias}",
+          "{instance}"
         ]
       }
     },
@@ -1041,7 +1138,7 @@
       }
     },
     "accessModeWords": {
-      "description": "How the wording of the owner pages' `accessMode` region starts for each access mode, for a page that does not say \"Ongoing access\" or \"One-time access\" (for example {\"continuous\": [\"Until you remove it\"]}). Words that fit both modes state neither.",
+      "description": "How the wording of the owner pages' `accessMode` region starts for each access mode, for a page that does not say \"Ongoing access\" or \"One-time access\" (for example {\"continuous\": [\"With no end date\"]}). Words that fit both modes state neither.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
@@ -1073,6 +1170,72 @@
               "pattern": "\\$\\{"
             }
           }
+        }
+      }
+    },
+    "clientDutyWords": {
+      "description": "The words with which the owner's confirmation of a deletion says that the client has duties, for a product that does not say the client \"must stop using\" or \"must delete\" the data (for example [\"has agreed to do this\"]). The same confirmation must still say that this is not proof of deletion.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "not": {
+          "pattern": "\\$\\{"
+        }
+      }
+    },
+    "retentionWords": {
+      "description": "For each outcome, the words that stand right before the duration in the owner pages' `retention` region, for a page that does not say \"Deleted after\" or \"Anonymized after\" (for example {\"delete\": [\"erases its data after\"]}). Words that fit both outcomes state neither.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "delete": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "not": {
+              "pattern": "\\$\\{"
+            }
+          }
+        },
+        "anonymize": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "not": {
+              "pattern": "\\$\\{"
+            }
+          }
+        }
+      }
+    },
+    "noExpiryWords": {
+      "description": "How the wording of the owner pages' `expiresAt` region starts when the access has no end date (for example [\"With no end date\"]). Words that also start the wording of a dated end are wrong here.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "not": {
+          "pattern": "\\$\\{"
         }
       }
     },
@@ -1176,6 +1339,11 @@
                 "minLength": 1
               },
               "second": {
+                "type": "string",
+                "minLength": 1
+              },
+              "secondOwner": {
+                "description": "The handle of the connection that identities.secondOwner has for this source on a server started with the secondOwner configuration.",
                 "type": "string",
                 "minLength": 1
               }
@@ -2379,6 +2547,13 @@
             }
           ]
         },
+        "deviceAuthorization": {
+          "description": "The client's device authorization request (RFC 8628) for a grant: `{clientId}`, `{authorizationDetails}` (JSON text) and `{as}`, `{rs}` may be used. Returns the device code and the address the owner opens.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["none"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
         "reviewRead": {
           "allOf": [
             {
@@ -2533,6 +2708,27 @@
             }
           ]
         },
+        "instanceCreate": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "ownerTokenMint": {
           "allOf": [
             {
@@ -2579,6 +2775,28 @@
           ]
         },
         "instanceDisconnect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "instanceDelete": {
           "allOf": [
             {
               "$ref": "#/$defs/flowRoute"
@@ -2727,7 +2945,7 @@
             },
             "then": {
               "properties": {
-                "task": { "enum": ["narrow", "set-expiry", "set-language"] }
+                "task": { "enum": ["approve", "narrow", "set-expiry", "set-language"] }
               }
             }
           }
@@ -3346,7 +3564,7 @@
       }
     },
     "approvalArtifactFormat": {
-      "description": "The format of the review the review route's `artifact` return holds, as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
+      "description": "The format of the review the review route's `artifact` return holds (`$` when the whole reply is the artifact, as for `reference-approval-review-v1`), as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
       "enum": [
         "consent-review-model-v1",
         "reference-approval-review-v1",
@@ -3567,6 +3785,17 @@
         }
       }
     },
+    "companionToken": {
+      "description": "The profile token kind of the credential that one request with several approved details gives (Core 1333), and a protected read, relative to the query base, that this credential may make. State it when the resource server accepts that kind and no other kind beyond `client` and `owner`: the suite holds the advertised `pdpp_token_kinds_supported` against it and makes the read with a credential the run obtained. With `otherResource`, another protected resource of the deployment accepts the kind: this one must refuse the valid credential with 403 and must not advertise the kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "path"],
+      "properties": {
+        "otherResource": { "const": true },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "path": { "type": "string", "pattern": "^/[^?#]*$", "maxLength": 512 }
+      }
+    },
     "producerReceipt": {
       "description": "Where the product's reply to one submitted record (the `ingest` route) says what the producer decided, so the suite can tell an accepted record from a duplicate, a conflicting re-delivery and a refusal. `outcome` and `flag` are plain paths into the reply; `accepted` and `duplicate` are the `outcome` values for a stored record and for a re-delivery that changed nothing; `conflict` is the value of `flag` (else of `outcome`) that marks a re-delivery with different data. Whether a record was stored is read back through Core, never taken from this reply.",
       "type": "object",
@@ -3602,7 +3831,7 @@
       }
     },
     "ownerEndings": {
-      "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
+      "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`; `not-driven` names one the kit has no route for, and the whole-inventory rules then have no verdict); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -3672,7 +3901,8 @@
                   "builtin-interactive",
                   "revoke",
                   "decommission",
-                  "account"
+                  "account",
+                  "not-driven"
                 ]
               }
             }
@@ -4201,6 +4431,10 @@
             "signer"
           ]
         },
+        "renewedAtStart": {
+          "description": "On `owner`, with a `credential` reference: the product's bring-up issues a new bearer on every start and the launcher writes it to the env file. The suite may then change the stored kind of the bearer it holds (contract 6.4) and go on with the next one; it stops the case when no new one came.",
+          "type": "boolean"
+        },
         "pageSession": {
           "description": "The owner's session on the product's own pages, as a cookie the product's bring-up issued. The suite sets it host-only on the origin of `at` (default {app}) in its browser, and takes it only if the product then shows the owner a page that is not its sign-in page. It may be given with signerKey: a product may keep the session in a cookie and still ask the owner's wallet to sign.",
           "type": "object",
@@ -4414,6 +4648,7 @@
               "appKey",
               "session",
               "grants",
+              "earlierDisplayValues",
               "declarationVersion",
               "streams",
               "retainedDigest",
@@ -4422,7 +4657,11 @@
               "instanceIds",
               "sourceIds",
               "instructionId",
-              "instructionAcceptedAt"
+              "instructionAcceptedAt",
+              "attemptId",
+              "pollingCode",
+              "deviceCode",
+              "verificationUri"
             ]
           },
           "additionalProperties": {
@@ -4685,7 +4924,8 @@
             "decision.dropFields",
             "decision.timeBounds",
             "decision.pickInstances",
-            "decision.afterPicks"
+            "decision.afterPicks",
+            "decision.declineDetails"
           ]
         },
         {

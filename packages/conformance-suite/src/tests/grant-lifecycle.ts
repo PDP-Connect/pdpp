@@ -172,8 +172,8 @@ async function listedStatus(
 }
 
 /**
- * AS-10 measured on the owner's grant list: an ordinary grant reads active (the list does not call everything
- * consumed), and a single_use grant reads consumed once its first token has been issued.
+ * AS-10 measured on the owner's grant list, for a list that shows consumption: an ordinary grant reads active (the list
+ * does not call everything consumed), and a single_use grant reads consumed once its first token has been issued.
  */
 async function ownerListShowsConsumed(
   adapter: TargetAdapter,
@@ -195,9 +195,13 @@ async function ownerListShowsConsumed(
   if (single.status === "consumed") {
     return pass();
   }
+  // Core 1726: a single_use grant reads `active` until its read window ends, so a list that shows the read state says nothing of issuance.
   return single.status === "active"
-    ? fail(
-        "The owner's grant list still showed a single_use grant as active after its first access token was issued. Core says the grant cannot issue another token."
+    ? notRun(
+        reason.fixture(
+          "owner-list-that-shows-consumption",
+          "The owner's grant list shows the read state, which stays active while the one read window is open (Core 1726), and does not say that the grant is consumed."
+        )
       )
     : inconclusive(`The owner's grant list showed ${shownValue(single.status)} for the redeemed single_use grant.`);
 }

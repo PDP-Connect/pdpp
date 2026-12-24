@@ -1,12 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   body,
@@ -14,6 +17,7 @@ import {
   decodedAnswer,
   issue,
   issuedArtifact,
+  lifecycle,
   list,
   needOwnerEvidence,
   object,
@@ -136,6 +140,64 @@ const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
  * admit each of them. The product's own interval is long (an hour for one reference product), so the case asks the
  * deployment for an access token that lives past the wait (QUOTA_TOKEN_SECONDS) and is the longest wait of the suite.
  */
+/**
+ * Core 1739 binds the quota duty where the AS limits the operation. A long burst admitted in full shows only that no limit
+ * was reached, so the duty is Not applicable only where the kit also states that the operation is not limited.
+ */
+function whenQueriesNotLimited(admitted: readonly PdppResponse[], stated: string | undefined): AssertionOutcome {
+  const { trigger } = requirementRecord("7.21-21b");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("7.21-21b no longer conditions on a limited operation.");
+  }
+  const cited = [admitted[0], admitted.at(-1)].filter((reply) => reply !== undefined);
+  const seen = `${admitted.length} queries of one grant by one client, sent one after another, were all answered with the grant's status and none with HTTP 429`;
+  if (!stated) {
+    return {
+      outcome: "not-run",
+      reason: reason.control(
+        "absentCapabilities.lifecycle-query-limit",
+        `${seen}. That shows no limit was reached, not that there is none; the kit states none (absentCapabilities.lifecycle-query-limit) and gives no control that turns a limit on (ownerHistory.enableQueryLimit).`
+      ),
+      exchanges: cited.map((reply) => reply.evidence),
+    };
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: "Lifecycle queries of one grant by one client, sent one after another",
+        observation: `${seen}.`,
+      },
+      { source: "absentCapabilities.lifecycle-query-limit", observation: redactCredentials(stated) },
+    ],
+    exchanges: cited.map((reply) => reply.evidence),
+  };
+}
+
+/** The verdict when a long burst of queries of one grant meets no limit; undefined when the AS limits them or has its own control. */
+export async function lifecycleQueriesUnlimited(
+  open: NonNullable<Parameters<FamilyCase<"tokens">["run"]>[0]["openOwnerLifecycle"]>
+): Promise<AssertionOutcome | undefined> {
+  const opened = await open();
+  try {
+    const { ownerHistory } = opened;
+    if (!ownerHistory || ownerHistory.enableQueryLimit) return undefined;
+    const query = await lifecycle(opened);
+    const grant = await issue(opened);
+    const admitted: PdppResponse[] = [];
+    while (admitted.length < QUOTA_PROBE_LIMIT) {
+      // biome-ignore lint/performance/noAwaitInLoops: a burst of one client, one query after another.
+      const reply = await decidingRun(() => query(grant));
+      if (!status(reply, grant.grantId, "active", "permitted")) return undefined;
+      admitted.push(reply);
+    }
+    return whenQueriesNotLimited(admitted, ownerHistory.queryLimitAbsent?.trim());
+  } finally {
+    await opened.close();
+  }
+}
+
 async function quotaWithoutControl(input: {
   readonly fixture: OwnerHistoryFixture;
   readonly query: Query;

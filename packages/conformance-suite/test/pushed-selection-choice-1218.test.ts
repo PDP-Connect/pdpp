@@ -43,6 +43,14 @@ describe("an owner choice against a pushed request", () => {
     assert.equal(narrowsNothing({ streams: [{ name: "items" }, { name: "third" }] }, details), false);
   });
 
+  it("is no change when the window it states is the one the request already states", () => {
+    const window = { since: "2020-01-01T00:00:00Z", until: "2020-02-01T00:00:00Z" };
+    const asked = [{ type: "https://pdpp.dev/data-access", streams: [{ name: "items", time_range: window }] }];
+    assert.equal(narrowsNothing({ streams: [{ name: "items", timeRange: { ...window } }] }, asked), true);
+    assert.equal(narrowsNothing({ streams: [{ name: "items", timeRange: { since: window.since } }] }, asked), false);
+    assert.equal(narrowsNothing({ streams: [{ name: "items", timeRange: { ...window, until: "2020-01-15T00:00:00Z" } }] }, asked), false);
+  });
+
   it("is a change when the owner proposes a retention, even with the pushed streams unchanged", () => {
     const same = [{ name: "items", fields: ["id", "ghost"] }, { name: "other" }];
     assert.equal(narrowsNothing({ streams: same, proposedRetention: { max_duration: "P7D", on_expiry: "delete" } }, details), false);

@@ -849,6 +849,11 @@ export interface SelectionOutcome {
    * `reason` is the page's own text and `url` the page it served.
    */
   readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
+   * Set when the product's page refused to let the owner approve this request, and the owner then declined it: the rest of
+   * the outcome is what the client received for that decline. The refusal itself is the product's answer to the request.
+   */
+  readonly refusedOnPage?: true;
   /** Set when the 409 stale_review answered the owner's proposed term in the words the kit declares for refusing a term (`ownerTermRefusal`): a refusal, not the review having moved on. */
   readonly ownerTermRefused?: true;
   /**
@@ -1898,6 +1903,19 @@ export interface TargetAdapter {
   readonly selectionCapabilitiesArePrivate?: { readonly source: string };
 
   /**
+   * Two details the owner approved in one request, which gave two grants that one companion credential covers (Core
+   * 1333). The token reply that carried the credential, or null when this deployment gave no such credential. A target
+   * whose kit declares no way to ask for one leaves the member out.
+   */
+  readonly issueSharedGrants?: () => Promise<PdppResponse | null>;
+
+  /**
+   * Where this deployment says it has a companion binding, a credential over several grants (Core 1333), or undefined.
+   * Read it after `issueSharedGrants`.
+   */
+  readonly companionBinding?: () => string | undefined;
+
+  /**
    * The seeded source capabilities used in selection probes are public and
    * independent of any owner's connected sources or accepted declarations.
    */
@@ -1943,6 +1961,8 @@ export interface TargetAdapter {
     readonly expectedData?: Readonly<Record<string, unknown>>;
     readonly id: string;
     readonly instanceId: string;
+    /** The owner's read parameters for this fixture, where it is of another source than the adapter's usual one. */
+    readonly query?: Readonly<Record<string, string>>;
     readonly stream: string;
     readonly token: string;
   } | null>;
@@ -1995,7 +2015,7 @@ export interface TargetAdapter {
    * health route (GET, no credential), where it reports the build it runs. Read once per run; the report records the
    * comparison (`ConformanceReport.answeringBuild`).
    */
-  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string };
+  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string; readonly healthBuildHeader?: string };
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report

@@ -16,7 +16,7 @@ import type { KitParameters } from "../src/harness/kit/kit-config.ts";
 import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
-import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
+import { kitResourceControls, seededRecordsOf } from "../src/harness/seed/record-writes.ts";
 import { browserInstalled, type StandIn, SOURCE, OWNER_TOKEN, runFor, standIn, parametersFor } from "./fixtures/kit-stand-in.ts";
 
 describe("seeding the suite's cast into a product", () => {
@@ -147,7 +147,12 @@ describe("changing the suite's records through the store control", () => {
   it("puts back a record a case removed through the product's own owner route, which the store control never saw", async () => {
     const product = await standIn();
     try {
-      const store = await controlsOf(product, new Map([["cin_1\u0000notes\u0000d1", { id: "d1", title: "as seeded" }]]), [{ ...target, id: "d1" }]);
+      const seeded = new Map([
+        ["cin_1\u0000notes\u0000d1", { id: "d1", title: "as seeded" }],
+        ["cin_1\u0000tags\u0000t1", { id: "t1" }],
+      ]);
+      assert.deepEqual(seededRecordsOf(seeded, "notes"), [{ ...target, id: "d1" }], "only the records of the stream asked for");
+      const store = await controlsOf(product, seeded, seededRecordsOf(seeded, "notes"));
       assert.ok(store?.controls.write);
       await store.controls.write({ kind: "upsert", ...target, id: "d1", data: { id: "d1", title: "as seeded" } });
       await store.restore();

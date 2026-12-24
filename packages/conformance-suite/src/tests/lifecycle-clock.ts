@@ -56,6 +56,12 @@ export async function advance(fixture: LifecycleFixture, clock: LifecycleClock, 
   await fixture.advanceTo(at);
 }
 
+/**
+ * Now, as the product's clock reads it. A run that moves the product's clock keeps the distance in `fixture.now`; the
+ * suite's own clock is behind by that distance, so a window made from it does not hold the times the product records.
+ */
+export const productNow = (fixture: Pick<LifecycleFixture, "now">): number => fixture.now?.() ?? Date.now();
+
 /** The moments an owner request was sent and answered: the product's recorded ending of the grant it ended lies between them. */
 export interface EndWindow {
   readonly sentAt: number;

@@ -11,16 +11,18 @@ import type { RevocationInterruption } from "./revocation-interruption.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
-import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request } from "../http.ts";
 import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import { productSourceId } from "../journey/api-approval.ts";
-import { heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { declaredEndpoint } from "../kit/route-template.ts";
+import { baseValues, heldConfidentialClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { OwnerPageRefusal } from "../owner-page-notice.ts";
+import type { CompanionAuthorization } from "./authorization.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
+import { carries } from "./flip-life-members.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import { inspectStoredCredentials } from "./token-storage.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
@@ -37,8 +39,17 @@ export interface KitTokensParts {
    * `instanceId`: the one instance the grant asks for, named when the product holds more than one. A request that names
    * none leaves the owner to pick among the connected instances, a page the token cases have no task for.
    */
-  readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string; readonly instanceId?: string };
+  readonly fixture: {
+    readonly fields: readonly string[];
+    readonly sourceId: string;
+    readonly stream: string;
+    readonly instanceId?: string;
+    /** A second instance, and one record of the stream that each of the two holds (the first instance's first). */
+    readonly other?: { readonly instanceId: string; readonly records: readonly [string, string] };
+  };
   readonly queryBase: string;
+  /** One request with several details (several-grants-from-kit.ts), when the kit's owner page takes it. */
+  readonly companionAuthorization?: CompanionAuthorization;
   /** The owner's ending of one grant, when the product declares a route for it. */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
   /** The product's answer to a token question under the owner's credential, when the kit declares an `introspect` route. */
@@ -57,6 +68,7 @@ export interface KitTokensParts {
   readonly openOwnerLifecycleMovableClock?: TokenLifecycleFamily["openOwnerLifecycleMovableClock"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
   readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
+    readonly ownerGrantIds?: (() => Promise<readonly string[] | undefined>) | undefined;
     readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
   };
 }
@@ -72,13 +84,16 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   const { journey, fixture, queryBase } = parts;
   const client = journey.client();
   const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice, callback?: OwnerCallbackExpectation): Promise<string | null> => {
-    if (choice?.expiresAt !== undefined && !reviewsByRoutes(parts.run)) {
+    const run = parts.run;
+    // An end date the owner's page has no control for is the owner's call on the product's own review route, when that route takes it.
+    const endsOnRoute = choice?.expiresAt !== undefined && ownerSetsExpiry(run) && run?.parameters.addresses?.reviewEntry !== undefined;
+    if (choice?.expiresAt !== undefined && !reviewsByRoutes(run) && !endsOnRoute) {
       throw stop.control("owner-review.set-expiry", "A page task that sets the grant's expiry on the owner's review");
     }
     if (choice?.approveProcessing !== undefined) {
       throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
     }
-    if (reviewsByRoutes(parts.run)) return approveByRoutes(parts.run, authorizationUrl, choice?.expiresAt);
+    if (run !== undefined && (endsOnRoute || reviewsByRoutes(run))) return approveByRoutes(run, authorizationUrl, choice?.expiresAt);
     const open = () => journey.openReview(authorizationUrl, undefined, callback);
     const opened = parts.run === undefined ? await open() : await openRecovering(parts.run, open);
     if (opened.outcome.kind === "returned") {
@@ -104,7 +119,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       run,
       request: new Request(authorizationUrl),
       session,
-      direct: (outbound) => fetch(new Request(outbound, { redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })),
+      // The owner's browser opens this address, so the owner's session goes with it, to the session's own origin only.
+      direct: (outbound) =>
+        fetch(
+          new Request(outbound, {
+            headers: { accept: "text/html", ...(session !== undefined && new URL(outbound.url).origin === new URL(session.origin).origin && { cookie: session.cookie }) },
+            redirect: "manual",
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          })
+        ),
     });
     const location = entered.response.headers.get("location");
     const sessionId = location === null ? undefined : sessionOfLocation(run, location, authorizationUrl);
@@ -131,12 +154,70 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       request: { method: "POST", url: authorizationUrl },
     });
   };
+  /**
+   * The device flow up to the owner's approval on the product's pages; the exchange is left to the case. The grant is
+   * named only when the owner's grant list shows exactly one more grant after the approval than before it; otherwise
+   * `unnamed` says why.
+   */
+  const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => {
+    const route = run.parameters.routes?.deviceAuthorization;
+    if (!route) return undefined;
+    const { returned } = await callRoute(
+      route,
+      { ...baseValues(run), clientId, authorizationDetails: JSON.stringify(details) },
+      routeContext(run)
+    );
+    const { deviceCode, verificationUri } = returned;
+    if (typeof deviceCode !== "string" || typeof verificationUri !== "string") return undefined;
+    const listed = () => parts.ownerControls?.ownerGrantIds?.().catch(() => undefined) ?? Promise.resolve(undefined);
+    const before = await listed();
+    // An end date is the owner's to set on the review route; the device flow has no callback to come back to.
+    if (choice?.expiresAt === undefined) await approve(verificationUri);
+    else {
+      const sessionId = sessionOfLocation(run, verificationUri, verificationUri);
+      if (sessionId === undefined) return undefined;
+      const review = await reviewBySession({ run, sessionId, session: await journey.signedInOwner(), choice: { expiresAt: choice.expiresAt } });
+      await review.finish("approve", review.revision);
+    }
+    const metadata = await request(run.bases.as ?? "", "/.well-known/oauth-authorization-server");
+    const endpoint = (metadata.json as { token_endpoint?: unknown } | undefined)?.token_endpoint;
+    if (typeof endpoint !== "string") return undefined;
+    const redeem = async () => {
+      const reply = await request(endpoint, "", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: clientId, device_code: deviceCode }).toString(),
+      });
+      return { status: reply.status, body: reply.json };
+    };
+    const added = before && (await listed())?.filter((id) => !before.includes(id));
+    const [grantId] = added?.length === 1 ? added : [];
+    if (grantId !== undefined) return { redeem, grantId };
+    let unnamed = "the flow names no grant before the exchange, and the owner's grant list could not be read whole";
+    if (added) {
+      unnamed =
+        added.length === 0
+          ? "the product creates the grant only at the exchange (the owner's grant list shows no new grant after the approval), so it cannot be ended before the code's first exchange"
+          : "the flow names no grant before the exchange, and the owner's grant list showed more than one new grant";
+    }
+    return { redeem, unnamed };
+  };
+  const detailOf = (stream: Readonly<Record<string, unknown>>) => ({
+    type: DATA_ACCESS,
+    // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
+    source: { id: parts.run ? productSourceId(parts.run, fixture.sourceId) : fixture.sourceId },
+    purpose_code: PURPOSE_EXPORT,
+    access_mode: "continuous",
+    streams: [stream],
+  });
   return {
     kind: "tokens",
+    ...(parts.companionAuthorization && { companionAuthorization: parts.companionAuthorization }),
     limits: [
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(parts.run?.parameters.routes?.deviceAuthorization && { deviceGrant: (details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => deviceGrant(parts.run as KitRun, details, clientId, choice) }),
     ...((parts.endGrant || parts.interruption) && {
       controls: {
         ...(parts.endGrant && { endGrant: parts.endGrant }),
@@ -164,6 +245,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
     // owner's browser returns to the same listener as for every client of the kit.
     ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
+    ...(ownerSetsExpiry(parts.run) && { expiryClientChoice: () => ({ expiresAt: shortGrantEnding() }) }),
     // The kit's second client, held by the hosted client-document URL its grants name as its client id, with the
     // redirect its document lists, so a recovery of its grants can be asked as that client.
     ...optional("otherClient", otherClientOf(journey)),
@@ -176,14 +258,13 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // Setup only: the product's own token reply names the grant at the top level; the cases that judge where Core puts it read the reply themselves.
     legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id !== "" ? grant_id : undefined),
     metadataUrl: parts.metadataUrl,
-    ordinaryDetail: {
-      type: DATA_ACCESS,
-      // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
-      source: { id: parts.run ? productSourceId(parts.run, fixture.sourceId) : fixture.sourceId },
-      purpose_code: PURPOSE_EXPORT,
-      access_mode: "continuous",
-      streams: [{ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }],
-    },
+    ordinaryDetail: detailOf({ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }),
+    ...(fixture.instanceId !== undefined && fixture.other && {
+      detailsApart: [
+        detailOf({ name: fixture.stream, fields: [...fixture.fields], instance_ids: [fixture.instanceId], resources: [fixture.other.records[0]] }),
+        detailOf({ name: fixture.stream, fields: fixture.fields.slice(0, 2), instance_ids: [fixture.other.instanceId], resources: [fixture.other.records[1]] }),
+      ] as const,
+    }),
     read: (token) =>
       fetch(`${queryBase}/streams/${encodeURIComponent(fixture.stream)}/records?limit=1`, {
         headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
@@ -191,6 +272,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
   };
+}
+
+/** About 45 s from now, in whole seconds: time to redeem and read once, and a short wait for the ending. */
+export const shortGrantEnding = (): string => `${new Date(Date.now() + 45_000).toISOString().slice(0, 19)}Z`;
+
+/** Whether the owner's review of this kit takes the grant's end (`{ownerExpiresAt}`). */
+export function ownerSetsExpiry(run: KitRun | undefined): boolean {
+  const routes = run?.parameters.routes;
+  return [routes?.reviewRead, routes?.reviewDecision].some((route) => route !== undefined && carries(route, "ownerExpiresAt"));
 }
 
 function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {

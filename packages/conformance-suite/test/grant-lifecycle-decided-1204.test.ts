@@ -389,9 +389,10 @@ describe("AS-10 measured on the owner's grant list when the AS has no way to aim
     }
   }
 
-  it("consumed passes, active after the first token fails, and a control that is not active decides nothing", async () => {
+  it("consumed passes, and a list that shows the read state, or a control that is not active, decides nothing", async () => {
     assert.equal(legacyOutcomeName((await listed("consumed")).outcome), "pass");
-    assert.equal(legacyOutcomeName((await listed("active")).outcome), "fail");
+    // Core 1726: a single_use grant reads active until its read window ends.
+    assert.equal(legacyOutcomeName((await listed("active")).outcome), "not-verified");
     assert.notEqual(legacyOutcomeName((await listed("consumed", "consumed")).outcome), "pass");
   });
 });

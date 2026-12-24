@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { redactCredentials } from "../harness/adapter.ts";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenInstanceIds, frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
@@ -31,7 +32,7 @@ import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { advertisedIssuerOf } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
-import { observedClientFreshnessAbsence } from "./resource-metadata.ts";
+import { GRANULARITY_ADVERTISED, observedClientFreshnessAbsence } from "./resource-metadata.ts";
 import { adjudicateRetainedProjection } from "./retained-projection.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
@@ -53,6 +54,42 @@ function readOperatorFixture({ adapter }: CaseContext) {
 }
 
 const observeCollectionFixture = shareObservation(readOperatorFixture);
+
+/** Core 2494 binds a deployment that supports browser cross-origin clients: the kit says none, and a preflight agrees. */
+async function noBrowserClients(baseUrl: string, endpoint: string, stated: string): Promise<CaseVerdict> {
+  const preflight = await request(baseUrl, endpoint, {
+    method: "OPTIONS",
+    headers: {
+      origin: "http://127.0.0.1:1",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization, pdpp-version",
+    },
+  });
+  if (isNonDecision(preflight.status)) {
+    return inconclusive("A decided answer to a cross-origin preflight.", [preflight.evidence]);
+  }
+  const allowed = preflight.headers.get("access-control-allow-origin");
+  if (allowed !== null) {
+    return notRun(
+      reason.fixture(
+        "browser-origin-and-stream",
+        "The kit states no browser cross-origin client, but a preflight was given an allowed origin. Requires an opted-in browser origin."
+      ),
+      [preflight.evidence]
+    );
+  }
+  return notApplicable(
+    "Core line 2494: the deployment supports no browser cross-origin client.",
+    {
+      condition: { coreLine: 2494, condition: "A deployment supporting browser cross-origin clients" },
+      evidence: [
+        { source: "absentCapabilities.browser-cross-origin", observation: redactCredentials(stated) },
+        { source: "Cross-origin preflight of a record list", observation: `HTTP ${preflight.status} with no access-control-allow-origin.` },
+      ],
+    },
+    [preflight.evidence]
+  );
+}
 
 function operatorCase(
   requirementId: string,
@@ -121,6 +158,18 @@ function reusable(exchange: OperatorRead): boolean {
 function recordEnvelope(read: OperatorRead) {
   const body = object(read.response.body);
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
+}
+
+const CORE_RECORD_MEMBERS = new Set(["object", "id", "instance_id", "stream", "data", "deleted", "emitted_at", "evidence", "expanded"]);
+
+/**
+ * The records with the members Core defines. A client ignores any other member of a record object (Core 2060), so one a
+ * product adds beside them does not change the list. Nothing inside `data` is left out: every field there is disclosed.
+ */
+function coreRecords(value: unknown): unknown {
+  return Array.isArray(value)
+    ? value.map((row) => Object.fromEntries(Object.entries(object(row) ?? {}).filter(([name]) => CORE_RECORD_MEMBERS.has(name))))
+    : value;
 }
 
 /**
@@ -717,7 +766,17 @@ function collectionFreshnessCase(
           ),
     observeCollectionFixture
   );
-  return whenFreshnessAttached(slug === "freshness-capability-is-discoverable" ? GRANULARITY_ATTACH : RS_25_ATTACH, own);
+  if (slug !== "freshness-capability-is-discoverable") {
+    return whenFreshnessAttached(RS_25_ATTACH, own);
+  }
+  // The declaration does not depend on a collection: without collection captures the ordinary client reads decide it.
+  return whenFreshnessAttached(GRANULARITY_ATTACH, {
+    ...own,
+    async run(context) {
+      const fixture = await observeCollectionFixture(context);
+      return fixture?.freshness ? own.run(context) : GRANULARITY_ADVERTISED.run(context);
+    },
+  });
 }
 
 function collectionInventory({ instances }: CollectionFreshness): readonly string[] | undefined {
@@ -1268,6 +1327,10 @@ export const OPERATOR_HTTP_CASES = [
       const target = loopback(adapter.baseUrl);
       const origin = loopback(browser?.origin);
       const [stream] = streams;
+      const absent = adapter.applicability?.absentCapabilities?.["browser-cross-origin"]?.source.trim();
+      if (!browser && absent && stream) {
+        return await noBrowserClients(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), absent);
+      }
       if (
         !(browser && target && origin && browser.origin === origin.origin && origin.origin !== target.origin && stream)
       ) {
@@ -1446,7 +1509,7 @@ export const OPERATOR_HTTP_CASES = [
           );
         }
         const evidence = [...readEvidence(list), ...readEvidence(unservedList)];
-        if (!(confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded))) {
+        if (!(confirmed(list) && isDeepStrictEqual(coreRecords(rows(list.response.body)), seeded))) {
           return fail(
             `The seeded Core list was not served under 0.1 (status ${list.response.status}, ${rows(list.response.body)?.length ?? "no"} rows).`,
             evidence
@@ -1490,7 +1553,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return confirmed(core) &&
         confirmed(other, otherVersion) &&
-        isDeepStrictEqual(rows(core.response.body), coreRows) &&
+        isDeepStrictEqual(coreRecords(rows(core.response.body)), coreRows) &&
         !rows(other.response.body)
         ? pass([...readEvidence(core), ...readEvidence(other)])
         : fail(
@@ -1593,7 +1656,7 @@ export const OPERATOR_HTTP_CASES = [
         );
       }
       return both.every(
-        (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
+        (capture) => confirmed(capture) && isDeepStrictEqual(coreRecords(recordEnvelope(capture)?.data), projection.rows)
       )
         ? pass([...readEvidence(projection.implicit), ...readEvidence(projection.explicit)])
         : fail("The selected header or effective authorized projection differed on the default or explicit read.");

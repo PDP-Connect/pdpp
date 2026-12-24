@@ -14,7 +14,7 @@ import type { LifecycleClient, LifecycleScenario } from "./lifecycle-case.ts";
 import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import { onlyRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
-import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { CLOCK_SLACK_MS, endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
 import { capabilityAbsent, entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
@@ -53,12 +53,12 @@ async function holdUntilAcknowledged(
       return { detail: "No request reached the pre-decision barrier." };
     }
     await advance(fixture, clock, endedAt);
-    const sentAt = Date.now();
+    const sentAt = productNow(fixture);
     const ended =
       operation === "query"
         ? await fixture.ownerErase(grant.grantId, "now")
         : await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
-    window = { sentAt, receivedAt: Date.now() };
+    window = { sentAt, receivedAt: productNow(fixture) };
     if (!ended.acknowledged) {
       return { detail: "The owner did not receive acknowledgement before the pending operation's decision." };
     }
@@ -81,9 +81,9 @@ async function acceptsCurrentWrite(
   if (!control) {
     return false;
   }
-  const sentAt = Date.now();
+  const sentAt = productNow(fixture);
   const answered = entry(await query(control, { pdpp_disposition: "delete" }), control);
-  return endedAtClock(clock, answered, "revoked", "erase", clock.T0, { sentAt, receivedAt: Date.now() });
+  return endedAtClock(clock, answered, "revoked", "erase", clock.T0, { sentAt, receivedAt: productNow(fixture) });
 }
 
 /** The pending write must be refused by the authority recheck itself; a server error or an empty reply is no decision. */
@@ -323,9 +323,9 @@ const survivesReopen = disruptiveCase(lifecycleCase(
     if (!(erased && unaffected && matches(entry(await query(unaffected), unaffected), "active", "permitted"))) {
       return notRun(reason.fixture("unaffected-pre-restart-control", "No unaffected positive control before restart."));
     }
-    const sentAt = Date.now();
+    const sentAt = productNow(fixture);
     const owner = await decidingRun(() => fixture.ownerErase(erased.grantId, "now"));
-    const receivedAt = Date.now();
+    const receivedAt = productNow(fixture);
     if (!(owner.acknowledged && owner.instruction)) {
       return notRun(
         reason.fixture(
@@ -357,6 +357,53 @@ const survivesReopen = disruptiveCase(lifecycleCase(
     }
     return erasedUnavailable || controlUnavailable
       ? inconclusive("Post-reopen lifecycle reads did not decide both grants.", evidence)
+      : pass(evidence);
+  }
+));
+
+/**
+ * Core 7.17: "The AS MUST NOT return a positive assessment for a grant to which an erasure instruction applies." The
+ * owner's delete is asked about at once and again after an ordinary restart, beside a grant nobody ended: that one keeps
+ * its positive assessment, so a server that answers nothing positive at all does not pass.
+ */
+const erasedStaysErased = disruptiveCase(lifecycleCase(
+  "AS-44",
+  "erased-grant-gets-no-positive-assessment",
+  "The AS gives no positive assessment for a grant the owner had deleted, at once or after an ordinary restart, and keeps one for an unaffected grant.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (!fixture.restartFromDurableHistory) {
+      return lifecycleControlGap(fixture, ["restartFromDurableHistory"], "No ordinary restart on the normal durable store.");
+    }
+    await startOnRealClock(fixture);
+    const erased = await fixture.issue({});
+    const unaffected = await fixture.issue({});
+    const live = async (grant: LifecycleGrantFixture) => matches(entry(await query(grant), grant), "active", "permitted");
+    if (!(erased && unaffected && (await live(erased)) && (await live(unaffected)))) {
+      return notRun(reason.fixture("two-live-grants-before-erasure", "No two live grants with a positive assessment before the delete."));
+    }
+    const ended = await decidingRun(() => fixture.ownerEnd([erased.grantId], { [erased.grantId]: "delete" }));
+    if (!ended.acknowledged) {
+      return notRun(reason.fixture("acknowledged-owner-delete", "The owner's delete was not acknowledged."));
+    }
+    const evidence: PdppResponse["evidence"][] = [];
+    let undecided = false;
+    for (const when of ["at once", "after a restart"] as const) {
+      if (when === "after a restart") {
+        // biome-ignore lint/performance/noAwaitInLoops: the restart comes between the two readings.
+        await fixture.restartFromDurableHistory();
+      }
+      const reply = await decidingRun(() => query(erased));
+      const control = await query(unaffected);
+      evidence.push(reply.evidence, control.evidence);
+      const said = entry(reply, erased);
+      if (said.held_data === "permitted" || said.status === "active") {
+        return fail(`The AS gave a positive assessment ${when} for a grant the owner had deleted.`, evidence);
+      }
+      undecided ||= isNonDecision(reply.status) || said.held_data !== "erase" || !matches(entry(control, unaffected), "active", "permitted");
+    }
+    return undecided
+      ? inconclusive("The lifecycle reads did not decide both the deleted and the unaffected grant.", evidence)
       : pass(evidence);
   }
 ));
@@ -410,7 +457,7 @@ const faultBeforeAck = lifecycleCase(
     if (!fixture.readTerminalOrder) {
       return pass();
     }
-    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
     const eventId = retry.instruction?.id;
     if (!eventId || build.comparison.kind !== "equal" || build.comparison.answered.dirty) {
       return notRun(reason.control("readTerminalOrder", "An exact terminal event identity and independently verified build."));
@@ -576,6 +623,7 @@ export const LIFECYCLE_ORDERING_CASES = [
   staleReplica,
   staleReplicaD14,
   survivesReopen,
+  erasedStaysErased,
   faultBeforeAck,
   historyRetention,
 ] as const;

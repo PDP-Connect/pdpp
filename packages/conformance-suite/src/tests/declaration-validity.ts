@@ -41,6 +41,7 @@ import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } f
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { BLOB_REF_SCHEMA } from "../harness/seed/declaration-submit.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { hasDecision } from "./declaration-admission.ts";
@@ -70,7 +71,11 @@ function schemaFor(fields: readonly string[], temporalField?: string): Record<st
     $schema: SCHEMA_DIALECT,
     type: "object",
     properties: Object.fromEntries(
-      fields.map((field) => [field, { type: "string", ...(field === temporalField ? { format: "date-time" } : {}) }])
+      fields.map((field) => [
+        field,
+        // Core Section 4 fixes the shape of `blob_ref`: a string of that name would not be a well-formed declaration.
+        field === "blob_ref" ? BLOB_REF_SCHEMA : { type: "string", ...(field === temporalField ? { format: "date-time" } : {}) },
+      ])
     ),
     additionalProperties: false,
   };

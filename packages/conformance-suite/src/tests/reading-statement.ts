@@ -56,6 +56,7 @@ export const PAGE_READING_SECTIONS = {
   "claim-register": ["client-claims"],
   "data-container": ["data"],
   "policy-register": ["policy"],
+  "requester-status": ["requester"],
   "identity-policy-claims": ["requester", "policy", "client-claims"],
 } as const;
 export type PageReadingKind = keyof typeof PAGE_READING_SECTIONS;

@@ -30,7 +30,7 @@ export interface RouteTemplate {
   readonly bodyBytes?: true;
   readonly headers?: Readonly<Record<string, string>>;
   readonly method: string;
-  /** JSON paths into the reply the suite extracts: `{ "clientId": "$.client_id" }`. These arrange a case; they never decide a result. */
+  /** JSON paths into the reply the suite extracts: `{ "clientId": "$.client_id" }`. A case judges the product's own value that a path selects, never the path. */
   readonly returns?: Readonly<Record<string, string>>;
   readonly url: string;
 }

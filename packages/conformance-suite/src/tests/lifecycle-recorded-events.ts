@@ -34,7 +34,7 @@ import {
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
-import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
@@ -374,12 +374,13 @@ function recordedResult({ answer, disposition }: DisconnectResult, ending: Endin
   if (disposition === "keep") {
     return ending(answer, "revoked", "permitted");
   }
+  // One owner request makes both, so the acceptance meets the same clock check as the ending. Core 1612 sets an immediate
+  // instruction's effective time to its acceptance time; it does not say that both carry the ending's exact millisecond.
   const instruction = object(answer.erasure);
-  const endedAt = time(answer.ended_at);
   return (
     ending(answer, "revoked", "erase") &&
-    time(instruction.accepted_at) === endedAt &&
-    time(instruction.effective_at) === endedAt
+    ending({ ...answer, ended_at: instruction.accepted_at }, "revoked", "erase") &&
+    time(instruction.effective_at) === time(instruction.accepted_at)
   );
 }
 
@@ -395,16 +396,41 @@ function interruptedViewFailure(
     : undefined;
 }
 
+/** After an action undone as a whole, each grant is as it was, or named as pending; none may read as recorded. */
+function undoneViewFailure(
+  initial: ReturnType<typeof ownerGrantStages>,
+  now: ReturnType<typeof ownerGrantStages>
+): CaseVerdict | undefined {
+  // A view that offers the choice and one that states no stage both say the grant has no result yet.
+  const open = (stage: (typeof now)[number]) => (stage === "offered" ? undefined : stage);
+  return now.length === initial.length && now.every((stage, i) => stage === "pending" || open(stage) === open(initial[i]))
+    ? undefined
+    : fail("The owner view showed a result for a grant although the interrupted action was undone as a whole.");
+}
+
+function undoneResults(
+  initial: ReturnType<typeof ownerGrantStages>,
+  after: ReturnType<typeof ownerGrantStages>,
+  results: readonly DisconnectResult[]
+): { readonly failure?: CaseVerdict; readonly committed: readonly boolean[] } {
+  const failure =
+    undoneViewFailure(initial, after) ??
+    (results.every(({ answer }) => matches(answer, "active", "permitted"))
+      ? undefined
+      : fail("After the durable reopen a grant had ended although the interrupted action was undone as a whole."));
+  return { ...(failure && { failure }), committed: results.map(() => false) };
+}
+
 function recoveredResults(
   acknowledged: boolean,
   before: ReturnType<typeof ownerGrantStages>,
   after: ReturnType<typeof ownerGrantStages>,
   results: readonly DisconnectResult[],
   ending: Ending
-) {
+): { readonly failure?: CaseVerdict; readonly committed: readonly boolean[] } {
   const interrupted = interruptedViewFailure(acknowledged, before);
   if (interrupted) {
-    return { failure: interrupted };
+    return { failure: interrupted, committed: [] };
   }
   const committed = results.map((result) => recordedResult(result, ending));
   if (
@@ -414,10 +440,11 @@ function recoveredResults(
   ) {
     return {
       failure: fail("The durable reopen lost an acknowledged result or exposed an invalid ending or disposition."),
+      committed,
     };
   }
   if (committed.some((isCommitted, i) => after[i] !== (isCommitted ? "recorded" : "pending"))) {
-    return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store.") };
+    return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store."), committed };
   }
   return { committed };
 }
@@ -503,21 +530,21 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
       );
     }
     await fixture.failNextChildWrite(b.grantId, "interrupt");
-    const firstSentAt = Date.now();
+    const firstSentAt = productNow(fixture);
     const partial = await fixture.ownerEnd(ids, dispositions);
-    const firstWindow = { sentAt: firstSentAt, receivedAt: Date.now() };
+    const firstWindow = { sentAt: firstSentAt, receivedAt: productNow(fixture) };
     const endedInFirst: Ending = (answer, state, held) =>
       endedAtClock(clock, answer, state, held, endedAt, firstWindow);
     const interruption = await fixture.observeChildWriteInterruption();
     if (
       interruption?.grantId !== b.grantId ||
-      interruption.precedingGrantId !== a.grantId ||
+      (interruption.precedingGrantId !== null && interruption.precedingGrantId !== a.grantId) ||
       interruption.instanceId !== serving
     ) {
       return notRun(
         reason.fixture(
           "independently-witnessed-interrupted-write",
-          "No independent witness of the interrupted write after the first grant's recorded result."
+          "No independent witness that the write for the second grant was interrupted, with or without a result for the first."
         )
       );
     }
@@ -529,7 +556,9 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     }
     const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     // What the owner view showed before the reopen is judged first: an observed failure outranks a missing reopen.
-    const interrupted = interruptedViewFailure(partial.acknowledged, before);
+    // A product that keeps one action's endings together undid them all: no grant has a result, before or after the reopen.
+    const undone = interruption.precedingGrantId === null;
+    const interrupted = undone ? undoneViewFailure(initial, before) : interruptedViewFailure(partial.acknowledged, before);
     if (interrupted) {
       return interrupted;
     }
@@ -545,15 +574,17 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     // Read the owner surface first. Returning an erasure through lifecycle can itself record delivery.
     const after = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     const original = await readAll();
-    const recovered = recoveredResults(partial.acknowledged, before, after, original, endedInFirst);
+    const recovered = undone
+      ? undoneResults(initial, after, original)
+      : recoveredResults(partial.acknowledged, before, after, original, endedInFirst);
     if (recovered.failure) {
       return recovered.failure;
     }
 
     await advance(fixture, clock, retryAt);
-    const retrySentAt = Date.now();
+    const retrySentAt = productNow(fixture);
     const retry = await fixture.ownerEnd(ids, dispositions);
-    const retryWindow = { sentAt: retrySentAt, receivedAt: Date.now() };
+    const retryWindow = { sentAt: retrySentAt, receivedAt: productNow(fixture) };
     const endedInRetry: Ending = (answer, state, held) =>
       endedAtClock(clock, answer, state, held, retryAt, retryWindow);
     if (!retry.acknowledged) {

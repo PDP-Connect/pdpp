@@ -6,6 +6,7 @@
 // `localEquivalent` and stops, with a typed reason, for any change it cannot make. The cases then judge each read from the
 // product's HTTP answer alone: no RS-to-AS call is required, and a change the facet cannot make leaves its record not run.
 
+import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
@@ -198,6 +199,24 @@ test("a current grant with one StreamGrant missing required_fields is refused 40
   assert.equal((await outcomes(INVALID, "8.3-15"))["8.3-15"], "fail");
 });
 
+test("an app that still reads after a removal that may keep the records decides nothing; after a delete it is a failure", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.caseId === INVALID);
+  assert.ok(probe);
+  const after = async (ownerRemovalDeletes?: boolean) => {
+    const resources = await startResourceStandIn(undefined, undefined, { persistedReader: true });
+    try {
+      const local = { ...(await colocated(resources)), disconnectOwnerInstance: () => Promise.resolve({ status: 204 }), ...(ownerRemovalDeletes !== undefined && { ownerRemovalDeletes }) };
+      const rows = await runFamilyAssertions(probe, { families: { resources: local as unknown as ResourcesFamily }, applicability: APPLICABILITY });
+      return rows.find((row) => row.caseId.endsWith("8.L2014b"))?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await after(false), "inconclusive");
+  assert.equal(await after(true), "fail");
+  assert.equal(await after(), "fail");
+});
+
 test("without the stored floor changes the malformed-floor records stay not run", async () => {
   const narrow = new Set(STORED);
   for (const change of ["floor-not-array", "floor-absent", "floor-non-string", "floor-duplicate"] as const) narrow.delete(change);
@@ -311,31 +330,41 @@ test("two listeners of one process are one deployment only while that process co
   const PORTS = [4101, 4102] as const;
   const own = { ports: PORTS, evidence: [{ source: "observed-process: fixture", observation: "One process holds both listeners." }] as const };
   const at = (port: number, address = "127.0.0.1") => ({ family: "inet", address, port });
-  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true) => {
+  const handles = async (connects: readonly ReturnType<typeof at>[], owns = true, held?: { readonly open: readonly ReturnType<typeof at>[]; readonly first?: readonly ReturnType<typeof at>[]; readonly later?: readonly ReturnType<typeof at>[] }) => {
     const resources = await startResourceStandIn();
     try {
       const asked = new Set<number>();
+      let looks = 0;
       const outbound = {
         mark: async () => 7,
-        since: async (mark: number) => { asked.add(mark); return connects; },
+        since: async (mark: number) => { asked.add(mark); return mark === 0 || !held ? connects : (held.later ?? []); },
+        ...(held && { open: async () => ((looks += 1) === 1 && held.first) || held.open }),
         ownListeners: async () => (owns ? own : undefined),
       };
       const families = { resources: await colocated(resources, true, outbound) };
       const outcome = async (probe: typeof SEPARATED_HANDLE_CASE, id: string) =>
         (await runFamilyAssertions(probe, { families, applicability: APPLICABILITY })).find(({ caseId }) => caseId.includes(id))?.outcome;
-      return { handle: await outcome(SEPARATED_HANDLE_CASE, "@8.3-17a"), cached: await outcome(CACHED_INTROSPECTION_RESTORE_CASE, "D1a-6"), asked: [...asked] };
+      return { handle: await outcome(SEPARATED_HANDLE_CASE, "@8.3-17a"), cached: await outcome(CACHED_INTROSPECTION_RESTORE_CASE, "D1a-6"), asked: [...asked], looks };
     } finally {
       await resources.close();
     }
   };
   // The whole life of the traced process counts: a pool opened at the start to another server is a connection too.
-  assert.deepEqual(await handles([]), { handle: "not-applicable", cached: "not-applicable", asked: [0] });
+  assert.deepEqual(await handles([]), { handle: "not-applicable", cached: "not-applicable", asked: [0], looks: 0 });
   // It asked itself: still one deployment, but it may hold a cached answer.
-  assert.deepEqual(await handles([at(4101)]), { handle: "not-applicable", cached: "not-run", asked: [0] });
+  assert.deepEqual(await handles([at(4101)]), { handle: "not-applicable", cached: "not-run", asked: [0], looks: 0 });
   // A forwarding process connects to the servers behind it, on this machine or elsewhere.
   assert.equal((await handles([at(4101), at(5000)])).handle, "not-run");
   assert.equal((await handles([at(4101, "192.0.2.7")])).handle, "not-run");
   assert.equal((await handles([at(4101)], false)).handle, "not-run");
+  // A look for updates at the start is no question about a later token, once the process holds no such connection open.
+  assert.deepEqual(await handles([at(443, "192.0.2.7")], true, { open: [] }), { handle: "not-applicable", cached: "not-applicable", asked: [0, 7], looks: 2 });
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(4101)] })).handle, "not-applicable");
+  // It asked itself only during those reads: it may still hold a cached answer.
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(4101)] })).cached, "not-run");
+  // An open connection is waited for whatever its port (one more look): a decision channel may use the port of name lookups.
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { first: [at(53, "192.0.2.53")], open: [] })).looks, 3);
+  assert.equal((await handles([at(443, "192.0.2.7")], true, { open: [], later: [at(443, "192.0.2.7")] })).handle, "not-run");
 });
 
 test("8.L1957a is decided by the co-located server resolving a revoked bearer itself", async () => {
@@ -345,4 +374,40 @@ test("8.L1957a is decided by the co-located server resolving a revoked bearer it
   const lookup = await outcomes("8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection");
   assert.equal(lookup["8.L2006c"], "not-applicable");
   assert.equal(lookup["8.L1957a"], undefined);
+});
+
+test("8.L2018c: one server that refuses a revoked token at once has the local equivalent; an unmeasured one stays open", async () => {
+  const probe = SEPARATED_RESOURCE_CASES.find((item) => item.caseId.endsWith("/separated-jwt-read-honors-introspection-revocation"));
+  assert.ok(probe);
+  const judged = async (outbound?: null) => {
+    const resources = await startResourceStandIn();
+    try {
+      const rows = await runFamilyAssertions(probe, { families: { resources: await colocated(resources, true, outbound) }, applicability: APPLICABILITY });
+      return rows[0]?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await judged(), "pass");
+  assert.equal(await judged(null), "not-run");
+});
+
+test("a co-located server may name the revoked grant as the cause of its refusal (Core 2434), and no other cause", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.caseId === BEARER);
+  assert.ok(probe);
+  const naming = async (code: string) => {
+    const resources = await startResourceStandIn();
+    try {
+      const front = await resourceFront((await colocated(resources)) as Parameters<typeof resourceFront>[0], {
+        reply: (body) => body.replace('"code":"authentication_error"', `"code":"${code}"`),
+      });
+      fronts.push(front.close);
+      const rows = await runFamilyAssertions(probe, { families: { resources: front.family }, applicability: APPLICABILITY });
+      return rows[0]?.outcome;
+    } finally {
+      await resources.close();
+    }
+  };
+  assert.equal(await naming("grant_revoked"), "pass");
+  assert.equal(await naming("grant_expired"), "fail");
 });

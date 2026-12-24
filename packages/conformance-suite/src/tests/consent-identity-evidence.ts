@@ -13,6 +13,7 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
+import { ambientCredential } from "../harness/declaration-retrieval-trace.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass, warning } from "../harness/runner.ts";
 import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
@@ -159,9 +160,6 @@ function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): str
   if (!attempt.url.startsWith("https://")) {
     return `The ${scenario} retrieval used a non-HTTPS URL on hop ${attempt.hop}.`;
   }
-  if (attempt.credentialHeaders.length > 0) {
-    return `The ${scenario} retrieval sent ${attempt.credentialHeaders.join(", ")} on hop ${attempt.hop}.`;
-  }
   return attempt.connection && !attempt.validation
     ? `The ${scenario} retrieval connected on hop ${attempt.hop} with no recorded policy decision.`
     : undefined;
@@ -173,7 +171,10 @@ function validatedHttpsConnection(attempt: DeclarationFetchAttempt): boolean {
 
 function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
   for (const [scenario, trace] of traces) {
-    const offence = trace.attempts.map((attempt) => attemptOffence(scenario, attempt)).find(Boolean);
+    const ambient = ambientCredential(trace);
+    const offence = ambient
+      ? `The ${scenario} retrieval sent ${ambient.sent} on hop ${ambient.hop}: ${ambient.why}.`
+      : trace.attempts.map((attempt) => attemptOffence(scenario, attempt)).find(Boolean);
     if (offence) {
       return fail(offence);
     }

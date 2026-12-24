@@ -3068,11 +3068,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "If an advance instruction exists, it becomes effective at that ending.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1746,
-      condition: "`pdpp_disposition=delete` conveys an immediate erasure request",
-    },
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "If an advance instruction exists" },
   },
   {
     id: "7-1746-3",
@@ -3353,7 +3349,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "A restore of the data that read enforcement uses MUST NOT reopen reads under a grant whose revocation the AS acknowledged.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1821,
+      condition: "A restore of the data that read enforcement uses",
+    },
   },
   {
     id: "7-1822-0",

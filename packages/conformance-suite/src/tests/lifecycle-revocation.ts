@@ -27,6 +27,7 @@ import {
   observedTakeover,
   recorded,
   time,
+  windowClosed,
 } from "./lifecycle-case.ts";
 import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 import { longestCaseWaitMs } from "./lifecycle-real-expiry.ts";
@@ -77,11 +78,12 @@ const STAGED_STATE_READS = 5;
 export async function reachesStagedState(
   query: (grant: LifecycleGrantFixture) => Promise<Parameters<typeof entry>[0]>,
   grant: LifecycleGrantFixture,
-  readState: string,
+  readState: string | ((answer: ReturnType<typeof entry>) => boolean),
   pause: (ms: number) => Promise<void> = sleep
 ): Promise<boolean> {
   for (let read = 1; ; read += 1) {
-    if (matches(entry(await query(grant), grant), readState, "permitted")) return true;
+    const answer = entry(await query(grant), grant);
+    if (typeof readState === "string" ? matches(answer, readState, "permitted") : readState(answer)) return true;
     if (read === STAGED_STATE_READS) return false;
     await pause(1000);
   }
@@ -387,7 +389,7 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     const endedScope = await inRequestEndedSweep(fixture, query, request, choseAt, sweepCost);
     const retention = both(both(retained, sweep.retention), endedScope);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
-    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
     const bound = boundToBuild(ordering, build);
     let dispositionOrder = bound;
     const id = object(entryAfter.erasure).instruction_id;
@@ -529,7 +531,7 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
 
 /** S10-revocation-17: a sample can show which side of the commit it reached without showing the order of the two writes. */
 const SWEEP_ORDER_STATEMENT =
-  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the sweep can locate samples before or after the commit, but did not distinguish the order of the two writes.";
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that no kill left the family ended without its disposition recorded; the sweep can locate samples before or after the commit, but the kills do not show the order of the two writes.";
 
 /** S10-revocation-16 and P4-7, where no kill landed between the first effect and the answer. */
 const RETENTION_STATEMENT =
@@ -1277,7 +1279,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           }
           const point = points[index] as number | "acknowledged";
           const grant = grants[index] as LifecycleGrantFixture;
-          if (!(await reachesStagedState(query, grant, "window_closed"))) {
+          if (!(await reachesStagedState(query, grant, (answer) => windowClosed(answer, grant, "permitted")))) {
             return isolatedControl(
               shortSweep(
                 samples,
@@ -1311,12 +1313,12 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           let state: InRequestSample["state"];
           if (!decodedLifecycle(found)) {
             state = "undecoded";
-          } else if (matches(found, "window_closed", "permitted")) {
+          } else if (windowClosed(found, grant, "permitted")) {
             state = "untouched";
           } else {
             // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
             const endedOrClosed =
-              matches(found, "window_closed", "erase") || matches(found, "revoked", "erase", time(found.ended_at));
+              windowClosed(found, grant, "erase") || matches(found, "revoked", "erase", time(found.ended_at));
             state = endedOrClosed
               ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
               : "ended-with-other-values";
@@ -1324,7 +1326,7 @@ const consumedScopeInRequest = disruptiveCase(lifecycleCase(
           samples.push({ afterMs, answered: status !== null, ...timing, state, detail });
           lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
-        const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+        const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild, undefined, fixture.healthBuildHeader);
         const verdict = grants.length < wanted && samples.length < IN_REQUEST_KILL_MS.length
           ? shortSweep(samples, deciding, sent, judgeInRequestEndedScope,
               notRun(reason.fixture("kill-points-within-case-time", `The budget left ${samples.length} sampled kill points; the remaining coarse points were not run.`)))

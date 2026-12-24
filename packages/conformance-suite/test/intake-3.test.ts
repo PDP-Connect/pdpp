@@ -261,6 +261,26 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(result.refusals.join("\n"), /lifecycle\.disable-token is both bound and not offered/u);
   });
 
+  it("refuses a kit that says no deletion can be chosen in advance and sends the time of the deletion", () => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const review = (body: Record<string, unknown>, pages: unknown = parameters.pages) =>
+      reviewContract3(
+        declaration,
+        {
+          ...parameters,
+          pages,
+          absentCapabilities: { "advance-erasure": { source: "The owner can delete now only." } },
+          routes: { ...parameters.routes as Json, grantErase: { as: "owner", body, method: "POST", url: "{as}/grants/{grantId}/erase" } },
+        },
+        worldOf({})
+      ).refusals.join("\n");
+    assert.match(review({ timing: "{timing}" }), /advance-erasure contradicts routes\.grantErase/u);
+    assert.doesNotMatch(review({ disposition: "delete" }), /advance-erasure/u);
+    const erase = { task: "erase", at: "{app}/access", steps: [{ click: "[data-delete='{decision.timing}']" }] };
+    assert.match(review({ disposition: "delete" }, [...(parameters.pages as Json[]), erase]), /advance-erasure contradicts a page task/u);
+  });
+
   it("accepts {token} in the body of the introspection route, and nowhere else", () => {
     const introspect = (route: Record<string, unknown>) => ({ method: "POST", url: "{as}/introspect", as: "owner", ...route });
     assert.doesNotMatch(reviewOf({ introspect: introspect({ body: "token={token}" }) }), /\{token\}/u);

@@ -15,7 +15,7 @@ import { stop } from "../case-stop.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { requireProductRepair } from "../case-time-limit.ts";
 import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
-import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { enterByApi, reviewEntryOf, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
@@ -23,23 +23,27 @@ import { narrowingByKind, ownerChoiceValues, ownerReviewQuery, reviewBySession }
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
-import { baseValues, routeContext } from "../kit/kit-config.ts";
+import { baseValues, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
 import { servedResourceOf } from "../authorization-origins.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
-import { ProductAnswer, type SentParameters } from "../product-answer.ts";
-import { OwnerPageRefusal } from "../owner-page-notice.ts";
+import { ProductAnswer, registeredCode, type SentParameters } from "../product-answer.ts";
+import { PAGE_TAKES_ONE_CHOICE } from "../browser/owner-pages.ts";
+import { OneAccountPerRequest, OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
-import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview, CompanionAuthorization } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageOfferedNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice } from "./flip-auth-review-capture.ts";
-import { ownerGrantsListing } from "../seed/consent-readback.ts";
+import { afterOwnerRefusal } from "./owner-refusal.ts";
+import { arrivalFromRoute, clientReturnOf, decideOnRoute, grantOfToken, type FinalChoice, pageCannotCarryChoice, pageTookNoDecision, readOpenReview, readsOpenReview, stageOwnerChoice, stagePlainReview } from "./flip-auth-review-capture.ts";
+import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
+import { statusChannelsFromKit } from "./status-channels.ts";
+import { declarationFetchFromKit, declarationPointerProbeFromKit } from "./declaration-pointer.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
@@ -67,6 +71,8 @@ const readsByReview = (run: KitRun | undefined): run is KitRun => {
 };
 
 export interface KitAuthorizationParts {
+  /** One request with several details (several-grants-from-kit.ts), when the kit's owner page takes it. */
+  readonly companionAuthorization?: CompanionAuthorization;
   /** Open, with the suite's client registered. */
   readonly journey: AuthorizationJourney;
   readonly metadataUrl: string;
@@ -87,6 +93,8 @@ export interface KitAuthorizationParts {
   /** The persisted authorization state loaded through the launcher's stored-state faults (contract 4.12). */
   readonly persistedState?: AuthorizationControls["loadAuthorizationState"] | undefined;
   readonly missingBinding?: AuthorizationControls["loadStateMissingBindingFact"] | undefined;
+  /** One stored grant taken outside the supported contract, for a product that versions each stored grant (contract 6.4). */
+  readonly storedGrantFault?: AuthorizationControls["storeGrantOutsideContract"] | undefined;
   /** The owner's eligibility made through the kit's owner routes. */
   readonly eligibility?: EligibilityMembers | undefined;
   /** The product's answer to a token question under the owner's credential, from the kit's `introspect` route. */
@@ -164,13 +172,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   let lastReviewedSource: string | undefined;
   /** The source kind and declaration revision the product's last owner review named (the review route's `sourceKind`, `declarationVersion`). */
   let lastReviewedDeclaration: { readonly kind: string; readonly version?: string } | undefined;
-  const retainedRecord = async (grantId: string, source: string | undefined): Promise<Record<string, unknown> | null> => {
+  const readRetained = async (grantId: string, source: string | undefined): Promise<{ readonly record: Record<string, unknown>; readonly earlier: unknown } | null> => {
     const kit = parts.run;
     const route = kit?.parameters.routes?.grantConsent;
     if (kit === undefined || route === undefined) return null;
-    const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
-    return reply.status === 200 ? plainObject(reply.json) : null;
+    const { reply, returned } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
+    return reply.status === 200 ? { record: plainObject(reply.json), earlier: returned.earlierDisplayValues } : null;
   };
+  const retainedRecord = async (grantId: string, source: string | undefined) => (await readRetained(grantId, source))?.record ?? null;
   /** The grant an approval issued when the client never exchanged its code: the owner's grant listing holds the one whose retained record names this review's digest. */
   const grantOfReview = async (code: string | undefined, revision: string | undefined, source: string | undefined): Promise<string | undefined> => {
     const known = code === undefined ? undefined : grantByApprovalCode.get(code);
@@ -245,12 +254,19 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
+  const reviewedRevisionPath = parts.run?.parameters.routes?.reviewRead?.returns?.declarationVersion;
   // The callback a review entry ended in, by the answer that reports it.
   const returnedArrivals = new WeakMap<object, URLSearchParams>();
+  const statusChannels = parts.run && statusChannelsFromKit(parts.run);
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
-  const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
-    serialized(reviewChain, () => reviewOnce(entered, choice, expected));
-  const reviewOnce = async (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
+  // The product's own review page of each entry it opened, by the entry's address. A request URI may be used once
+  // (RFC 9126 section 4), so an owner who reads the same pending request again reloads that page, not the entry.
+  const reviewPages = new Map<string, string>();
+  const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation, documentRefusal = false): Promise<AuthorizationReview | null> =>
+    serialized(reviewChain, () => reviewOnce(entered, choice, expected, documentRefusal).finally(() => statusChannels?.readWhilePending(entered)));
+  const reviewOnce = async (entered: string, asked?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation, documentRefusal = false): Promise<AuthorizationReview | null> => {
+    // A choice that names nothing is an owner who changes nothing.
+    const choice = asked !== undefined && Object.values(asked).some((value) => value !== undefined) ? asked : undefined;
     const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
@@ -270,14 +286,30 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // Accounts the owner picks are picked on the page's own account step, which comes before the review is shown.
     const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
     const picks = picked.length > 0 ? picked : undefined;
-    const open = () => journey.openReview(location, picks, expected);
-    const initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    const open = () => documentRefusal ? journey.openReview(location, picks, expected, true) : journey.openReview(location, picks, expected);
+    let initial = kit === undefined ? await open() : await openRecovering(kit, open);
+    if (documentRefusal && initial.outcome.kind !== "returned" && initial.outcome.finalOrigin !== new URL(location).origin) {
+      throw stop.control("owner-review", "The owner entry did not end on its own origin.");
+    }
+    if (documentRefusal && initial.outcome.kind === "stuck" && initial.outcome.documentStatus !== undefined) {
+      const notice = await journey.shownRefusal();
+      throw new OwnerPageRefusal("authorization.review", { ...notice, status: initial.outcome.documentStatus }, { documentStatusObserved: true });
+    }
+    const known = reviewPages.get(location);
+    if (initial.outcome.kind === "stuck" && known !== undefined) initial = await journey.openReview(known, picks, expected);
+    else if (kit?.parameters.addresses?.reviewEntry !== undefined && initial.outcome.kind === "awaiting-decision") {
+      const sessionId = await sessionOfPage(kit, journey, initial.outcome.url).catch(() => undefined);
+      if (sessionId !== undefined) reviewPages.set(location, reviewEntryOf(kit, sessionId));
+    }
     let opened = initial;
     let finalChoice: FinalChoice | undefined;
     if (kit && choice && plan && !isUnplayable(plan)) {
       const staged = await stageOwnerChoice(kit, journey, initial, plan, choice);
       if (staged) ({ opened, finalChoice } = staged);
     }
+    // An owner who changes nothing still decides on the product's last page, when the kit marks one.
+    const plain = kit !== undefined && choice === undefined && readsOpenReview(kit) ? await stagePlainReview(kit, journey, initial) : undefined;
+    if (plain) ({ opened, finalChoice } = plain);
     if (opened.outcome.kind === "returned") {
       const arrival = opened.arrival;
       if (arrival === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
@@ -291,7 +323,21 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       returnedArrivals.set(answer, arrival);
       throw answer;
     }
+    // A narrowing the page has no control for (none drawn, or one it keeps fixed) is made on the product's own review
+    // route, when that route takes it: the product's answer to the owner's choice is observed either way.
+    if (kit && choice?.streams && choice.expiresAt === undefined && choice.language === undefined && initial.outcome.kind === "awaiting-decision"
+      && pageCannotCarryChoice(opened.outcome) && routeCarries(kit.parameters.routes?.reviewRead, "ownerNarrowing")) {
+      const sessionId = await sessionOfPage(kit, journey, initial.outcome.url);
+      if (sessionId !== undefined) {
+        return reviewBySession({ run: kit, sessionId, session: await journey.signedInOwner(), choice }).catch((error: unknown) => {
+          // A review the route refused is declined on the same session, so the client's callback is seen.
+          if (error instanceof ProductAnswer) refusedReviews.set(location, { sessionId, sourceAlias: undefined });
+          throw error;
+        });
+      }
+    }
     if (opened.outcome.kind === "stuck") {
+      if (picks !== undefined && picks.length > 1 && opened.outcome.reason.includes(PAGE_TAKES_ONE_CHOICE)) throw new OneAccountPerRequest();
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
         throw new OwnerPageRefusal("authorization.review", refusal);
@@ -322,7 +368,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
       throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
     }
-    if (finalChoice && !digest) {
+    // The review route refused the owner's choice with a client error: that answer is the product's refusal of the choice.
+    if (finalChoice && !plain && !digest && registeredCode(read?.refusedChoice?.json) !== undefined) {
+      refusedReviews.set(location, { sessionId: read!.sessionId, sourceAlias: read!.sourceAlias });
+      throw new ProductAnswer("authorization.review", { status: read!.refusedChoice!.status, body: read!.refusedChoice!.json, request: { method: "GET", url: location } });
+    }
+    // A request for no data (lifecycle recovery) has a last page of its own and no review the route could read; an owner
+    // who changes nothing decides on that page, and the case sees that no revision was read.
+    if (finalChoice && !plain && !digest) {
       throw stop.control("owner-review", "The final-review command needs reviewRead to return the final review's revision.");
     }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
@@ -362,7 +415,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (kit?.parameters.routes?.grantConsent === undefined || !digest || !approved) return null;
         const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
         if (!grantId) return null;
-        return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read?.sourceAlias)).evidence), digest, approved);
+        const kept = await readRetained(grantId, read?.sourceAlias);
+        return retainedTermsOf(plainObject(kept?.record.evidence), digest, approved, kept?.earlier);
       },
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding,
@@ -388,17 +442,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         retainedDisplay: async () => {
           const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
           if (!grantId || !digest) return null;
-          const record = await retainedRecord(grantId, read?.sourceAlias);
+          const kept = await readRetained(grantId, read?.sourceAlias);
+          const record = kept?.record ?? null;
           if (bindRetainedOwnerFloor(record, grantId, digest) === null) return null;
-          const values = record?.display_values;
-          if (!Array.isArray(values)) return null;
-          return values.flatMap((entry) => {
-            const { id, value, language } = plainObject(entry);
-            return typeof id === "string" && typeof value === "string" ? [{ member: id, language: typeof language === "string" ? language : null, text: value }] : [];
-          });
+          return retainedDisplayOf(record, kept?.earlier) ?? null;
         },
       }),
-      finish: async (decision, revision) => {
+      // The owner has one tab: a decision waits for a review being opened on it, and no review opens during it.
+      finish: (decision, revision) => serialized(reviewChain, async () => {
         const decided =
           // The page sends only the revision it showed. Another revision (a stale one) goes to the product's decision route, as the owner's call.
           read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
@@ -414,7 +465,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
-        if (finalChoice && revision !== undefined && revision !== digest) {
+        if (finalChoice && revision !== undefined && revision !== (digest ?? "")) {
           throw stop.control("owner-review", "The final-review decision needs reviewDecision to carry a different revision.");
         }
         // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
@@ -436,15 +487,25 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
         const taking = !finalChoice && decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
-        const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
-        if (!finalChoice && played.arrival === undefined && taking === undefined && kit && pageOfferedNoDecision(played.outcome)) {
-          // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
+        // The owner has one tab. When another review was opened on it since, an unchanged request is decided from its first page.
+        const deciding = plain && (await journey.reviewStillOpen(opened)) === false ? initial : opened;
+        const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), deciding, taking?.choice);
+        if ((!finalChoice || plain) && played.arrival === undefined && taking === undefined && kit &&
+            (pageTookNoDecision(played.outcome) || (played.outcome.kind === "stuck" && (await journey.shownRefusal()) !== undefined))) {
+          // The page offered no way to take this decision, or shows a refusal in its place: the owner's call goes to the
+          // product's decision route, which answers it. An approval that route still takes is the product's own.
           // The session is the one the review read named, or the one the page's own addresses name now.
           const sessionId = read?.sessionId ?? (opened.outcome.kind === "awaiting-decision" ? await sessionOfPage(kit, journey, opened.outcome.url).catch(() => undefined) : undefined);
           const routed = sessionId === undefined ? undefined : await decideOnRoute(kit, journey, { sessionId, revision: digest, sourceAlias: read?.sourceAlias }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
             const routedCode = routed.arrival?.get("code");
             if (decision === "approve" && routedCode && !routed.arrival?.has("error") && digest !== undefined && digest !== "" && revision === digest) approvedCode = routedCode;
+            if (routed.arrival === undefined && routed.reply.reply.status >= 400 && routed.reply.reply.status < 500) {
+              // Page and route both refused the approval. What is left to the owner is the page's own way back to the client,
+              // and the client's answer is what that way brings it. A page without one leaves the route's refusal as the answer.
+              const left = await journey.decideOpenReview("deny", initial);
+              if (left.arrival?.has("error") && left.arrivalUrl !== undefined) return afterOwnerRefusal(new Response(null, { status: 302, headers: { location: left.arrivalUrl } }), routed.reply.reply);
+            }
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrivalFromRoute(routed.arrival, expected?.state ?? CLIENT_REQUEST_STATE)}`).href } })
               : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });
@@ -469,7 +530,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (decision === "approve" && digest !== undefined && digest !== "" && revision === digest &&
             !played.arrival.has("error") && code !== null && code !== "") approvedCode = code;
         return new Response(null, { status: 302, headers: { location: callback } });
-      },
+      }),
     };
   };
   // The product's own admission, over the kit's `declarationDocumentSubmit` route: the exact document a case wrote, and the
@@ -477,8 +538,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // views); it is not something the product served back and never stands in for `declarations.read`.
   const submitDocument = parts.run && declarationDocumentMember({ run: parts.run, session: () => journey.signedInOwner() });
   const seeded = parts.selection && "seeded" in parts.selection ? parts.selection.seeded : undefined;
+  const pointerProbe = parts.run && declarationPointerProbeFromKit(parts.run, () => journey.client());
+  const fetchDeclaration = parts.run && declarationFetchFromKit(parts.run);
   const declarations: AuthorizationFamily["declarations"] | undefined =
-    seeded === undefined && submitDocument === undefined
+    seeded === undefined && submitDocument === undefined && pointerProbe === undefined && fetchDeclaration === undefined
       ? undefined
       : {
           admit: async (document: unknown, protectedResource?: string) => {
@@ -488,6 +551,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          ...(pointerProbe && { pointerProbe }),
+          ...(fetchDeclaration && { fetch: fetchDeclaration }),
           ...(submitDocument && parts.run && ((bases: KitRun["bases"]) => ({ servedResource: () => servedResourceOf(bases) }))(parts.run.bases)),
           ...(seeded?.readRetainedDeclaration && { readSelection: seeded.readRetainedDeclaration }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
@@ -541,7 +606,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             const missing = typeof view === "string" ? "no owner token for the seeded source" : `no published current view with fields (${views.length} views in the stream metadata)`;
             throw stop.control("openClientView", `A companion Resource Server that trusts the assessed issuer and serves a published current view: ${missing}`);
           }
-          return { queryBase: parts.clientViewQueryBase as string, ownerToken, view, close: async () => {} };
+          const ownerQuery = ownerReadScopeOf(clientViewRun, seeded.sourceId, sourceAlias ?? seeded.sourceId);
+          return { queryBase: parts.clientViewQueryBase as string, ownerToken, ownerQuery, view, close: async () => {} };
         }
       : undefined;
   return {
@@ -552,6 +618,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],
     client: target,
+    ...(parts.companionAuthorization && { companionAuthorization: parts.companionAuthorization }),
     ...(parts.otherClient && { otherClient: parts.otherClient }),
     ...(parts.hostedClients && { hostedClients: parts.hostedClients }),
     ...((parts.eligibility || parts.revisions) && {
@@ -569,9 +636,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...parts.revisions?.controls,
       ...(parts.persistedState && { loadAuthorizationState: parts.persistedState }),
       ...(parts.missingBinding && { loadStateMissingBindingFact: parts.missingBinding }),
+      ...(parts.storedGrantFault && { storeGrantOutsideContract: parts.storedGrantFault }),
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(typeof reviewedRevisionPath === "string" && { reviewedRevisionPath }),
     ...(reviewsByRoutes(parts.run) ? { ownerFollowsPushedRequest: true as const } : { bindsBrowserCallback: true as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
@@ -585,6 +654,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).
     ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),
     ...(parts.run?.parameters.privacyStatusChannels && { privacyStatusChannels: parts.run.parameters.privacyStatusChannels }),
+    ...(statusChannels && { observePrivacyStatus: statusChannels.observe }),
     request,
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
@@ -601,6 +671,12 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             const arrival = error instanceof ProductAnswer ? returnedArrivals.get(error) : undefined;
             if (arrival !== undefined && !arrival.has("code") && arrival.getAll("error").join() === "invalid_authorization_details") {
               return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
+            }
+            if (arrival !== undefined && !arrival.has("code") && arrival.getAll("error").includes("access_denied")) {
+              const callback = new URL(expected?.redirectUri ?? target.redirectUri);
+              callback.search = arrival.toString();
+              // Preserve the listener's parameters for the suite's exact state and cardinality checks.
+              return new Response(null, { status: 302, headers: { location: callback.href } });
             }
             if (refusedReviews.has(location) && kit0.parameters.routes?.reviewDecision === undefined) {
               throw stop.control(
@@ -627,6 +703,19 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     // A client's token and the owner's source-wide credential each read the fixture stream's records on the product's resource
     // address, so the review's connection and the grant's client handle for it can be compared by what they read.
+    // A product with one owner bearer for every source reads with that bearer and the kit's `ownerReadScope`.
+    ...(clientViewRun !== undefined && parts.clientViewQueryBase !== undefined && clientViewRun.parameters.routes?.ownerTokenMint === undefined && clientViewRun.parameters.identities?.owner?.presentation?.kind === "bearer" && {
+      instanceRecords: {
+        client: (token: string, stream: string) =>
+          fetch(`${parts.clientViewQueryBase}/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token}` } }),
+        owner: (stream: string) => {
+          const scope = new URLSearchParams(ownerReadScopeOf(clientViewRun, SELECTION_FIXTURE.source, sourceAliasOf(clientViewRun, SELECTION_FIXTURE.source)));
+          return fetch(`${parts.clientViewQueryBase}/streams/${encodeURIComponent(stream)}/records?${scope}`, {
+            headers: { authorization: `Bearer ${routeContext(clientViewRun).credentials.owner ?? ""}` },
+          });
+        },
+      },
+    }),
     ...(parts.run?.parameters.addresses?.streamRecords !== undefined && parts.run.parameters.routes?.ownerTokenMint !== undefined && {
       instanceRecords: {
         client: (token: string, stream: string) =>

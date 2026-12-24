@@ -163,6 +163,9 @@ export interface DeclarationSnapshotEvidence {
 }
 
 /** The persisted-state reader refused the state by not serving, and the target's own operator log said why. */
+/** How one stored grant leaves the supported contract: its version, its shape, or the client it is bound to. */
+export type StoredGrantFault = "unknown-version" | "unsupported-shape" | "missing-binding";
+
 export interface PersistedStateRefusal {
   readonly refusedToServe: true;
   /** The target's own diagnostic line, as its operator log carried it. */
@@ -209,6 +212,12 @@ export interface AuthorizationControls extends FamilyControls {
    * without it leaves the duty not to rebuild a missing binding fact from configuration (Core 1477) Not run.
    */
   readonly loadStateMissingBindingFact?: (grantId: string) => Promise<boolean | PersistedStateRefusal>;
+  /**
+   * For a target that versions each stored grant instead of its whole store (the kit's `persistedGrantVersions`): change
+   * the stored record of one issued grant so that it is outside every supported contract, as `example` says, start the
+   * server on it, and leave every other grant as it was written. AS-21a, AS-21b and Core 1477 are then judged by grant.
+   */
+  readonly storeGrantOutsideContract?: (grantId: string, example: StoredGrantFault) => Promise<void>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version?: string; readonly addedField: string }>;
   /**
@@ -294,14 +303,24 @@ export interface CompanionDetailOutcome {
 }
 
 export interface CompanionAuthorization {
-  /** Resolve and review both entries together, then correlate each terminal result to its requested position. */
+  /** Resolve and review both entries together, then correlate each terminal result to its requested position. `seen` gets the token reply. */
   authorize: (
-    details: readonly { readonly detail: Readonly<Record<string, unknown>>; readonly approve: boolean }[]
+    details: readonly { readonly detail: Readonly<Record<string, unknown>>; readonly approve: boolean }[],
+    seen?: (reply: import("../http.ts").PdppResponse) => void
   ) => Promise<readonly CompanionDetailOutcome[] | null>;
   /** End only the selected grant with its lifecycle control; null/false is not evidence that it ended. */
   end: (grantId: string) => Promise<boolean | null>;
-  /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. */
-  read: (grantId: string) => Promise<"active" | "ended" | null>;
+  /** Observe the grant's lifecycle separately. Unavailable, temporary or indeterminate reads return null. `seen` gets the reply it rests on. */
+  read: (grantId: string, seen?: (reply: import("../http.ts").PdppResponse) => void) => Promise<"active" | "ended" | null>;
+  /** Whether the credential that covers the grant is still active by the product's own introspection; null when it does not say. */
+  credential?: (grantId: string, seen?: (answer: { readonly status: number; readonly body: unknown }) => void) => Promise<"active" | "ended" | null>;
+  /** Whether the product issued one and the same credential for both grants. */
+  sharesCredential?: (first: string, second: string) => boolean;
+  /**
+   * Where the product says it has a companion binding (Core 1333): the kit's declaration or the server's metadata.
+   * Undefined when neither does; issuing one credential over two grants is not by itself such a statement.
+   */
+  statedBinding?: () => string | undefined;
 }
 
 /**
@@ -342,6 +361,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;
+    /** The name the suite registered this client under, when it registered it itself. It outranks inline `client_display`. */
+    readonly registeredName?: string;
   };
   /** Opt-in companion binding; single-detail or publicly refused requests are not a substitute. */
   readonly companionAuthorization?: CompanionAuthorization;
@@ -429,6 +450,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * revision is current.
    */
   readonly declarationRevision?: () => string | undefined;
+  /** Where the product's own review answer states the declaration revision (the kit's `reviewRead.returns.declarationVersion`). */
+  readonly reviewedRevisionPath?: string;
   /** The suite's identity for the currently published fixture snapshot, not its product revision. */
   readonly declarationSnapshot?: () => object;
   readonly instanceRecords?: {
@@ -475,6 +498,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly openClientView?: () => Promise<{
     readonly queryBase: string;
     readonly ownerToken: string;
+    /** The parameters the owner's own reads carry on this server (the kit's `ownerReadScope`), when it needs any. */
+    readonly ownerQuery?: Readonly<Record<string, string>>;
     readonly view: string;
     readonly close: () => Promise<void>;
   }>;
@@ -543,7 +568,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
   readonly request: (request: Request, navigationIntent?: AuthorizationNavigationIntent) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
-  readonly review?: (location: string, choice?: AuthorizationOwnerChoice, callback?: OwnerCallbackExpectation) => Promise<AuthorizationReview | null>;
+  readonly review?: (location: string, choice?: AuthorizationOwnerChoice, callback?: OwnerCallbackExpectation, documentRefusal?: boolean) => Promise<AuthorizationReview | null>;
   /**
    * Plain words, for the report, on how the owner's step for the request at this location was made when it was not made
    * on the owner's own surface (for example: the choice was sent to the deployment's own endpoint because its page does not

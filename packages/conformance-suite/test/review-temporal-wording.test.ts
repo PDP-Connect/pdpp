@@ -63,6 +63,19 @@ test("an unverified status and a no-details notice are read from a page with no 
   assert.equal(requesterNotice(claimed).outcome, "fail");
 });
 
+test("an unverified status in the page's own words waits for a person's reading; a page that names no such region stays open", () => {
+  const said = "Says it is Reader. Nobody has checked that.";
+  const shown = { positiveTrustIndicator: null, requesterLabel: "Reader" };
+  const worded = unverifiedIndicator({ renderedHtml: `<p>${said}</p>`, shown, categoryTexts: { requester: said } } as never);
+  assert.equal(worded.outcome, "not-run");
+  assert.equal(worded.outcome === "not-run" && worded.reason.code, "input:statement-list");
+  assert.equal("readings" in worded && (worded.readings as unknown[]).length, 1);
+  const unnamed = unverifiedIndicator({ renderedHtml: `<p>${said}</p>`, shown } as never);
+  assert.equal(unnamed.outcome === "not-run" && unnamed.reason.code, "input:unverified-client-indicator");
+  const verified = unverifiedIndicator({ renderedHtml: "<p>Verified app</p>", shown, categoryTexts: { requester: "Verified app" } } as never);
+  assert.equal(verified.outcome, "fail");
+});
+
 const BUDGET = "The budget date you entered for the purchase.";
 const SOURCE_DATE = "The date the source records.";
 const BUDGET_PAGE = `seed_budget: records whose \`budget_day\` ("${BUDGET}") is at or after January 10, 2026 (included) and before January 21, 2026 (not included). ${TAIL}`;

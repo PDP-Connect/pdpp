@@ -14,6 +14,8 @@ import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
 import { type LifecycleRouteParts, lifecycleMembersFromRoutes, stagedCodeMembers } from "../harness/families/flip-life-members.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { sharedGrantsReply } from "../harness/families/several-grants-from-kit.ts";
 import { ordinaryAuthorizationFromFamily, recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import { recoveryProbeFromKit } from "../harness/families/flip-life-recovery-probe.ts";
@@ -164,6 +166,16 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     this.#pages = config.kit && (config.kit.parameters.pages ?? []).length > 0 ? new OwnerPages(config.kit) : undefined;
   }
 
+  /** Two grants under one companion credential, when the kit's own two-detail authorization gives them. */
+  get issueSharedGrants(): (() => Promise<PdppResponse | null>) | undefined {
+    const tokens = this.families?.tokens;
+    return tokens?.companionAuthorization && (() => sharedGrantsReply(tokens));
+  }
+
+  get companionBinding(): (() => string | undefined) | undefined {
+    return this.families?.tokens?.companionAuthorization?.statedBinding;
+  }
+
   protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
     const reviewed = run && ownerReviewFromKit({ run });
@@ -185,6 +197,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
             ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
             ...this.protocolWhere(run),
             ...(introspection && { introspect: introspection as NonNullable<LifecycleRouteParts["introspect"]> }),
+            ...(tokens?.companionAuthorization && { issueShared: () => sharedGrantsReply(tokens) }),
           }),
           ...stagedCodeMembers(this.stageUnredeemed && ((request) => this.stageUnredeemed?.(request) ?? Promise.resolve(null)), run),
           ...(reviewed && { ownerReview: reviewed }),

@@ -50,11 +50,17 @@ interface Answers {
   readonly cacheControl?: (surface: "list" | "metadata" | "records") => string | undefined;
   readonly freshness?: (surface: "list" | "metadata" | "records") => unknown;
   readonly status?: (surface: "list" | "metadata" | "records") => number;
+  /** The protected resource metadata document. Absent: the stand-in answers that address like any other. */
+  readonly resourceMetadata?: Readonly<Record<string, unknown>>;
 }
 
 async function adapterFor(answers: Answers, t: { after: (run: () => unknown) => void }): Promise<TargetAdapter> {
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://fixture.invalid");
+    if (answers.resourceMetadata && pathname.startsWith("/.well-known/")) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answers.resourceMetadata));
+      return;
+    }
     const surface =
       pathname === "/v1/streams" ? "list" : pathname === "/v1/streams/items" ? "metadata" : "records";
     const freshness = answers.freshness?.(surface);
@@ -113,6 +119,15 @@ for (const slug of FRESHNESS_CASES) {
     assert.notEqual(legacyOutcomeName(verdict.outcome), "not-applicable", legacyDetail(verdict));
   });
 }
+
+it("without collection captures, ordinary client reads decide whether the granularity is declared", async (t) => {
+  const slug = "freshness-capability-is-discoverable";
+  const freshness = () => FRESHNESS;
+  const declared = await run(slug, await adapterFor({ freshness, resourceMetadata: { pdpp_freshness_granularity_seconds: 3600 } }, t));
+  assert.equal(legacyOutcomeName(declared.outcome), "pass", legacyDetail(declared));
+  const silent = await run(slug, await adapterFor({ freshness, resourceMetadata: { resource: "http://fixture.invalid" } }, t));
+  assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
+});
 
 it("a response that no cache may reuse leaves the Vary duty Not applicable, and a reusable one does not", async (t) => {
   const none = await run(REUSABLE_CASE, await adapterFor({ cacheControl: () => "private, no-store" }, t));

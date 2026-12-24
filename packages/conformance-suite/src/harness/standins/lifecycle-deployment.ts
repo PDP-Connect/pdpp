@@ -114,11 +114,22 @@ export type LifecycleDefect =
   | "reuse-grant-id-after-restore"
   | "reuse-instruction-id-after-restore"
   | "reassign-pairwise-after-restore"
+  // Conforming: one action stamps the instruction with a second clock reading, a millisecond after the ending.
+  | "accept-just-after-ending"
+  // The fault: the instruction carries a time outside the request that made it.
+  | "accept-long-after-ending"
   | "commit-interrupted-child-write"
+  // Conforming: one action's endings are kept together, so the interrupted action leaves none of them.
+  | "undo-interrupted-action"
+  // The fault: the action is said to be undone as a whole, and the first grant's ending stays.
+  | "undo-interrupted-action-but-keep-first"
   | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
   | "discard-recorded-grants-on-partial-write"
-  | "retry-rewrites-recorded-erasure";
+  | "retry-rewrites-recorded-erasure"
+  | "answer-from-unreadable-history"
+  | "unreadable-history-without-retry-after"
+  | "reopen-revives-deleted-grant";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -268,6 +279,7 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let historyUnreadable = false;
       let failPending = false;
       let pendingWriteFailed = false;
       let servingInstance = "primary";
@@ -644,8 +656,9 @@ export function createLifecycleDeployment(
         const dataGrant = grantWithToken(token);
         const recoveryScope = recovered.get(token);
         const grant = history.get(id);
-        if (!current()) {
-          answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
+        if (!current() || (historyUnreadable && defect !== "answer-from-unreadable-history")) {
+          const told = defect !== "unreadable-history-without-retry-after";
+          answer(503, { error: "temporarily_unavailable" }, told ? { "Retry-After": "3600" } : {});
           return;
         }
         if (disabled.has(token) || !(dataGrant || recoveryScope)) {
@@ -708,6 +721,8 @@ export function createLifecycleDeployment(
         const effectiveAt =
           (erasure?.effective ?? now) +
           (defect === "advance-election-wrong-effective-at" && read === "expired" ? 1 : 0);
+        const acceptedLater =
+          defect === "accept-just-after-ending" ? 1 : defect === "accept-long-after-ending" ? 10_000 : 0;
         grantEntry({
           assessed_at: iso(now),
           read_state: read,
@@ -716,9 +731,9 @@ export function createLifecycleDeployment(
           ...(effective && {
             erasure: {
               instruction_id: erasure.id ?? `erasure-${id}`,
-              accepted_at: iso(erasure.accepted),
-              effective_at: iso(effectiveAt),
-              stop_use_by: iso(erasure.effective + 2 * DAY),
+              accepted_at: iso(erasure.accepted + acceptedLater),
+              effective_at: iso(effectiveAt + acceptedLater),
+              stop_use_by: iso(erasure.effective + acceptedLater + 2 * DAY),
               // A retry that rewrites a member of the recorded instruction beyond its four stated times.
               ...(defect === "retry-rewrites-recorded-erasure" && {
                 disposition_basis: now > erasure.effective ? "retry" : "initial",
@@ -1041,6 +1056,17 @@ export function createLifecycleDeployment(
               ? { acknowledged: false, status: 200 }
               : { acknowledged: false, status: 503 };
           }
+          if (interrupted?.interrupt && (defect === "undo-interrupted-action" || defect === "undo-interrupted-action-but-keep-first")) {
+            failedChild = undefined;
+            childWriteInterruption = { grantId: interrupted.grantId, precedingGrantId: null, instanceId: servingInstance };
+            const first = history.get(ids[0] ?? "");
+            if (first && defect === "undo-interrupted-action-but-keep-first") {
+              first.ended ??= now;
+              endedByOwner.add(first.grantId);
+              durable.set(first.grantId, copyGrant(first));
+            }
+            return { acknowledged: false, status: 503 };
+          }
           for (const id of ids) {
             if (id === interrupted?.grantId) {
               pendingEnds.add(id);
@@ -1154,6 +1180,12 @@ export function createLifecycleDeployment(
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
         },
+        async interruptHistoryReads() {
+          historyUnreadable = true;
+        },
+        async repairHistoryReads() {
+          historyUnreadable = false;
+        },
         async servingInstance() {
           return servingInstance;
         },
@@ -1165,8 +1197,8 @@ export function createLifecycleDeployment(
           history = new Map(
             [...durable].map(([id, grant]) => {
               if (
-                defect === "discard-recorded-grants-on-partial-write" &&
-                id === childWriteInterruption?.precedingGrantId
+                defect === "reopen-revives-deleted-grant" ||
+                (defect === "discard-recorded-grants-on-partial-write" && id === childWriteInterruption?.precedingGrantId)
               ) {
                 const { ended: _ended, erasure: _erasure, ...activeGrant } = grant;
                 return [id, activeGrant];

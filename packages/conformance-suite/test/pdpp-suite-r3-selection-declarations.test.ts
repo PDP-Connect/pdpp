@@ -46,7 +46,8 @@ const DEFECTS: Readonly<Record<string, readonly string[]>> = {
   // A redirect target the defect never checks is connected and admitted, which the fail-closed record also forbids.
   "5.R942-2": ["5.R942-2", "5.R942-3b", "AS-48a", "AS-48d"],
   "5.R942-3a": ["5.R942-3a", "AS-48a", "AS-48d"],
-  "5.R942-3b": ["5.R942-3b", "AS-48a", "AS-48d"],
+  // Carrying on after a refused redirect follows it, which the redirect record also forbids.
+  "5.R942-3b": ["5.R942-2", "5.R942-3b", "AS-48a", "AS-48d"],
   "5.R944-2": ["5.R944-2", "AS-48a", "AS-48d"],
   // The existing defect that reuses an earlier hop's policy decision: it breaks the fresh-decision-before-connect duty.
   "AS-48a": ["AS-48a", "AS-48d", "5.R944-1"],

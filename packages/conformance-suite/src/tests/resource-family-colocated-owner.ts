@@ -5,9 +5,10 @@
 // deployments, and Core 2026 binds the resource server to reject any request for data outside the authenticated
 // subject's scope, so a co-located server is measured, not excused. Such a server has one owner, so a switched
 // introspection subject inside one server cannot happen; what can be observed is two servers with two owners.
+// A co-located server that serves several owners is read as each of two owners instead: neither may get the other's record.
 
 import { established, needed } from "../harness/case-stop.ts";
-import type { OtherOwnerServer, ResourcesFamily } from "../harness/families/resources.ts";
+import type { OtherOwnerServer, ResourcesFamily, SharedServerOwner } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyRunContext } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
@@ -130,5 +131,108 @@ export async function observeColocatedIsolation(
     );
   } finally {
     await second.close?.();
+  }
+}
+
+const LIMIT_OF_ONE_SERVER =
+  "This shows that each of two owners on one server reads only the own store. It does not show one bearer whose introspected subject changes: a co-located server issues each bearer to one owner.";
+
+/** The target serves several owners on one server and offers such a server, with no separated fixture. */
+export function sharedServerOwners(family: ResourcesFamily): boolean {
+  return (
+    family.ownerSubjects === undefined &&
+    family.openSharedOwnerServer !== undefined &&
+    family.openSeparatedResources === undefined &&
+    family.resourceTopology !== "separated"
+  );
+}
+
+/** A co-located target the owner isolation cases can measure, on two servers or on one. */
+export const colocatedOwners = (family: ResourcesFamily, context?: FamilyRunContext | undefined): boolean =>
+  colocatedSingleSubject(family, context) || sharedServerOwners(family);
+
+const MAX_PAGES = 20;
+
+/**
+ * Two owners on one server, each with a record that only they wrote in the same stream. Each owner's list, read to its last
+ * page, holds the own record and not the other's; a request that names the other's record is refused without data.
+ */
+export async function observeSharedServerIsolation(
+  family: ResourcesFamily,
+  seen: Observation,
+  read: IsolationRead
+): Promise<void> {
+  const server = needed(
+    await family.openSharedOwnerServer?.(),
+    reason.control("resources.openSharedOwnerServer", "A throwaway server that holds two owners, each with an own record")
+  );
+  try {
+    const path = streamPath(server.stream);
+    const as = (owner: SharedServerOwner) =>
+      Object.create(family, {
+        queryBase: { value: server.queryBase },
+        ownerToken: { value: owner.ownerToken },
+      }) as ResourcesFamily;
+    const get = (owner: SharedServerOwner, where: string, query: Record<string, string>) =>
+      seen.get(as(owner), where, { token: owner.ownerToken, query });
+    const complete = async (owner: SharedServerOwner) => {
+      const rows: ReturnType<typeof dataOf>[number][] = [];
+      const query: Record<string, string> = { limit: "100", ...(read === "sync" && { changes_since: "beginning" }) };
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const reply = await get(owner, path, query);
+        rows.push(...dataOf(reply));
+        const { has_more: more, next_cursor: next } = object(reply.json);
+        if (!decodedListReply(reply) || (more === true && typeof next !== "string")) break;
+        if (more === false) return { reply, rows };
+        query.cursor = String(next);
+      }
+      return undefined;
+    };
+    const [a, b] = server.owners;
+    const listA = await complete(a);
+    const listB = await complete(b);
+    const rowA = listA?.rows.find(({ id }) => id === a.recordId);
+    const rowB = listB?.rows.find(({ id }) => id === b.recordId);
+    established(
+      listA !== undefined && listB !== undefined && rowA !== undefined && rowB !== undefined && a.recordId !== b.recordId,
+      reason.fixture(
+        "successful-reads-locating-attributable-records",
+        "Complete reads by both owners, each locating the record that only that owner wrote"
+      )
+    );
+    if (!(listA && listB && rowA && rowB)) return;
+    seen.expect(
+      !listA.rows.some(({ id }) => id === b.recordId) && !listB.rows.some(({ id }) => id === a.recordId),
+      `Each owner's complete read held the own record and not the other owner's. ${LIMIT_OF_ONE_SERVER}`,
+      "An owner's read returned a record that only the other owner on the same server wrote.",
+      [listA.reply, listB.reply]
+    );
+    if (read !== "detail") return;
+    const target = (row: typeof rowA) =>
+      [`${path}/${encodeURIComponent(String(row.id))}`, { instance_id: String(row.instance_id) }] as const;
+    const ownA = await get(a, ...target(rowA));
+    const ownB = await get(b, ...target(rowB));
+    established(
+      decodedRecordReply(ownA, a.recordId) && decodedRecordReply(ownB, b.recordId),
+      reason.fixture(
+        "independent-successful-detail-reads-authenticated",
+        "Independent successful detail reads by each owner of the own record"
+      )
+    );
+    const cross = [
+      ["The first owner", await get(a, ...target(rowB))],
+      ["The second owner", await get(b, ...target(rowA))],
+    ] as const;
+    for (const [who, reply] of cross) {
+      seen.expectResponse(
+        reply,
+        (reply.status === 403 || reply.status === 404) && !Object.hasOwn(object(reply.json), "data"),
+        `${who}'s request for the other owner's record was refused with no data.`,
+        `${who}'s request for the other owner's record was not refused with no data: it answered ${reply.status}.`,
+        `${who}'s request for the other owner's record on the same server`
+      );
+    }
+  } finally {
+    await server.close?.();
   }
 }

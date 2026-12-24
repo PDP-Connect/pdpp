@@ -82,6 +82,15 @@ test("a client name the page renders and the artifact omits is a difference", ()
   assert.notDeepEqual(decisionMembers(logoOnly, artifact), decisionMembers(artifact));
 });
 
+test("a client link the record gives as null is one it does not have; a value on one side only is a difference", () => {
+  const artifact = terms({ clientDisplay: { name: "Acme", logo_uri: null, policy_uri: null }, requesterLabel: "Acme" });
+  const shown = terms({ clientDisplay: { name: "Acme" }, requesterLabel: "Acme" });
+  assert.deepEqual(decisionMembers(shown, artifact), decisionMembers(artifact));
+  const linked = terms({ clientDisplay: { name: "Acme", policy_uri: "https://x/p" }, requesterLabel: "Acme" });
+  assert.notDeepEqual(decisionMembers(linked, artifact), decisionMembers(artifact));
+  assert.notDeepEqual(decisionMembers(shown, linked), decisionMembers(linked));
+});
+
 test("a page that renders no client display against an artifact with none has no difference", () => {
   const artifact = terms({ requesterLabel: "c" });
   const shown = terms({ requesterLabel: "c" });

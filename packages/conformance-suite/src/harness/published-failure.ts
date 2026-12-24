@@ -84,7 +84,8 @@ export function publishedFailure(error: unknown): string {
   }
   if (error instanceof SuiteStepError) return error.published;
   if (error instanceof CaseStop) {
-    const kind = /^[a-z-]+/u.exec(error.outcome.reason.code)?.[0] ?? "stop";
+    // The kind and the member the suite named (`control:clients.client`). Reason codes are suite text, held to that shape.
+    const kind = /^[a-z-]+(?::[A-Za-z0-9._/-]{1,80}$)?/u.exec(error.outcome.reason.code)?.[0] ?? "stop";
     return `${error.outcome.outcome} ${kind}`;
   }
   return "suite error (detail withheld from the published log)";

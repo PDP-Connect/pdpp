@@ -5,7 +5,7 @@
 // handles, and an AS that refuses the two-instance pick but issues each instance alone has the uniqueness part recorded
 // as not applicable on that measured refusal, with the handle checks observed. Pattern: pdpp-suite-r2-grant-issuance-shape.
 
-import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
+import { OneAccountPerRequest, OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
@@ -85,6 +85,12 @@ test("7-1398-4: a two-instance pick refused on the owner's page is the same meas
   const own = await handleOutcome(twoInstances(true, new OwnerPageRefusal("authorization.review", { code: "invalid_request" })));
   assert.equal(own.outcome, "pass", JSON.stringify(own));
   assert.match(JSON.stringify(own.evidence), /refused the two-instance pick \(Refusal shown on the owner's page \(code invalid_request\)\)/u);
+});
+
+test("7-1398-4: an owner's page that takes one account only is measured as such, not as a wrong grant", async () => {
+  const own = await handleOutcome(twoInstances(true, new OneAccountPerRequest()));
+  assert.equal(own.outcome, "pass", JSON.stringify(own));
+  assert.match(JSON.stringify(own.evidence), /refused the two-instance pick \(the owner's page takes one account for one request\)/u);
 });
 
 test("7-1398-4: an owner's page notice with no code is not a measured refusal", async () => {

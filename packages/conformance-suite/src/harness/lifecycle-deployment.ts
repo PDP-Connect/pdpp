@@ -194,6 +194,8 @@ export interface RevocationOptions {
   readonly clientAuthentication?: "public" | "confidential";
   readonly disposition?: LifecycleDisposition;
   readonly reportedAt?: number;
+  /** `revokeToken` calls this with the answer's headers; a 503 is read there for Retry-After (Core 2783). */
+  readonly observeHeaders?: (headers: Headers) => void;
 }
 
 export interface LifecyclePackageFixture {
@@ -445,6 +447,12 @@ export interface LifecycleFixture {
    * directory's, which is where the product creates it). Never read from the product's own words.
    */
   historyStorageDevices?: () => Promise<HistoryStorageDevices | null>;
+  /**
+   * Take the store the AS keeps its authorization history in out of its reach while it runs, without changing what the
+   * store holds, and put it back. The AS then cannot compute an answer from ordered state (Core 1739).
+   */
+  interruptHistoryReads?: () => Promise<void>;
+  repairHistoryReads?: () => Promise<void>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** The independent durable log and acknowledgement capture for this particular synthetic terminal event. */
@@ -497,11 +505,12 @@ export interface LifecycleFixture {
   /**
    * Read the actual write interruption independently of arming it. The earlier
    * grant's result must have been recorded in the same owner action before
-   * this write was interrupted. Return null if the boundary was not observed.
+   * this write was interrupted. A product that keeps the endings of one action together (one transaction) has kept
+   * no earlier result: `precedingGrantId` is then null. Return null if the boundary was not observed.
    */
   observeChildWriteInterruption?: () => Promise<{
     readonly grantId: string;
-    readonly precedingGrantId: string;
+    readonly precedingGrantId: string | null;
     readonly instanceId: string;
   } | null>;
   /** Open disposable records with the current reader, without any applicable migration for the invalid example. */
@@ -609,7 +618,8 @@ export interface LifecycleFixture {
    * The health route of the server this fixture runs (GET, no credential). The suite reads the build that server reports
    * there and compares it to the deployment's `declaredBuild`.
    */
-  readonly healthUrl?: string;
+  readonly healthUrl?: string; // Product health endpoint.
+  readonly healthBuildHeader?: string;
   /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
   readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */
@@ -663,7 +673,9 @@ export interface LifecycleDeployment extends DeploymentObservation {
         | "introspection-cache"
         | "signed-blobs"
         | "lifecycle-replica"
-        | "lifecycle-compaction",
+        | "lifecycle-compaction"
+        | "advance-erasure"
+        | "lifecycle-query-limit",
         {
           readonly supported: boolean;
           readonly source: string;
@@ -677,6 +689,11 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * declared the case ends Not run naming this input. Never read from the durability statement's prose.
    */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /**
+   * The product's own statement that it keeps one store and runs no replica of it. With an empty list of detected paths,
+   * no rule about a replica or about history the AS knows it lacks can bind it. Never inferred from the empty list.
+   */
+  readonly singleStoreNoReplica?: { readonly source: string };
   /** Present when the run moves the product's own clock forward (the launcher's clock verb): the control a case names on its verdict. */
   readonly movableClock?: { readonly control: string };
   /**

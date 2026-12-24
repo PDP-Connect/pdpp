@@ -234,7 +234,8 @@ export function localEquivalentUse(family: ResourcesFamily): Promise<AssertionOu
  *  - an owner bearer reads the stored body; a client bearer under a grant that does not list it does not;
  *  - a client bearer whose stored kind is neither Core kind (an absolute URI no profile defines), or is "Client", is refused;
  *  - an owner bearer whose stored kind is such a URI is refused. The fixture supplies one owner bearer the suite may spoil
- *    for good (the narrower-scope owner bearer), so the owner is checked for the unknown kind only.
+ *    for good (the narrower-scope owner bearer, or the one in use where every start issues a new one), so the owner is checked
+ *    for the unknown kind only.
  */
 export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L1958a" | "RS-4", AssertionOutcome>> {
   const distinction = phase("Owner and client bearers dispatched by their resolved kind on a co-located server");
@@ -343,14 +344,14 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
       const facet = localFacet(family);
       const { cast } = family.fixture;
       const spoiled = needed(
-        (family.fixture.ownerQuery?.pageCursor?.narrowerScope ?? family.fixture.ownerQuery?.sessionScope)?.token,
+        (family.fixture.ownerQuery?.pageCursor?.narrowerScope ?? family.fixture.ownerQuery?.sessionScope)?.token ?? family.renewedOwnerToken?.(),
         reason.fixture(
           "owner-query-page-cursor-narrower-scope-token",
           "An owner bearer the suite may spoil for good (its stored kind changed), with its own scope"
         )
       );
       const before = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
-      const listBefore = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      const listBefore = await readLocal(family, facet, ownerUnknown, spoiled, { list: true, query: family.ownerReadScope ?? {} });
       established(
         served(family, before.response, cast.instances.first, cast.titles.sharedFirst) &&
           decodedListReply(listBefore.response) &&
@@ -358,8 +359,12 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         reason.fixture("read-unchanged-owner-rs-serves", "A record read and a list read by an unchanged owner bearer that the RS serves")
       );
       await facet.answer(spoiled, "kind-unknown");
+      established(
+        family.renewedOwnerToken?.() !== spoiled,
+        reason.control("identities.owner.renewedAtStart", "A new owner bearer from the start that followed the change, as the kit says each start issues")
+      );
       const after = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
-      const listAfter = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      const listAfter = await readLocal(family, facet, ownerUnknown, spoiled, { list: true, query: family.ownerReadScope ?? {} });
       decide(
         ownerUnknown,
         after,

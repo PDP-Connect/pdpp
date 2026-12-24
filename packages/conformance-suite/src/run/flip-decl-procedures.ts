@@ -16,6 +16,7 @@ import { rfc8414Document, rfc8414MetadataUrl } from "../harness/evidence-routes.
 import type { ResourceGrant, ResourceStreamSelection } from "../harness/families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../harness/kit/route-template.ts";
+import { declarationPointerProbeFromKit } from "../harness/families/declaration-pointer.ts";
 import { DEFAULT_NAMES, resourceData } from "../harness/standins/resources-data.ts";
 import type { ProbeProcedure, ProbeWorld } from "./absence-3.ts";
 
@@ -214,5 +215,25 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
     };
   };
 
-  return { secondInstance, selectByView, processingPermission, unheldSource, twoGrants, ownerExpand };
+  // Name a declaration by URL in the requests the kit gives, at an address the run listens on, and report what came.
+  const declarationPointer: ProbeProcedure = async () => {
+    const run = input.kit;
+    const client = run?.parameters.clients?.find((entry) => entry.registration === "preregistered");
+    const probe = run && declarationPointerProbeFromKit(run, () => ({ id: client?.clientId ?? "", redirectUri: run.bases.callback ?? "" }));
+    const heard = await probe?.();
+    if (!heard || heard.requests.length === 0) return undefined;
+    const first = heard.requests[0] as (typeof heard.requests)[number];
+    return {
+      request: { credential: "owner", method: "GET", url: heard.url },
+      answer: answerFor(200, {
+        listener_hears: heard.controlHits > 0,
+        refused: heard.requests.every(({ status }) => status >= 400 && status < 500),
+        fetched: heard.fetches > 0,
+        requests: heard.requests.map(({ carrier, path, status }) => ({ carrier, path, status })),
+        first_path: first.path,
+      }),
+    };
+  };
+
+  return { secondInstance, selectByView, processingPermission, unheldSource, twoGrants, ownerExpand, declarationPointer };
 }

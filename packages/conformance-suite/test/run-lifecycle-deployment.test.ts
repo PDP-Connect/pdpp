@@ -240,7 +240,7 @@ test("a launcher that offers `fault` gives the run's history loss, database copy
 
 test("the run arms a write failure for the grant it names by that grant's place in the ending it sends, and reads the machine's own witness", async () => {
   const { calls, channel: recordedChannel } = recordingChannel();
-  const witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  let witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
   const channel: CaseChannelClient = {
     ...recordedChannel,
     fault: async (name, argument) => {
@@ -271,6 +271,17 @@ test("the run arms a write failure for the grant it names by that grant's place 
   assert.deepEqual(sent, [["g1", "g2", "g3"]]);
   assert.ok(calls.includes("fault child-write-arm 2"), calls.join("; "));
   assert.deepEqual(await fixture.observeChildWriteInterruption(), { grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  // No earlier record counts only when the machine says the store undid the whole action.
+  for (const [together, seen] of [[true, { grantId: "g2", precedingGrantId: null, instanceId: "pid-7" }], [undefined, null]] as const) {
+    witness = JSON.stringify({ grantId: "g2", precedingGrantId: null, instanceId: "pid-7", together });
+    await fixture.failNextChildWrite("g2", "interrupt");
+    await fixture.ownerEnd(["g1", "g2", "g3"], {});
+    assert.deepEqual(await fixture.observeChildWriteInterruption(), seen);
+  }
+  witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7", together: true });
+  await fixture.failNextChildWrite("g2", "interrupt");
+  await fixture.ownerEnd(["g1", "g2", "g3"], {});
+  assert.equal(await fixture.observeChildWriteInterruption(), null, "an answer that contradicts itself witnesses nothing");
   // An armed grant that leads the ending has no earlier grant whose record could be witnessed: the case stops, never guesses.
   await fixture.failNextChildWrite("g1");
   assert.equal(await notRunCode(() => fixture.ownerEnd(["g1", "g2"], {})), "control:lifecycleDeployment.open.failNextChildWrite");

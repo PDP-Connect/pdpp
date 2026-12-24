@@ -11,10 +11,10 @@ import { type PageCommand, runCommands, stageOwnerFinalReview } from "../src/har
 
 test("final-review structure belongs only to one top-level marker on a review-changing task", () => {
   const marker = ["final-review"];
-  for (const task of ["narrow", "set-expiry", "set-language"]) {
+  for (const task of ["approve", "narrow", "set-expiry", "set-language"]) {
     assert.equal(finalReviewMarkerError(task, [["click", "id", "continue"], marker]), undefined);
   }
-  for (const task of ["show", "approve", "deny", "choose-accounts", "sign-in"]) {
+  for (const task of ["show", "deny", "choose-accounts", "sign-in"]) {
     assert.match(finalReviewMarkerError(task, [marker]) ?? "", /owner-choice task/u);
     assert.equal(finalReviewMarkerError(task, [["click", "id", "next"]]), undefined);
   }
@@ -31,6 +31,7 @@ test("the kit schema accepts exactly one argumentless marker on an owner-choice 
   const task = (name: string, commands: readonly unknown[]) => [{ task: name, match: "{as}/review/*", commands }];
   const mark = ["final-review"];
   assert.equal(pages(task("narrow", [["click", "id", "continue"], mark, ["click", "id", "allow"]])), true);
+  assert.equal(pages(task("approve", [["click", "id", "continue"], mark, ["click", "id", "allow"]])), true);
   assert.equal(pages(task("set-language", [mark, mark])), false);
   assert.equal(pages(task("set-expiry", [["final-review", "extra"]])), false);
   assert.equal(pages(task("deny", [mark])), false);
@@ -58,7 +59,7 @@ function fakeReview() {
   const page = {
     url: async () => url,
     cookieHeader: async () => cookies,
-    waitForLoad: async () => undefined,
+    pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => undefined,
     html: async () => "<p>Fixture review</p>",
     onEvent: () => () => undefined,
     send: async () => undefined,

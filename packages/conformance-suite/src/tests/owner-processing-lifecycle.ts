@@ -254,8 +254,10 @@ async function expiryReads(fixture: OwnerHistoryFixture, query: Query, grant: Aw
     successfulRead(positive) && list(body(positive).data).length > 0,
     reason.fixture("record-disclosed-before-expiry", "A disclosed record before grant expiry")
   );
+  // Read before recovery: the recovery's own owner decision may take longer than the grant has left.
+  const ending = answeredEnding(grant);
   const recovery = await recover(fixture, grant);
-  await waitPastEnding(answeredEnding(grant));
+  await waitPastEnding(ending);
   const expired = await query(grant, {}, recovery);
   const negative = await fixture.ownerHistory.read(grant);
   return {
@@ -277,7 +279,7 @@ const expiry = ownerCase("reads-and-processing-end-at-expiry", ["P6-1"], async (
   const { permissions } = await processingInventory(fixture);
   const expiresAt = requestedGrantEndingMs();
   if (permissions.length === 0) {
-    // The grant is issued on the client the target gives a short lifetime (about 20 s): the ending that decides the case
+    // The grant is issued on the client the target gives a short lifetime (under a minute): the ending that decides the case
     // is the one the product answers, and the case waits for it on the real clock.
     const grant = await issue(fixture, { client: REAL_EXPIRY_CLIENT, expiresAt });
     answeredEnding(grant);

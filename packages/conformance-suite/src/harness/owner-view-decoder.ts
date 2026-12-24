@@ -39,7 +39,7 @@ export interface OwnerViewCollection {
 }
 
 export interface OwnerViewDeclaration {
-  /** Exact URL of the owner view, without query string. Origin and path must match the captured request. */
+  /** URL of the owner view, without query string. Origin and path must match the captured request; a `*` path segment matches any one segment. */
   readonly url: string;
   /** Facts about the whole answer, e.g. `complete`, `firstReturnedAt`, `instruction.accepted_at`. */
   readonly top?: Readonly<Record<string, FactPath>>;
@@ -244,5 +244,11 @@ export function declarationFor(
   requestUrl: string | undefined
 ): OwnerViewDeclaration | undefined {
   const actual = requestUrl && withoutQuery(requestUrl);
-  return actual ? declarations?.find(({ url }) => withoutQuery(url) === actual) : undefined;
+  if (!actual) return undefined;
+  // A `*` segment stands for one segment of the address (the grant a route names).
+  const parts = actual.split("/");
+  return declarations?.find(({ url }) => {
+    const wanted = withoutQuery(url)?.split("/");
+    return wanted?.length === parts.length && wanted.every((part, index) => part === parts[index] || (part === "*" && parts[index] !== ""));
+  });
 }

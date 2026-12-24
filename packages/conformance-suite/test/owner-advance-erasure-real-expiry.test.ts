@@ -18,13 +18,16 @@ import "./real-time-case.ts";
 realExpiry.lifetimeMs = 8000;
 realExpiry.marginMs = 600;
 
-async function advance(fault?: OwnerLifecycleFault, shortLifetimes = true) {
+async function advance(fault?: OwnerLifecycleFault, shortLifetimes = true, offered = true) {
   const peer = await startClientFixture();
   try {
     const scenario = OWNER_INSTRUCTION_CASES.find(({ caseId }) => caseId.startsWith("AS-42c/"));
     assert.ok(scenario);
     peer.tokenLifecycle.ownerLifecycleFault(fault);
     const results = await runLegacyFamilyAssertions(scenario, {
+      ...(!offered && {
+        applicability: { absentCapabilities: { "advance-erasure": { source: "The owner can delete now only." } } },
+      }),
       families: {
         tokens: {
           ...peer.tokenLifecycle,
@@ -52,4 +55,11 @@ test("advance erasure is judged at the real ending of short grants, and ending e
   for (const [id, result] of Object.entries(none)) {
     assert.equal(result?.outcome, "not-verified", `${id}: ${JSON.stringify(result)}`);
   }
+});
+
+test("where no deletion can be chosen in advance, only the client's own delete is judged", async () => {
+  const results = await advance(undefined, true, false);
+  assert.equal(results["AS-42c"]?.outcome, "not-applicable", JSON.stringify(results));
+  assert.equal(results["7-1746-2"]?.outcome, "not-applicable", JSON.stringify(results));
+  assert.equal(results["7-1746-4"]?.outcome, "pass", JSON.stringify(results));
 });

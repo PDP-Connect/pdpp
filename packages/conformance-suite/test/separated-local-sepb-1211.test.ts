@@ -30,6 +30,8 @@ async function results(
     readonly fault?: ResourceFault;
     /** Leave out the owner bearer the suite may spoil, as a target that supplies none does. */
     readonly withoutSpoilableOwner?: true;
+    /** The product has one owner bearer: a start after the stored change issues a new one, or (`kept`) does not. */
+    readonly oneOwnerBearer?: "renewed" | "kept";
   } = {}
 ) {
   const probe = SEPARATED_RESOURCE_CASES.find((item) => item.caseId === caseId);
@@ -41,11 +43,17 @@ async function results(
     resources.fault(options.fault);
     const facet = resources.introspection;
     assert.ok(facet);
+    const spoilable = resources.fixture.ownerQuery?.pageCursor?.narrowerScope.token;
+    let changed = false;
     const local = {
       ...resources,
       openSeparatedResources: undefined,
-      introspection: { ...facet, localEquivalent: true as const },
-      ...(options.withoutSpoilableOwner && {
+      introspection: { ...facet, localEquivalent: true as const, answer: (...asked: Parameters<typeof facet.answer>) => {
+        changed ||= asked[0] === spoilable;
+        return facet.answer(...asked);
+      } },
+      ...(options.oneOwnerBearer && { renewedOwnerToken: () => (changed && options.oneOwnerBearer === "renewed" ? "the-next-one" : spoilable) }),
+      ...((options.withoutSpoilableOwner || options.oneOwnerBearer) && {
         fixture: { ...resources.fixture, ownerQuery: { ...resources.fixture.ownerQuery, pageCursor: undefined } },
       }),
     } as unknown as ResourcesFamily;
@@ -101,6 +109,14 @@ test("with no owner bearer to spoil, the owner half of 8.L1958a and RS-4 is not 
     assert.ok(row, id);
     assert.equal(row.outcome, "not-run", JSON.stringify(row));
   }
+});
+
+test("a product with one owner bearer is judged on it only when the next start issues a new one", async () => {
+  const outcome = async (oneOwnerBearer: "renewed" | "kept", fault?: ResourceFault) =>
+    (await results(KINDS, { oneOwnerBearer, ...(fault && { fault }) })).filter((row) => ROW(row, "8.L1958a") || ROW(row, "RS-4")).map((row) => row.outcome);
+  assert.deepEqual(await outcome("renewed"), ["pass", "pass"]);
+  assert.deepEqual(await outcome("renewed", "8.L1958a-owner"), ["fail", "fail"]);
+  assert.deepEqual(await outcome("kept"), ["not-run", "not-run"]);
 });
 
 // RS-24c. The stand-in has no owner route that ends a connection, so a front stands between the case and it: it answers for

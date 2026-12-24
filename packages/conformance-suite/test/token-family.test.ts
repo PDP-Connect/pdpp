@@ -1574,7 +1574,31 @@ test("AS-25 stays unresolved when the unauthenticated delete gets no decided rep
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("AS-44h fails when a grant the owner action reported recorded still reads back as active", async () => {
+for (const [name, shape] of [
+  ["in a result member", (result: unknown) => ({ result })],
+  ["as the answer itself", (result: unknown) => result],
+] as const) {
+  test(`AS-44h fails when a grant the owner action reported recorded, ${name}, still reads back as active`, async () => {
+    const caseId = "AS-44h/token-family-per-grant-results";
+    const results = await runWithFetchRewrite(
+      caseId,
+      async () => undefined,
+      (family) => ({
+        ...family,
+        controls: {
+          ...family.controls,
+          // A test control that reports both grants recorded without ending them, as a product with this defect would.
+          endGrants: async (grantIds) => ({ status: 200, body: shape({ complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) }) }),
+        },
+      }),
+      true
+    );
+    const result = results.find((candidate) => candidate.caseId === caseId);
+    assert.equal(result?.outcome, "fail", JSON.stringify(result ?? results));
+  });
+}
+
+test("AS-44h passes when both rows stand in the answer itself and both grants read back as ended", async () => {
   const caseId = "AS-44h/token-family-per-grant-results";
   const results = await runWithFetchRewrite(
     caseId,
@@ -1583,17 +1607,16 @@ test("AS-44h fails when a grant the owner action reported recorded still reads b
       ...family,
       controls: {
         ...family.controls,
-        // A test control that reports both grants recorded without ending them, as a product with this defect would.
-        endGrants: async (grantIds) => ({
-          status: 200,
-          body: { result: { complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) } },
-        }),
+        endGrants: async (grantIds, disposition) => {
+          for (const id of grantIds) await family.controls?.endGrant?.(id, disposition);
+          return { body: { complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) }, status: 200 };
+        },
       },
     }),
     true
   );
   const result = results.find((candidate) => candidate.caseId === caseId);
-  assert.equal(result?.outcome, "fail", JSON.stringify(result ?? results));
+  assert.equal(result?.outcome, "pass", JSON.stringify(result ?? results));
 });
 
 test("D3-3 counts a recovery reply as positive only when it returns a grant or a permitted lifecycle answer", () => {

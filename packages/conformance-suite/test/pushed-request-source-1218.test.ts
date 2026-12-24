@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { holdSignedClient, type KitRouteName, type KitRun } from "../src/harness/kit/kit-config.ts";
+import { heldConfidentialClient, holdSignedClient, type KitRouteName, type KitRun } from "../src/harness/kit/kit-config.ts";
 import { createSignedClient } from "../src/harness/kit/signed-client.ts";
 import { nextRequestOrder, pushedStartUrl, sourceOfPushedRequest } from "../src/harness/journey/pushed-request.ts";
 import { parametersFor, runFor, standIn } from "./fixtures/kit-stand-in.ts";
@@ -90,4 +90,16 @@ it("a confidential client signs its pushed request, each try anew, and another c
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+it("a second server of the same kit keeps its own signing client", () => {
+  // The second server has its own client address, and a proof made for one server is refused by the other.
+  const parameters = parametersFor();
+  const first: KitRun = { ...runFor("http://127.0.0.1:1"), parameters };
+  const second: KitRun = { ...runFor("http://127.0.0.1:2"), parameters };
+  const client = (clientId: string) => ({ clientId, authenticate: () => ({ headers: {} }), misauthenticate: () => ({ headers: {} }) });
+  holdSignedClient(first, client("https://client.example.invalid/first"));
+  holdSignedClient(second, client("https://client.example.invalid/second"));
+  assert.equal(heldConfidentialClient(first)?.clientId, "https://client.example.invalid/first");
+  assert.equal(heldConfidentialClient(second)?.clientId, "https://client.example.invalid/second");
 });

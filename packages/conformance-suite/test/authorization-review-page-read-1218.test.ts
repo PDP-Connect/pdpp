@@ -26,7 +26,7 @@ const OWNER_TOKEN = "owner-token";
 const EXPIRES = "2026-06-30T00:00:00Z";
 const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
-async function product(refuses = false) {
+async function product(refuses = false, takesNoDecision = false) {
   const decided: Record<string, unknown>[] = [];
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -56,6 +56,7 @@ async function product(refuses = false) {
       if (url.pathname === "/api/decide") {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         decided.push(body);
+        if (takesNoDecision) return send(404, { error: "not_found" });
         return body.digest === "d-1" || body.decision === "deny" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
       }
       return send(404, {});
@@ -119,7 +120,7 @@ function kitRun(origin: string, narrowsOnRoute = false): KitRun {
 }
 
 /** The owner's browser, as the journey presents it: the page held open on `session`, regions read by selector. */
-function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean } = {}) {
+function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean; offersNothing?: "refusal" | "refusal with a way back" | "other page" } = {}) {
   const read: string[] = [];
   const played: string[] = [];
   const url = `${origin}/review/s-1`;
@@ -157,8 +158,15 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
         },
         arrivedBefore: 0,
       }),
+    shownRefusal: () => Promise.resolve(behaviour.offersNothing?.startsWith("refusal") ? { status: 200 } : undefined),
     decideOpenReview: (decision: string, opened: OpenedReview) => {
       played.push(decision);
+      if (behaviour.offersNothing === "refusal with a way back" && decision === "deny") {
+        const back = new URL(opened.callback?.redirectUri ?? "http://127.0.0.1:9/callback");
+        back.searchParams.set("error", "access_denied");
+        return Promise.resolve({ outcome: { kind: "returned", captures: [] }, arrival: back.searchParams, arrivalUrl: back.href });
+      }
+      if (behaviour.offersNothing) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "The page offers nothing matching the declared control." } });
       if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
       const expected = opened.callback;
       assert.ok(expected, "the fixture must know which request the listener is returning");
@@ -243,6 +251,24 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
+  it("reads the purpose a sentence of the page holds, not the sentence around it", async () => {
+    const live = await product();
+    try {
+      const shownFor = async (extra: Readonly<Record<string, CapturedRegion>>) => {
+        const { journey } = journeyOn(live.origin, PAGE, extra);
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.shown?.purposeDescription;
+      };
+      const sentence = { found: true, text: "This app says: “Back up my notes.”" };
+      assert.equal(await shownFor({ purposeDescription: sentence, "purposeDescription.sentence": sentence }), "Back up my notes.");
+      // A page that shows another purpose keeps its own words, so the case that compares them still sees the difference.
+      const other = { found: true, text: "This app says: “Sell my notes.”" };
+      assert.equal(await shownFor({ purposeDescription: other, "purposeDescription.sentence": other }), other.text);
+    } finally {
+      await live.close();
+    }
+  });
+
   it("reads the retention the page states, even when a note runs on from it with no separator", async () => {
     const live = await product();
     try {
@@ -250,6 +276,53 @@ describe("the owner's review read for a product that plays the decision on its p
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
       const review = await family.review?.(`${live.origin}/review/s-1`);
       assert.deepEqual(review?.shown?.retention, { max_duration: "P30D", on_expiry: "delete" });
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("reads a retention in the words the kit declares, and nothing from words it does not declare or a sentence that says more", async () => {
+    const live = await product();
+    try {
+      const retentionWords = { delete: ["erases its data after"], anonymize: ["strips names after"] };
+      const read = async (text: string, extra: object = {}, declared: object = { retentionWords }) => {
+        const { journey } = journeyOn(live.origin, PAGE, { requesterLabel: { found: true, text: "Reader" }, retention: { found: true, text }, ...extra });
+        const run = kitRun(live.origin);
+        Object.assign(run.parameters, { requesterWords: ["this app"], ...declared });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.shown;
+      };
+      const promise = "This app erases its data after 30 days. Nobody checks this.";
+      assert.deepEqual((await read(promise))?.retention, { max_duration: "P30D", on_expiry: "delete" });
+      assert.deepEqual((await read("Reader strips names after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
+      // The client's own name may hold any character; a sentence with no name in front is read too.
+      for (const name of ["Notes.app", "Reader, Inc. (beta)"]) {
+        assert.deepEqual((await read(`${name} erases its data after 30 days.`, { requesterLabel: { found: true, text: name } }))?.retention, { max_duration: "P30D", on_expiry: "delete" }, name);
+      }
+      for (const text of ["Erases its data after 30 days", "Reader erases its data after 30 days.Nobody checks this."]) {
+        assert.deepEqual((await read(text))?.retention, { max_duration: "P30D", on_expiry: "delete" }, text);
+      }
+      for (const text of ["When you close your account, Reader erases its data after 30 days.", "Unless you keep your account, this app erases its data after 30 days.", "Reader keeps everything; a test copy erases its data after 30 days.", "It is not true that Reader erases its data after 30 days.", "Nobody at Reader erases its data after 30 days.", "Another app erases its data after 30 days."]) {
+        assert.equal((await read(text))?.retention, undefined, text);
+      }
+      for (const text of ["Reader never erases its data after 30 days.", "Reader does not say. Others erases its data after 30 days.", "Reader erases its data after 30 days without a request."]) {
+        assert.equal((await read(text))?.retention, undefined, text);
+      }
+      // "Or sooner" leaves the longest time as it is: that time is read, also when it is not the requested one.
+      for (const [text, days] of [["Reader erases its data after 30 days, or sooner if you ask.", "P30D"], ["Reader erases its data after 90 days or earlier.", "P90D"]] as const) {
+        assert.deepEqual((await read(text))?.retention, { max_duration: days, on_expiry: "delete" }, text);
+      }
+      for (const text of ["Reader erases its data after 30 days, or later if it must.", "Reader erases its data after 30 days, or sooner or later.", "Reader erases its data after 30 days, or sooner if you ask, unless it needs it.", "Reader erases its data after 30 days, or sooner if you ask or later if it must.", "Reader erases its data after 30 days, or sooner if you ask but otherwise never.", "Reader erases its data after 30 days, or sooner if you ask (backups are kept forever).", "Reader erases its data after 30 days, or sooner if you use Notes.app, otherwise never.", "Reader erases its data after 30 days.5 or more.", "Reader never erases its data after 30 days, or sooner."]) {
+        assert.equal((await read(text))?.retention, undefined, text);
+      }
+      assert.equal((await read(promise, {}, {}))?.retention, undefined, "words no kit declares");
+      const both = { retentionWords: { delete: ["ends it after"], anonymize: ["ends it after"] } };
+      assert.equal((await read("Reader ends it after 30 days.", {}, both))?.retention, undefined, "words for both outcomes");
+      assert.equal((await read("Reader keeps it for 30 days.", {}, { retentionWords: { delete: [" "] } }))?.retention, undefined, "blank words");
+      assert.deepEqual((await read("Deleted after 30 days", {}, {}))?.retention, { max_duration: "P30D", on_expiry: "delete" });
+      // The client identifier is what the page draws, never the one the route answers with.
+      assert.equal((await read(promise, { clientId: { found: true, text: " shown-client " } }))?.clientId, "shown-client");
+      assert.equal((await read(promise, { clientId: { found: false } }))?.clientId, undefined);
     } finally {
       await live.close();
     }
@@ -281,6 +354,15 @@ describe("the owner's review read for a product that plays the decision on its p
       (stated.parameters.routes as { reviewRead: { returns: Record<string, string> } }).reviewRead.returns.expiresAt = "$.review.expires_at";
       const withRoute = await authorizationFamilyFromKit({ journey: drawn.journey, metadataUrl: `${live.origin}/m`, run: stated }).review?.(`${live.origin}/review/s-1`);
       assert.equal(withRoute?.shown?.expiresAt, EXPIRES);
+      // Words the kit names as "no end date" state that there is none; a dated end is not read as one.
+      const worded = kitRun(live.origin);
+      Object.assign(worded.parameters, { noExpiryWords: ["With no end date", " "] });
+      const expiryOf = async (text: string) => {
+        const { journey } = journeyOn(live.origin, PAGE, { expiresAt: { found: true, text } });
+        return (await authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: worded }).review?.(`${live.origin}/review/s-1`))?.shown?.expiresAt;
+      };
+      assert.equal(await expiryOf("With no end date."), null);
+      assert.equal(await expiryOf("Until 30 Jun 2026."), undefined);
     } finally {
       await live.close();
     }
@@ -294,6 +376,42 @@ describe("the owner's review read for a product that plays the decision on its p
       const review = await family.review?.(`${live.origin}/review/s-1`);
       assert.equal(review?.shown, null);
       assert.equal(review?.artifact?.streams[0]?.name, "notes");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("asks the product's decision route when its page shows a refusal in place of the decision", async () => {
+    const live = await product();
+    try {
+      const finish = async (offersNothing: "refusal" | "other page") => {
+        const { journey } = journeyOn(live.origin, PAGE, {}, { offersNothing });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        return (await family.review?.(`${live.origin}/review/s-1`))?.finish("approve", "d-1");
+      };
+      await finish("refusal");
+      assert.deepEqual(live.decided.map(({ decision, session, digest }) => ({ decision, session, digest })), [{ decision: "approve", session: "s-1", digest: "d-1" }]);
+      await assert.rejects(finish("other page"), /did not take the owner's decision/u);
+      assert.equal(live.decided.length, 1, "a page that states no refusal is not decided elsewhere");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("takes the page's own way back to the client when page and route both refuse the approval", async () => {
+    const live = await product(false, true);
+    try {
+      const finish = async (offersNothing: "refusal" | "refusal with a way back") => {
+        const { journey, played } = journeyOn(live.origin, PAGE, {}, { offersNothing });
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        const answer = await (await family.review?.(`${live.origin}/review/s-1`))?.finish("approve", "d-1");
+        return { played, answer };
+      };
+      const back = await finish("refusal with a way back");
+      assert.deepEqual(back.played, ["approve", "deny"]);
+      assert.equal(new URL(back.answer?.headers.get("location") ?? "").searchParams.get("error"), "access_denied");
+      const stays = await finish("refusal");
+      assert.equal(stays.answer?.status, 404, "without a way back the route's refusal is the answer");
     } finally {
       await live.close();
     }
@@ -459,6 +577,7 @@ describe("the owner's credential for the source the client's request named", () 
 describe("a display task's regions", () => {
   const fakePage = (evaluated: string[]) =>
     ({
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => {
         evaluated.push(script);
@@ -479,6 +598,7 @@ describe("a display task's regions", () => {
   it("looks only briefly for a region once an earlier region of the task was read", async () => {
     const asked: string[] = [];
     const page = {
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => {
         asked.push(script);
@@ -502,6 +622,7 @@ describe("a display task's regions", () => {
 
   it("looks only briefly for the first region after the task's own wait found the page (a 20 s grant must not spend its life looking)", async () => {
     const page = {
+      pressing: () => undefined,
       url: () => Promise.resolve("http://127.0.0.1:1/review"),
       evaluate: (script: string) => Promise.resolve(script.includes("review") ? true : { found: false }),
     } as unknown as BrowserPage;

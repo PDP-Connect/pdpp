@@ -13,7 +13,7 @@ import type { OpenedReview } from "../journey/authorization-journey.ts";
 import type { PageChoicePlan } from "./owner-page-choice.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
-import { type AccessModeWords, baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { type AccessModeWords, baseValues, type KitRun, type RetentionWords, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
@@ -36,6 +36,15 @@ export function requesterLinkObservations(regions: Readonly<Record<string, Captu
   };
 }
 
+/** True when the words start with one of the declared starts. A blank start declares nothing: every text starts with it. */
+function startsWithWords(words: string, declared: readonly string[] = []): boolean {
+  const said = words.trim().toLowerCase();
+  return declared.some((entry) => {
+    const start = entry.trim().toLowerCase();
+    return start !== "" && said.startsWith(start);
+  });
+}
+
 /**
  * The access mode a page's wording states. The suite knows "Ongoing access" and "One-time access"; a page with other words
  * gives the ones it uses, and how each mode's wording starts, in the kit's `accessModeWords`.
@@ -44,10 +53,15 @@ function accessModeOf(words: string | undefined, declared?: AccessModeWords): "c
   const access = words?.trim().toLowerCase();
   if (access === "continuous" || /^ongoing access\b/u.test(access ?? "")) return "continuous";
   if (access === "single_use" || /^one-time access\b/u.test(access ?? "")) return "single_use";
-  const starts = (mode: keyof AccessModeWords): boolean => access !== undefined && (declared?.[mode] ?? []).some((start) => access.startsWith(start.trim().toLowerCase()));
+  const starts = (mode: keyof AccessModeWords): boolean => access !== undefined && startsWithWords(access, declared?.[mode]);
   // Words that fit both modes state neither.
   if (starts("continuous") !== starts("single_use")) return starts("continuous") ? "continuous" : "single_use";
   return undefined;
+}
+
+/** True when the page's words for the end of access start with words the kit's `noExpiryWords` gives for "no end date". */
+export function saysNoExpiry(words: string, declared: readonly string[] = []): boolean {
+  return startsWithWords(words, declared);
 }
 
 export function displayedAccessModeOf(
@@ -59,14 +73,46 @@ export function displayedAccessModeOf(
   return mode === undefined ? undefined : { mode, language: region.lang ?? region.pageLang ?? null };
 }
 
-function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
+const DURATION = String.raw`(P\d+[YMD]|\d+ (?:days?|months?|years?))`;
+
+/**
+ * What may follow the duration: the end of the text or sentence, or "or sooner" / "or earlier", alone or with "if you ask",
+ * which leaves the longest time as it is. The list is closed: other words after it could lengthen or cancel the limit.
+ */
+const LIMIT_ENDS = String.raw`(?:,? or (?:sooner|earlier)(?:,? if you ask)?)?(?=\.(?!\d)|$)`;
+
+const literally = (words: string): string => words.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+
+/**
+ * The duration the first sentence gives right after one of the declared words. Only a name for the client may stand in
+ * front of them: any other words could set a condition ("When you close your account, …") or deny the limit.
+ */
+function durationAfter(words: string, declared: readonly string[] = [], names: readonly string[] = []): string | undefined {
+  const either = (list: readonly string[]): string => list.map(literally).filter(Boolean).join("|");
+  const phrases = either(declared);
+  if (phrases === "") return undefined;
+  const named = either(names);
+  const subject = named === "" ? "" : `(?:(?:${named}) )?`;
+  return new RegExp(`^${subject}(?:${phrases}) ${DURATION}${LIMIT_ENDS}`, "iu").exec(words.trim())?.[1];
+}
+
+/**
+ * The retention limit a page's wording states. The suite knows "Deleted after" and "Anonymized after"; a page with other
+ * words gives the ones that stand before the duration in the kit's `retentionWords`. `names` are the page's names for the client.
+ */
+function retentionOf(words: string | undefined, declared?: RetentionWords, names?: readonly string[]): SelectionReviewTerms["retention"] {
   // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
-  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "");
-  if (!match?.[1] || !match[2]) return undefined;
-  const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
+  const match = new RegExp(`^(Deleted|Anonymized) after ${DURATION}`, "iu").exec(words ?? "");
+  const deleted = durationAfter(words ?? "", declared?.delete, names);
+  const anonymized = durationAfter(words ?? "", declared?.anonymize, names);
+  // Words that fit both outcomes state neither.
+  const said = match?.[2] ?? (deleted !== undefined && anonymized !== undefined ? undefined : (deleted ?? anonymized));
+  if (said === undefined) return undefined;
+  const amount = /^(\d+) ([dmy])/iu.exec(said);
+  const deletes = match ? match[1]?.toLowerCase() === "deleted" : deleted !== undefined;
   return {
-    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : match[2].toUpperCase(),
-    on_expiry: match[1].toLowerCase() === "deleted" ? "delete" : "anonymize",
+    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : said.toUpperCase(),
+    on_expiry: deletes ? "delete" : "anonymize",
   };
 }
 
@@ -160,6 +206,25 @@ export async function stageOwnerChoice(
 }
 
 /**
+ * Go on from the page a request opened to the product's final review, when the owner changes nothing and the kit marks that
+ * page in its `approve` task. `undefined`: no such page is marked, or the request did not lead to one; the first page is
+ * then the review the owner was shown. A refusal in place of the final review is returned, as the product's answer.
+ */
+export async function stagePlainReview(
+  run: KitRun,
+  owner: Pick<PushedOwner, "pageAddresses" | "reviewStillOpen" | "stageFinalReview" | "shownRefusal">,
+  opened: OpenedReview
+): Promise<{ readonly opened: OpenedReview; readonly finalChoice: FinalChoice } | undefined> {
+  const marked = run.parameters.pages?.some(({ task, commands }) => task === "approve" && containsFinalReviewMarker(commands));
+  if (!marked || opened.outcome.kind !== "awaiting-decision" || (await owner.shownRefusal()) !== undefined) return undefined;
+  // The owner has one tab: when another request's page is on it already, this request is decided from its first page.
+  if ((await owner.reviewStillOpen?.(opened)) === false) return undefined;
+  const staged = await stageOwnerChoice(run, owner, opened, { decision: "approve", choice: { lists: {}, values: {} } }, {});
+  const reached = staged !== undefined && (staged.opened.outcome.kind !== "stuck" || (await owner.shownRefusal()) !== undefined);
+  return reached ? staged : undefined;
+}
+
+/**
  * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it.
  */
@@ -226,6 +291,8 @@ export async function readOpenReview(
     read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
       ? { status: 400, body: plainObject(read.reply.json) }
       : undefined;
+  // The same route refusing the choice the owner made: the review of that choice does not exist, and its answer says why.
+  const refusedChoice = finalChoice !== undefined && read !== undefined && refusesChoice(read) ? read.reply : undefined;
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
     for (const command of onePage.commands) {
@@ -240,8 +307,10 @@ export async function readOpenReview(
     }
   }
   const purposeCode = get("purposeCode");
-  const said = (key: "purposeDescription" | "requesterLabel"): string | undefined => get(key) ?? saidIn(get(`${key}.sentence`), returned[key]);
-  const purpose = said("purposeDescription");
+  const inSentence = (key: "purposeDescription" | "requesterLabel"): string | undefined => saidIn(get(`${key}.sentence`), returned[key]);
+  // A page can put the whole sentence ("This app says: …") in the region a kit names for the purpose: the exact value the
+  // sentence holds is the purpose, and the region's own text counts only when no sentence holds it.
+  const purpose = inSentence("purposeDescription") ?? get("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
   const accessMode = accessModeOf(get("accessMode"), run.parameters.accessModeWords);
   const displayedAccessMode = displayedAccessModeOf(regions?.accessMode, run.parameters.accessModeWords);
@@ -251,8 +320,10 @@ export async function readOpenReview(
   const expiry = get("expiresAt");
   const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
   // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
+  // So are words the kit names as "no end date", on the region itself.
+  const noExpiry = expiry !== undefined && saysNoExpiry(expiry, run.parameters.noExpiryWords);
   const expiresAt =
-    regions?.expiresAt?.found === false && settled
+    noExpiry || (regions?.expiresAt?.found === false && settled)
       ? null
       : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
         ? expiry
@@ -261,8 +332,8 @@ export async function readOpenReview(
           expiry && typeof artifact?.expiresAt === "string"
           ? artifact.expiresAt
           : undefined;
-  const retention = retentionOf(get("retention"));
-  const requesterLabel = said("requesterLabel");
+  const requesterLabel = get("requesterLabel") ?? inSentence("requesterLabel");
+  const retention = retentionOf(get("retention"), run.parameters.retentionWords, [requesterLabel ?? "", ...(run.parameters.requesterWords ?? [])]);
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
   // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
   // badge shows none (null); a page that was not read leaves it unread.
@@ -277,7 +348,8 @@ export async function readOpenReview(
     // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no
     // bound as a value. When the kit's page task read that wording, the route's `time_constraint` is the bound it states:
     // the signed adapter read the window the same way. A review whose page showed no time wording takes no bound.
-    const window = timeExplanation ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
+    // A page of several streams words each window beside its stream: the kit then names `stream.{stream}.time`.
+    const window = timeExplanation ?? get(`stream.${name}.time`) ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
     return {
       ...(window && { time_constraint: window }),
       name, fields, instance_ids: instanceIds,
@@ -321,6 +393,7 @@ export async function readOpenReview(
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
   const linkOf = (key: string) => shownRegion(key)?.href;
   const requesterLinks = requesterLinkObservations(regions);
+  const clientIdShown = shownRegion("clientId")?.text?.trim() || (requesterLabel !== undefined && requesterLabel === artifact?.clientId ? requesterLabel : undefined);
   // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
   const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId
     ? {
@@ -345,8 +418,8 @@ export async function readOpenReview(
     ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
-    // A requester with no display name is drawn by its client identifier: the page then shows the identifier itself.
-    ...(requesterLabel && artifact?.clientId === requesterLabel && { clientId: requesterLabel }),
+    // The identifier where the page draws it, or the name's place when a requester with no display name is drawn by it.
+    ...(clientIdShown !== undefined && { clientId: clientIdShown }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
@@ -400,8 +473,13 @@ export async function readOpenReview(
     declarationVersion: text(returned.declarationVersion),
     sourceKind: text(returned.sourceKind),
     ...(refusal !== undefined && { refusal }),
+    ...(refusedChoice !== undefined && { refusedChoice }),
   };
 }
+
+/** A client-error answer that takes no decision and names no OAuth error of its own; a 409 says the review moved on. */
+export const refusesChoice = ({ reply }: RouteReply): boolean =>
+  reply.status >= 400 && reply.status < 500 && reply.status !== 409 && text(plainObject(reply.json).error) === undefined;
 
 /** An issued grant ID is read only from a successful Core token response. */
 export function grantOfToken(status: number, body: unknown): Record<string, unknown> | undefined {
@@ -412,8 +490,12 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
   return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
 }
 
-/** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
-export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
+/**
+ * True when the owner's page offered no way to decide: every task ran and the page stayed. An approval the page did take and
+ * that brought the client nothing is not one: only a refusal the page shows says the product did not take it.
+ */
+export const pageTookNoDecision = (outcome: OwnerOutcome): boolean =>
+  outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
 /** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
 export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }, ownerTermRefusal?: string) => {

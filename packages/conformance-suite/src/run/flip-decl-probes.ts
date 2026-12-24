@@ -16,14 +16,29 @@
 //   live-passthrough          a read of a source the product holds nothing of serves nothing
 //   multi-grant-credentials   two grants for one client are two credentials
 //   expansions                an owner read with a declared `expand` carries no expanded record
-// `declaration-retrieval` is not written: it needs the suite's `declaration-host` peer and a product route that takes a
-// declaration pointer, and the suite has neither.
+// `declaration-retrieval` is sent only when the kit names the requests that could carry a declaration pointer
+// (`declarationPointerProbe`); without them it stays unsent.
 
 import type { ProbeSpec } from "./absence-3.ts";
 
 const base = { target: "rs", needs: "procedure" } as const;
 
 export const PROCEDURE_PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = {
+  "declaration-retrieval": [
+    {
+      ...base,
+      target: "as",
+      credential: "owner",
+      label: "a declaration named by URL is refused and never fetched",
+      procedure: "declarationPointer",
+      path: "the requests the kit names, each carrying an address the run listens on",
+      checks: [
+        { role: "control", kind: "member-equals", path: "listener_hears", value: true, why: "the listener heard the run's own connection" },
+        { role: "absence", kind: "member-equals", path: "fetched", value: false, why: "nothing from the product connected" },
+        { role: "absence", kind: "member-equals", path: "refused", value: true, why: "every request naming the address was refused" },
+      ],
+    },
+  ],
   "separated-topology": [
     {
       ...base,

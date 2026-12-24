@@ -7,8 +7,10 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
 import { type CaseChannelClient, caseChannelClient } from "../src/harness/case-channel-client.ts";
+import { CaseStop } from "../src/harness/stop.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 import type { Executor, ExecContext, InstanceView } from "../src/run/executor.ts";
+import { LoopbackGrants } from "./fixtures/loopback-grant.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -67,6 +69,23 @@ test("a case crashes, restarts, stops, copies and restores state, moves the cloc
   assert.match(String(seen.secondAs), /^http:\/\/127\.0\.0\.1:\d+$/u);
   assert.match(String(seen.wrongToken), /run token as a bearer credential/u);
   assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("a run chooses its ports below the range a system gives to other connections", async () => {
+  const chosen: number[] = [];
+  const grants = new LoopbackGrants();
+  try {
+    const result = await runCaptured(withClock(), throughChannel(async () => undefined), {
+      portChosen: (port) => {
+        chosen.push(port);
+        grants.allow(port);
+      },
+    });
+    assert.equal(result.exit, 0, result.stderr);
+  } finally {
+    grants.revoke();
+  }
+  assert.ok(chosen.length > 0 && chosen.every((port) => port >= 20_000 && port < 32_768), chosen.join(", "));
 });
 
 test("a crash of the serving process kills only what serves the health address, found beforehand or not", async () => {
@@ -332,7 +351,7 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
     const asked = async (health: string, offered: boolean, name: string, argument?: string) => {
       const channel = await openCaseChannel(context(health, offered), dir.path);
       try {
-        return await caseChannelClient(channel.address, "t").fault(name, argument).then((out) => out, (error: Error) => error.message);
+        return await caseChannelClient(channel.address, "t").fault(name, argument).then((out) => out, (error: Error) => (error instanceof CaseStop ? error.outcome.reason.code : error.message));
       } finally {
         await channel.close();
       }
@@ -342,7 +361,7 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
     assert.match(await asked(downUrl, true, "child-write-arm", "g"), /does not answer/u);
     assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
     assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
-    assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
+    assert.equal(await asked(downUrl, false, "database-copy", "x"), "control:launcher.fault.database-copy", "a fault the kit does not offer is a missing control, not an error");
     // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
     assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
     assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");

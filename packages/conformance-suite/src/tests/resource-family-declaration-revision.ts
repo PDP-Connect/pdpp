@@ -138,7 +138,6 @@ export const DECLARATION_REVISION_CASE = {
           typeof oldTerms.source === "string" &&
           oldTerms.source === currentTerms.source &&
           oldTerms.version !== currentTerms.version &&
-          currentTerms.version === REVISION.version &&
           oldTerms.time === "created_at" &&
           currentTerms.time === REVISION.field &&
           current.grantId !== old.grantId,

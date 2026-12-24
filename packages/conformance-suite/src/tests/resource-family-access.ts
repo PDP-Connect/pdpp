@@ -268,6 +268,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     "The granted client could not read the fixture record after the client DELETE.",
     "A granted read between the client and owner DELETE probes"
   );
+  await family.beforeOwnerDelete?.();
   const deleted = await seen.get(family, deletePath, { token: ownerToken, method: "DELETE", query: ownerSelector });
   // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
   seen.expectResponse(
@@ -1676,7 +1677,8 @@ const CLIENT_METADATA_GRANT_FACTS = ["instance_ids", "time_constraint", "resourc
  * field the grant withholds.
  */
 const CLIENT_METADATA_ENVELOPE_MEMBERS = ["links", "meta"] as const;
-const CLIENT_METADATA_MEMBERS = new Set([
+/** Every member a client-token stream metadata document may carry; those Core forbids are listed to be judged by name. */
+export const CLIENT_METADATA_MEMBERS: ReadonlySet<string> = new Set([
   "object",
   "name",
   "schema",
@@ -1689,7 +1691,7 @@ const CLIENT_METADATA_MEMBERS = new Set([
 ]);
 
 /** Current capability placeholders may be empty; a value that advertises capability is not grant metadata. */
-function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
+export function hasNoCurrentMetadataCapabilities(body: Readonly<Record<string, unknown>>): boolean {
   const emptyObject = (value: unknown) =>
     value === undefined ||
     (value !== null && typeof value === "object" && !Array.isArray(value) && !keys(value).length);
@@ -2357,7 +2359,7 @@ async function observeProfileTokenKinds(
     seen.unresolved("An independently provisioned inventory of profile token kinds for this resource");
     return;
   }
-  const implemented = new Set<unknown>(probes.map(({ kind }) => kind));
+  const implemented = new Set<unknown>(probes.filter(({ otherResource }) => !otherResource).map(({ kind }) => kind));
   const advertised = listed.filter((kind) => kind !== "client" && kind !== "owner");
   seen.expect(
     advertised.every((kind) => implemented.has(kind)),
@@ -2365,10 +2367,25 @@ async function observeProfileTokenKinds(
     "The metadata advertised a token kind not defined by any implemented profile.",
     [metadata]
   );
-  for (const { kind, path, token } of probes) {
+  for (const { kind, otherResource, path, token: bearer } of probes) {
     // biome-ignore lint/performance/noAwaitInLoops: the two receipts are for this profile and use the same test resource.
+    const token = typeof bearer === "string" ? bearer : await bearer();
+    if (token === undefined) {
+      seen.unresolved(`A credential of the profile token kind ${kind}, obtained from this deployment`);
+      continue;
+    }
     const denied = await seen.get(family, path);
     const served = await seen.get(family, path, { token });
+    if (otherResource && isAuthorizationRefusal(denied) && served.status === 403) {
+      // 403 and not 401: the server knew the credential, and this resource does not take its kind.
+      seen.expect(
+        !advertised.includes(kind),
+        "The resource refused a valid credential of another resource's token kind and did not advertise that kind.",
+        "The metadata advertised a token kind this resource refuses.",
+        [metadata, denied, served]
+      );
+      continue;
+    }
     if (!isAuthorizationRefusal(denied) || served.status < 200 || served.status >= 300) {
       seen.unresolved("An observed successful read with a profile token on its protected endpoint");
       continue;

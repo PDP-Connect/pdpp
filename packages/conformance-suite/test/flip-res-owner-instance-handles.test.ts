@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
-import { ownerInstanceControl } from "../src/harness/families/flip-res-owner-instance.ts";
+import { ownerDeleteUndo, ownerInstanceControl } from "../src/harness/families/flip-res-owner-instance.ts";
 import { selectionRegistrationHandle } from "../src/harness/families/authorization-kit-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 
@@ -104,6 +104,35 @@ async function checkRoutes(aliases: boolean, minted = false) {
   }
 }
 
+it("deletes through the route the kit names for it, and puts the connection back from the whole store", async () => {
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.url ?? "");
+    res.writeHead(204).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const rs = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const route = (path: string) => ({ method: "POST" as const, as: "none" as const, url: `{rs}/${path}/{instance}` });
+    const run: KitRun = {
+      bases: { as: rs, rs }, secrets: {}, multiInstance: true,
+      parameters: { routes: { instanceDisconnect: route("disconnect"), instanceDelete: route("delete"), instanceRegister: route("register"), ingest: route("ingest") } },
+    };
+    const store = { capture: async () => { calls.push("capture"); return "copy-1"; }, restore: async (copy: string) => void calls.push(`restore ${copy}`) };
+    const options = { run, originals: new Map(), sourceId: SOURCE, sourceAlias: SOURCE, storedInstances: STORED };
+    assert.equal(ownerInstanceControl(options), undefined, "a deletion the suite cannot undo is not offered");
+    const control = ownerInstanceControl({ ...options, wholeStore: () => store as never });
+    assert.ok(control);
+    assert.equal(control.removalDeletes, true);
+    await control.disconnectOwnerInstance(STORED[1]);
+    await control.restore();
+    assert.deepEqual(calls, ["capture", `/delete/${STORED[1]}`, "restore copy-1"]);
+    assert.equal(control.owed(), undefined);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 it("sends the first and second write aliases to disconnect, register and ingest but keeps their served IDs", async () => {
   await checkRoutes(true);
 });
@@ -114,4 +143,33 @@ it("continues sending the served handle to all owner-instance routes without ali
 
 it("maps alternate registration through the minted-owner path without remapping the mint", async () => {
   await checkRoutes(true, true);
+});
+
+it("puts the store back after an owner delete, and still owes it when the restore failed", async () => {
+  const calls: string[] = [];
+  let broken = true;
+  const undo = ownerDeleteUndo(() => ({
+    capture: () => Promise.resolve(calls.push("capture")).then(() => "copy-1"),
+    restore: (copy) => {
+      calls.push(`restore ${copy}`);
+      return broken ? Promise.reject(new Error("the server did not start")) : Promise.resolve();
+    },
+  }));
+  assert.equal(undo.owed(), undefined, "nothing is owed before a delete");
+  await undo.beforeOwnerDelete();
+  await undo.beforeOwnerDelete();
+  assert.deepEqual(calls, ["capture"], "the copy is taken before the first delete, not after it");
+  await assert.rejects(async () => undo.owed()?.());
+  assert.ok(undo.owed(), "a restore that failed is still owed");
+  broken = false;
+  await undo.owed()?.();
+  assert.equal(undo.owed(), undefined);
+  await undo.restore();
+  assert.deepEqual(calls, ["capture", "restore copy-1", "restore copy-1"]);
+});
+
+it("owes nothing after an owner delete when the run offers no whole-store backup", async () => {
+  const undo = ownerDeleteUndo(() => undefined);
+  await undo.beforeOwnerDelete();
+  assert.equal(undo.owed(), undefined);
 });

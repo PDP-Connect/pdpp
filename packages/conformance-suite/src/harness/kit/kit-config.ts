@@ -24,7 +24,7 @@ import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate 
 
 /** Adapter contract /3 section 1.6, with round 5's consent and contract document addresses: the only address names. */
 /** `streamRecords`: one stream's records served to a bearer, with {stream}. `reviewEntry`: the owner's review of one pending request in the api-approval flow, with {sessionId} (journey/api-approval-entry.ts). */
-export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "signIn", "consentEntry", "contractDocument", "reviewEntry", "streamRecords", "ownerDecision"] as const;
+export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "healthBuildHeader", "signIn", "consentEntry", "contractDocument", "reviewEntry", "streamRecords", "ownerDecision"] as const;
 export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
 /** The base addresses. On a throwaway instance each is a suite-allocated listener; on a hosted one a fixed https origin. */
 const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);
@@ -88,15 +88,18 @@ export const KIT_ROUTE_NAMES = [
   "authorizeRequest",
   "pushedRequest",
   "reviewRead",
+  "deviceAuthorization",
   "reviewDecision",
   "recoveryRequest",
   "recoveryReview",
   "recoveryApprove",
   "tokenExchange",
   "instanceRegister",
+  "instanceCreate",
   "ownerTokenMint",
   "viewChange",
   "instanceDisconnect",
+  "instanceDelete",
 ] as const;
 export type KitRouteName = (typeof KIT_ROUTE_NAMES)[number];
 
@@ -106,12 +109,14 @@ export type KitActorName = (typeof KIT_ACTOR_NAMES)[number];
 /** The actors whose credential the suite may mint through `ownerTokenMint` and probe before use (rule K-e). */
 const MINTABLE_ACTORS: ReadonlySet<string> = new Set(["ownerNarrow", "ownerForeign"]);
 
-export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "provider-native-source";
+export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction" | "advance-erasure" | "provider-native-source" | "partial-update" | "browser-cross-origin" | "byte-ranges" | "lifecycle-query-limit";
 
 export interface KitIdentity {
   /** A `${NAME}` reference to a bearer the suite sends, or `"mint"` for an owner-scope actor the suite mints. */
   readonly credential?: string;
   readonly login?: string;
+  /** `owner` only: the product's bring-up issues a new bearer on every start, so the suite may spoil the one it holds. */
+  readonly renewedAtStart?: boolean;
   /** How the suite sends the credential or session later (/3 section 4.2). */
   readonly presentation?: { readonly kind: "bearer" | "cookie" | "header"; readonly name?: string };
   /** A `${NAME}` reference to the secret a `sign-in` page task or the `signIn` route sends. */
@@ -151,12 +156,18 @@ export interface KitIdentityClient {
  * refuses again, before anything is sent, every name outside the contract's closed lists.
  */
 /** A connection handle, or the handles of the two connections the suite writes for a source of a multi-instance product. */
-export type ConnectionAlias = string | { readonly first: string; readonly second: string };
+export type ConnectionAlias = string | { readonly first: string; readonly second: string; /** The connection of `identities.secondOwner` for this source. */ readonly secondOwner?: string };
 
 /** For each access mode, how the wording of a page that states it can start (the kit's `accessModeWords`). */
 export interface AccessModeWords {
   readonly continuous?: readonly string[];
   readonly single_use?: readonly string[];
+}
+
+/** For each outcome, the words that stand right before the duration on a page that states a retention limit (the kit's `retentionWords`). */
+export interface RetentionWords {
+  readonly delete?: readonly string[];
+  readonly anonymize?: readonly string[];
 }
 
 export interface KitParameters {
@@ -187,6 +198,8 @@ export interface KitParameters {
    */
   readonly identityClients?: readonly KitIdentityClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
+  /** What the run's server is: `throwaway` when the launcher starts it for the run and deletes it afterwards. */
+  readonly instance?: { readonly kind?: string };
   /** `"single"`: the product serves exactly one owner per server, so a second owner is a second server the launcher starts. */
   readonly ownerSubjects?: "single";
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
@@ -218,13 +231,19 @@ export interface KitParameters {
     readonly outcome: string;
   };
   /**
+   * The profile token kind of the credential one request with several approved details gives (Core 1333), and a protected
+   * read, relative to the query base, that this credential may make. The kit's complete list of non-Core token kinds.
+   * `otherResource`: another protected resource accepts the kind; this one refuses it on `path`.
+   */
+  readonly companionToken?: { readonly kind: string; readonly otherResource?: true; readonly path: string };
+  /**
    * The deployment's owner-ending interfaces (Core 1576): each interface the owner ends a grant through, the ones the kit's
    * routes drive (`use`), those the product serves elsewhere that no owner chooses on (`separate`), and what pins the list to
    * the product's code (`evidence`, the unit test that fails when a route that ends grants is in neither list).
    */
   readonly ownerEndings?: {
     readonly evidence: { readonly test: string; readonly name: string };
-    readonly interfaces: readonly { readonly id: string; readonly kind: "interactive" | "programmatic"; readonly route: string; readonly source: string; readonly component?: string; readonly use: "builtin-programmatic" | "builtin-interactive" | "revoke" | "decommission" | "account" }[];
+    readonly interfaces: readonly { readonly id: string; readonly kind: "interactive" | "programmatic"; readonly route: string; readonly source: string; readonly component?: string; readonly use: "builtin-programmatic" | "builtin-interactive" | "revoke" | "decommission" | "account" | "not-driven" }[];
     readonly separate: readonly { readonly route: string; readonly source: string; readonly why: string }[];
   };
   /**
@@ -252,6 +271,12 @@ export interface KitParameters {
   readonly requesterWords?: readonly string[];
   /** How the owner pages' wording for each access mode starts, when it is not "Ongoing access" or "One-time access". */
   readonly accessModeWords?: AccessModeWords;
+  /** The words with which the owner's deletion confirmation says that the client has duties, when it does not say "must stop using" or "must delete". */
+  readonly clientDutyWords?: readonly string[];
+  /** For each outcome, the words that stand before the duration in the owner pages' `retention` region. */
+  readonly retentionWords?: RetentionWords;
+  /** How the wording of the owner pages' `expiresAt` region starts when the access has no end date. */
+  readonly noExpiryWords?: readonly string[];
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
   /**
@@ -288,6 +313,8 @@ export interface KitParameters {
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
+  /** The product's own statement that it keeps one store and runs no replica; see `adapter-parameters-3` `singleStoreNoReplica`. */
+  readonly singleStoreNoReplica?: { readonly source: string };
   /**
    * The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the entry points the
    * deployment supports and, for each, the variants the record says were exercised, its timing method and its limits. The
@@ -317,8 +344,24 @@ export interface KitParameters {
   readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
+  /** Requests in which a declaration could be named by URL (`{declarationUrl}`), so the suite can watch for a fetch. */
+  readonly declarationPointerProbe?: { readonly source: string; readonly requests: readonly { readonly carrier: string; readonly route: RouteTemplate }[] };
+  /** The product retrieves declarations, and its launcher answers `fault declaration-fetch` with what happened (section 4.13). */
+  readonly declarationRetrieval?: { readonly source: string };
   /** The product's inventory of client-visible transaction-status channels, from its route registry. */
-  readonly privacyStatusChannels?: { readonly source: string; readonly channels: readonly { readonly name: string; readonly missingObservationOwner: "target" | "suite" }[] };
+  readonly privacyStatusChannels?: {
+    readonly source: string;
+    readonly channels: readonly {
+      readonly name: string;
+      readonly missingObservationOwner: "target" | "suite";
+      /** Sent once per request before the first read, when the channel needs a handle (`{requestUri}` names the request). */
+      readonly register?: RouteTemplate;
+      /** The client's read of the request's state; names what `register` returned, `{requestUri}` or `{requestHandle}`. */
+      readonly poll?: RouteTemplate;
+      /** The shortest time the channel allows between two reads of one request. */
+      readonly minimumIntervalMs?: number;
+    }[];
+  };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }
@@ -348,12 +391,16 @@ export interface ConfidentialClient {
   readonly misauthenticate: () => ClientProof;
 }
 
-/** The signed clients the suite published for a run. Their keys exist in this process only. */
-const signedClients = new WeakMap<KitParameters, ConfidentialClient>();
+/**
+ * The signed clients the suite published for a run, by authorization server: a run can have a second server of the same
+ * kit, and a proof names the server it is for. Their keys exist in this process only.
+ */
+const signedClients = new WeakMap<KitParameters, Map<string, ConfidentialClient>>();
 
 /** Hold the client the run published with a signing key (`clients` entry `confidential`, registration `metadata-document`). */
 export function holdSignedClient(run: KitRun, client: ConfidentialClient): void {
-  signedClients.set(run.parameters, client);
+  const held = signedClients.get(run.parameters) ?? new Map<string, ConfidentialClient>();
+  signedClients.set(run.parameters, held.set(run.bases.as ?? "", client));
 }
 
 /**
@@ -363,7 +410,7 @@ export function holdSignedClient(run: KitRun, client: ConfidentialClient): void 
  * has not started with it).
  */
 export function heldConfidentialClient(run: KitRun): ConfidentialClient | undefined {
-  const signed = signedClients.get(run.parameters);
+  const signed = signedClients.get(run.parameters)?.get(run.bases.as ?? "");
   if (signed !== undefined) return signed;
   const client = run.parameters.clients?.find(({ name }) => name === "confidential");
   const secret = secretOf(client?.secret, run.secrets);
@@ -554,7 +601,7 @@ export const CORE_QUERY_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /** The only values a scope member may take: names of what the suite itself seeded. */
-const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"]);
+const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}", "{instance}"]);
 
 /**
  * Refuse, before anything is sent, a kit that tries to steer the suite: a reserved authorization parameter, an
@@ -625,7 +672,7 @@ export function validateKit(run: KitRun): void {
     if (name !== undefined) credentialNames.add(name);
   }
   for (const [source, entry] of Object.entries(connectionAliases).flatMap(([name, value]) =>
-    (typeof value === "string" ? [value] : [value.first, value.second]).map((alias) => [name, alias] as const)
+    (typeof value === "string" ? [value] : [value.first, value.second, ...(value.secondOwner === undefined ? [] : [value.secondOwner])]).map((alias) => [name, alias] as const)
   )) {
     const alias = entry;
     if (alias === "") {
@@ -657,6 +704,12 @@ export function validateKit(run: KitRun): void {
     }
   }
   for (const [name, address] of Object.entries(addresses)) {
+    if (name === "healthBuildHeader") {
+      if (typeof address !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(address)) {
+        throw kitFault("origin", "addresses.healthBuildHeader must be an HTTP field name.");
+      }
+      continue;
+    }
     if (BASE_ADDRESS_NAMES.has(name) ? !BASE_FORM.test(address) : !DECLARED_START.test(address)) {
       throw kitFault(
         "origin",
@@ -689,7 +742,7 @@ export function validateKit(run: KitRun): void {
     if (!/^[a-z][a-z0-9_]*$/u.test(name) || CORE_QUERY_MEMBERS.has(name) || !SCOPE_VALUES.has(value)) {
       throw kitFault(
         "ownerReadScope",
-        `owner-read scope "${name}" is not allowed: a scope member is a plain name that Core does not use, valued {source} or {sourceAlias}.`
+        `owner-read scope "${name}" is not allowed: a scope member is a plain name that Core does not use, valued {source}, {sourceAlias} or {instance}.`
       );
     }
   }
@@ -697,10 +750,17 @@ export function validateKit(run: KitRun): void {
   checkRouteRules(run.parameters);
 }
 
-/** The kit's owner-read scope filled from what the suite seeded. Run `validateKit` first. */
-export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: string): Readonly<Record<string, string>> {
+/**
+ * The kit's owner-read scope filled from what the suite seeded. A name whose value is `{instance}` is sent only when the read
+ * is about one connection, which is then `instance`. Run `validateKit` first.
+ */
+export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: string, instance?: string): Readonly<Record<string, string>> {
+  const filled: Readonly<Record<string, string | undefined>> = { "{source}": source, "{instance}": instance };
   return Object.fromEntries(
-    Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) => [name, value === "{source}" ? source : sourceAlias])
+    Object.entries(run.parameters.ownerReadScope ?? {}).flatMap(([name, value]) => {
+      const sent = value in filled ? filled[value] : sourceAlias;
+      return sent === undefined ? [] : [[name, sent]];
+    })
   );
 }
 
@@ -709,7 +769,7 @@ export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: strin
  * kit's `connectionAliases` entry with its `${NAME}` values filled in, else the suite's own handle. A plain entry names
  * the first connection only. Undefined when the entry names a value the launcher did not give.
  */
-export function connectionOf(run: KitRun, source: string, suiteHandle: string, which: "first" | "second" = "first"): string | undefined {
+export function connectionOf(run: KitRun, source: string, suiteHandle: string, which: "first" | "second" | "secondOwner" = "first"): string | undefined {
   const entry = run.parameters.connectionAliases?.[source];
   const alias = typeof entry === "string" ? (which === "first" ? entry : undefined) : entry?.[which];
   if (alias === undefined) return suiteHandle;

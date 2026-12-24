@@ -16,10 +16,10 @@ import { longestRealWaitSeconds } from "./real-lifetime.ts";
  * at least that long before it, an "after" read at least that long after it. Unit tests shorten both because
  * the stand-in has no network latency; a real run keeps the defaults.
  */
-export const realExpiry = { lifetimeMs: 20_000, marginMs: 2000 };
+export const realExpiry = { lifetimeMs: 45_000, marginMs: 2000 };
 
 /**
- * The client the kit registers with a short grant lifetime (about 20 real seconds; the caller's kit sets it for the `lifecycle_expiry` client). The
+ * The client the kit registers with a short grant lifetime (about 45 real seconds, so a product whose owner approves on slow real pages still has time to read; the caller's kit sets it for the `lifecycle_expiry` client). The
  * ordinary client's grants last a year, and a product may answer a short request on it with the year, so the short
  * grant is issued on this client. Its observed ending, not the requested one, is the deadline.
  */

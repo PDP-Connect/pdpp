@@ -413,6 +413,10 @@ function checkCapturedTerms(
     : undefined;
 }
 
+/** The fixture's one connection, by either of its two names: the one the owner's rows serve or the one the kit writes under. */
+const isFixtureConnection = (ids: unknown, { instanceId, writtenAs }: SelectionFixture): boolean =>
+  exactStrings(ids, [instanceId]) || (writtenAs !== undefined && exactStrings(ids, [writtenAs]));
+
 /**
  * The default compares a row's instance_ids with the stored fixture id: a case that asserts instance exactness stays
  * strict. A case whose duty is not the instance (the grant's handle is only a control) passes `oneInstanceHandle`.
@@ -420,7 +424,7 @@ function checkCapturedTerms(
 function exactRow(
   value: unknown,
   fixture: SelectionFixture,
-  matchesInstanceIds: (ids: unknown) => boolean = (ids) => exactStrings(ids, [fixture.instanceId]),
+  matchesInstanceIds: (ids: unknown) => boolean = (ids) => isFixtureConnection(ids, fixture),
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields: readonly string[] = [FIXTURE.floor, FIXTURE.minimum]
 ): boolean {
@@ -1579,7 +1583,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const key = family.declarationSnapshot?.();
       const learned = key ? observedDeclarationRevisions.get(key) : undefined;
       const stated = family.declarationRevision?.();
-      const independentlyReviewed = reviewedDeclarationRevision(exchanges);
+      const independentlyReviewed = reviewedDeclarationRevision(exchanges, family.reviewedRevisionPath);
       const revision = stated ?? learned ?? independentlyReviewed;
       if (revision === undefined) {
         return notRun(reason.fixture("reviewed-declaration-revision", "An independent current declaration revision for the fixture."));
@@ -1702,7 +1706,9 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.productAnswered("selectionFixture.submit", "The date-bound explanation was not captured.")
         );
       }
-      const { timeExplanation } = review.review.shown;
+      // `null` says the owner was shown none; only an explanation nothing captured is taken from the page.
+      const captured = review.review.shown.timeExplanation;
+      const timeExplanation = captured === undefined ? review.review.pageTimeExplanation : captured;
       const witness = decisive(review.submitted);
       // Core 5.6-9 asks for the declared meaning and nothing else about the wording. The exact-line check stands; when
       // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.
@@ -2613,9 +2619,10 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      // Members whose value is undefined count as omitted; every other member must match in both directions.
+      // A member with no value (undefined, or null in a product's own artifact) counts as omitted; every other member must
+      // match in both directions.
       const presented = (shownOrArtifact: Readonly<Record<string, unknown>> | undefined) =>
-        Object.fromEntries(Object.entries(shownOrArtifact ?? {}).filter(([, value]) => value !== undefined));
+        Object.fromEntries(Object.entries(shownOrArtifact ?? {}).filter(([, value]) => value !== undefined && value !== null));
       const reviewedDisplay = presented(shown.clientDisplay);
       if (Object.keys(reviewedDisplay).length === 0) {
         return fail("Owner review rendered no requester metadata although the registered client supplied it.");
@@ -2913,6 +2920,7 @@ export const SELECTION_RESOLUTION_CASES = [
           }
           if (
             decision.outcome.ownerPageRefusal === undefined &&
+            !decision.outcome.refusedOnPage &&
             !denied(decision.outcome, "invalid_authorization_details")
           ) {
             return inconclusive(

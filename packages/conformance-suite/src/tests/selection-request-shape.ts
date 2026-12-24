@@ -4,9 +4,9 @@
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, type PdppResponse } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type {
   DeclarationAcceptance,
   OwnerSelection,
@@ -20,6 +20,7 @@ import {
 } from "../harness/selection-fixture.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
 
@@ -138,10 +139,13 @@ function redirectRefusal(redirect: NonNullable<SelectionOutcome["redirect"]>, st
   );
 }
 
-/** A client-bound terminal refusal, not an owner decision route's redirect hint. */
+/**
+ * A client-bound terminal refusal, not an owner decision route's redirect hint. When the page itself refused the request and
+ * the owner declined on the route, that route's redirect is the one the client receives.
+ */
 export function terminalSelectionRefusal(outcome: SelectionOutcome, code: string): boolean {
   const observed = outcome.redirect;
-  if (!observed || observed.provenance === "owner-route" || !redirectRefusal(observed, outcome.status, code)) {
+  if (!observed || (observed.provenance === "owner-route" && !outcome.refusedOnPage) || !redirectRefusal(observed, outcome.status, code)) {
     return false;
   }
   const states = URL.parse(observed.location)?.searchParams.getAll("state");
@@ -568,6 +572,38 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return { ...lead, reason: { ...lead.reason, text: joined } } as typeof lead;
 }
 
+/**
+ * Not applicable when the AS says it has a companion binding and gave one credential that covers two approved grants: the
+ * rule it conditions ("Without such a credential") then does not arise. The two grants and the shared credential are read
+ * from the product's own answers. Without the statement the rule is judged, whatever the product issued.
+ */
+async function companionCredentialSeen(
+  issue: (() => Promise<PdppResponse | null>) | undefined,
+  binding: (() => string | undefined) | undefined,
+  recordId: string
+): Promise<CaseVerdict | undefined> {
+  const reply = await issue?.();
+  const stated = reply ? binding?.() : undefined;
+  const { trigger } = requirementRecord(recordId);
+  if (!reply || stated === undefined || trigger.kind !== "core-condition") {
+    return;
+  }
+  return notApplicable(
+    "Core line 1333: this AS gives a companion credential that covers several grants, so a request may carry more than one detail.",
+    {
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "One request with two data-access details, each approved by the owner",
+          observation: `The AS issued two grants with their own ids and one credential that covers both (HTTP ${reply.status}).`,
+        },
+        { source: stated, observation: "The deployment says it has a companion binding." },
+      ],
+    },
+    [reply.evidence]
+  );
+}
+
 function requestShape(
   scope: CaseScope,
   name: string,
@@ -576,7 +612,9 @@ function requestShape(
   variants: readonly ShapeVariation[],
   additionalControls: readonly (readonly unknown[])[] = [],
   /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
-  records?: Readonly<Record<string, readonly number[]>>
+  records?: Readonly<Record<string, readonly number[]>>,
+  /** The rule holds only for an AS with no companion credential over several grants (Core 1333): the record that says so. */
+  onlyWithoutCompanion?: string
 ): ConformanceCase {
   const scopeId = scope.requirementId ?? scope.clauseId;
   return {
@@ -602,6 +640,10 @@ function requestShape(
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
+      }
+      if (onlyWithoutCompanion !== undefined && control === undefined) {
+        const absent = await companionCredentialSeen(adapter.issueSharedGrants, adapter.companionBinding, onlyWithoutCompanion);
+        if (absent) return absent;
       }
       const judged: { readonly value: CaseVerdict; readonly exchanges: readonly Evidence[] }[] = [];
       for (const variation of variants) {
@@ -649,7 +691,7 @@ const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
 const withResource = { ...plain, resources: ["fixture-resource"] };
 
 async function explicitResourceInstanceControl(fixture: SelectionFixture): Promise<CaseVerdict | undefined> {
-  const { instanceId } = fixture;
+  const { instanceId, writtenAs } = fixture;
   if (!instanceId?.trim()) {
     return notRun(reason.fixture("resource-selection-instance", "An independently observed eligible instance handle."));
   }
@@ -664,7 +706,8 @@ async function explicitResourceInstanceControl(fixture: SelectionFixture): Promi
       single?.name === FIXTURE.stream &&
       Array.isArray(handles) &&
       handles.length === 1 &&
-      handles[0] === instanceId &&
+      // A product may show the connection under the name the kit wrote it with.
+      (handles[0] === instanceId || (writtenAs !== undefined && handles[0] === writtenAs)) &&
       Array.isArray(resources) &&
       resources.length === 1 &&
       resources[0] === withResource.resources[0]
@@ -706,7 +749,9 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     "Without a companion credential, one Core data-access detail reaches review and two valid Core details are refused.",
     [detail([plain])],
     [{ label: "two individually valid Core details", withChange: [detail([plain]), detail([optionalStream])] }],
-    [[detail([optionalStream])]]
+    [[detail([optionalStream])]],
+    undefined,
+    "7.0-1"
   ),
   requestShape(
     { clauseId: "6.11-4" },

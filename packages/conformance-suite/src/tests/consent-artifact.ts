@@ -745,9 +745,10 @@ function reviewLifecycleTerms(
       review &&
       (synthetic ||
         (reference &&
+          // The artifact is the review route's own reply for this staged session. Its `request_uri` is the server's name for
+          // the request, which need not be the handle the owner's page carries.
           review.version === REFERENCE_APPROVAL_REVIEW_VERSION &&
-          root?.batch === false &&
-          root.request_uri === staged.handle) ||
+          root?.batch === false) ||
         (model && typeof root?.review_digest === "string"))
     )
   ) {

@@ -49,7 +49,7 @@ async function product() {
       routes: {
         ...base.parameters.routes,
         ownerGrants: { method: "GET", url: "{as}/grants", as: "owner" as const },
-        grantsEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner" as const, body: { action: "revoke", grant_ids: "{grantIds}", disposition: "keep" } },
+        grantsEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner" as const, body: { action: "revoke", grant_ids: "{grantIds}", disposition: "keep", dispositions: "{dispositions}" } },
         tokenDisable: { method: "POST", url: "{as}/owner/lifecycle/disable-tokens", as: "owner" as const, body: { client_id: "{client.id}", grant_ids: ["{grantId}"] } },
       },
       ownerLifecycleView: [
@@ -79,7 +79,7 @@ describe("the token family's owner controls from the kit", () => {
       const controls = kitTokenOwnerControls(p.run, async () => ({}));
       const answer = await controls.controls?.endGrants?.(["grt_1", "grt_2"], "keep");
       assert.deepEqual(answer, { status: 200, body: { ended: true } });
-      assert.deepEqual(JSON.parse(p.seen[0]?.body ?? "{}"), { action: "revoke", grant_ids: ["grt_1", "grt_2"], disposition: "keep" });
+      assert.deepEqual(JSON.parse(p.seen[0]?.body ?? "{}"), { action: "revoke", grant_ids: ["grt_1", "grt_2"], disposition: "keep", dispositions: { grt_1: "keep", grt_2: "keep" } });
       assert.equal(p.seen[0]?.authorization, `Bearer ${OWNER_TOKEN}`);
     } finally {
       await p.close();

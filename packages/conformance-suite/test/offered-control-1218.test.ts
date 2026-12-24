@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PageTaskNotOffered, runCommands } from "../src/harness/browser/owner-pages.ts";
 
-const pageWith = (present: boolean) => ({ evaluate: async () => present, url: async () => "http://app.test/apps", waitForLoad: async () => undefined }) as never;
+const pageWith = (present: boolean) => ({ evaluate: async () => present, url: async () => "http://app.test/apps", pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => undefined }) as never;
 
 describe("the offered command", () => {
   it("ends the task as not offered when the page has no such control", async () => {

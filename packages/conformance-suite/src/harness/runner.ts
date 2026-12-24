@@ -554,6 +554,9 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
   if (stopped) {
     return { caseId, ...redactedStop(stopped) };
   }
+  // The cause goes to the run's private log only; the result keeps its fixed text.
+  const cause = thrownCause(error);
+  process.stderr.write(`[harness] ${caseId} threw ${cause.name}: ${cause.message}\n${cause.stack}\n`);
   return suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
 }
 

@@ -265,9 +265,9 @@
   ],
   "$defs": {
     "source": {
-      "description": "Where an answer comes from, in a form intake resolves: an https document address, repo:<path>#L<n> (or #L<n>-L<m>) at the product pin, or a discovery: JSON pointer into a document the suite reads itself. A statement id is not a source.",
+      "description": "Where an answer comes from, in a form intake resolves: an https document address, repo:<path>#L<n> (or #L<n>-L<m>, or #text=<words> for the one line that holds them) at the product pin, or a discovery: JSON pointer into a document the suite reads itself. A statement id is not a source.",
       "type": "string",
-      "pattern": "^(https://[^\\s@\\\\]+|repo:(?![/.])(?!.*\\.\\./)[^\\s#\\\\]+#L[1-9][0-9]*(-L[1-9][0-9]*)?|discovery:(authorization-server|resource-server)#(/[^\\s/]+)+)$"
+      "pattern": "^(https://[^\\s@\\\\]+|repo:(?![/.])(?![^#]*\\.\\./)[^\\s#\\\\]+#(L[1-9][0-9]*(-L[1-9][0-9]*)?|text=.*\\S.*)|discovery:(authorization-server|resource-server)#(/[^\\s/]+)+)$"
     },
     "answer": {
       "type": "object",

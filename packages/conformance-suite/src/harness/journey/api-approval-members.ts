@@ -275,7 +275,9 @@ export function approvalMembersOver(parts: {
             return { grant: issuedOf(decided, wanted), tokenResponseBody: decided.exchanged.reply.json };
           }
           if (decided.kind === "approval-refused") {
-            const code = text(plainObject(decided.decided.reply.json).error);
+            // The OAuth form (`error` is the code) or Core's error envelope (`error.code`).
+            const { error } = plainObject(decided.decided.reply.json);
+            const code = text(error) ?? text(plainObject(error).code);
             return {
               grant: null,
               ...(code && { approvalRefusal: { code, status: decided.decided.reply.status, request: sentRequestOf(decided.decided) } }),

@@ -10,7 +10,7 @@
 
 import { publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
-import { containsFinalReviewMarker, finalReviewMarkerError } from "./final-review-marker.ts";
+import { containsFinalReviewMarker, finalReviewMarkerError, withoutFinalReviewMarker } from "./final-review-marker.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
 export type PageCommand =
@@ -171,6 +171,8 @@ async function readFinalDecisionPage(
 }
 
 /** Why the owner stops when every task for the page ran and the page stayed: the page offered no way to take the decision. */
+/** The end of a stuck reason: the owner pressed the final approval and the product kept them on a page of its own. */
+export const FINAL_APPROVAL_KEPT = "the final approval did not return to the registered client";
 export const PAGE_DID_NOT_MOVE = "Every task for this page ran and the page did not move on.";
 
 /** A selector that still names `{stream}`: it points at one stream's row, and is read for each stream the review lists. */
@@ -191,8 +193,8 @@ function typesMore(command: PageCommand): boolean {
   return command[0] === "text" && !typesChoice(command);
 }
 
-/** The lists a task's repeats run over. A task may ask which accounts the owner picks; a case that picks none gets empty lists, so those repeats run zero times. */
-export const ownerLists = (supplied?: PageLists): PageLists => ({ "decision.pickInstances": [], "decision.afterPicks": [], ...supplied });
+/** The lists a task's repeats run over. A task may ask which accounts the owner picks, or which details the owner declines; a case that names none gets empty lists, so those repeats run zero times. */
+export const ownerLists = (supplied?: PageLists): PageLists => ({ "decision.pickInstances": [], "decision.afterPicks": [], "decision.declineDetails": [], ...supplied });
 
 /** Write the repeats of a task out: one copy of the repeat's commands per item, with the item's values in place. */
 export function expandCommands(commands: readonly PageCommand[], lists: PageLists): PageCommand[] {
@@ -289,7 +291,7 @@ export type OwnerOutcome =
   /** Only with `decision: "none"`: the owner is on the page that asks for the decision, and nothing was decided. */
   | ({ readonly kind: "awaiting-decision"; readonly url: string } & OwnerRecord)
   /** No page in the script matched, or the page stayed put after its tasks: the product's page did not take the decision. */
-  | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string } & OwnerRecord);
+  | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string; readonly documentStatus?: number } & OwnerRecord);
 
 /** An address without its query: where the browser was, with nothing in it that the product put in the query. */
 const addressOf = (url: string) => {
@@ -329,14 +331,19 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 const WAIT_MS = 10_000;
 /** How long the control a task presses is given to show: a server that compiles or loads the page late is slow, not silent. */
 const CONTROL_WAIT_MS = 30_000;
+/** How long a refusal the page shows is left for the control still to come before the page is read as final. */
+const REFUSED_MS = 1_500;
 /** How long a control pressed until its target shows is given: the page may not have taken over yet. */
 const OPEN_MS = 90_000;
 /** How many times the page's own "Try again" is pressed in its failed state. */
 const OPEN_RETRIES = 3;
 /** How long a pressed control gets to do something before it is pressed once more. */
 const OPEN_QUIET_MS = 12_000;
-/** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
-const OPTIONAL_MS = 1_500;
+/**
+ * How long a control the kit marks `if-offered` is given to appear before it counts as not offered. It counts from when the
+ * page last changed as far as the owner can tell, not for each control: a page that lacks four of them costs this once.
+ */
+export const OPTIONAL_MS = 1_500;
 /**
  * How long a region is looked for once the page has been waited for (an earlier region of the same task was read, or the task's
  * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
@@ -476,6 +483,12 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   }
 }
 
+/** What a page that offers one choice of several says to an owner who wants two. The product's own limit, not a failed step. */
+export const PAGE_TAKES_ONE_CHOICE = "The page lets the owner choose only one of the controls the case chose.";
+
+/** When the page last changed as far as a task's commands can tell: the task began, a control appeared or one was pressed. */
+interface PageChange { at: number; /** A control was typed into or clicked, so a page load may follow. */ acted?: true; /** The radio buttons this task chose. A page keeps one of a group. */ readonly chosen?: string[] }
+
 type DecisionWitness = string | { readonly url: string; readonly documentEpoch: number };
 
 async function runCommand(
@@ -485,7 +498,9 @@ async function runCommand(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion>,
   settled = false,
-  beforeClick?: () => Promise<DecisionWitness>
+  beforeClick?: () => Promise<DecisionWitness>,
+  refusalNotice?: string,
+  change: PageChange = { at: Date.now() }
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -533,26 +548,38 @@ async function runCommand(
         lastPress = Date.now();
       } else if (Date.now() - lastPress > OPEN_QUIET_MS && (await page.evaluate<boolean>(`${controlFound} !== null`))) {
         // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
+        page.pressing();
         await page.evaluate(`${controlFound}.click()`);
+        change.at = Date.now();
         lastPress = Date.now();
       }
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
     return;
   }
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
   const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
-  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : CONTROL_WAIT_MS;
+  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? change.at + OPTIONAL_MS - Date.now() : CONTROL_WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
+  let refusedAt: number | undefined;
+  let waited = false;
   while (!(await exists())) {
-    if (Date.now() > deadline) {
+    const refused = refusalNotice !== undefined && (await page.evaluate<boolean>(`${finder("css", refusalNotice)} !== null`));
+    refusedAt = refused ? (refusedAt ?? Date.now()) : undefined;
+    if (refusedAt !== undefined && !optional && Date.now() - refusedAt > REFUSED_MS) {
+      throw new SuiteStepError("The page shows a refusal in place of the declared control.", ` Selector: ${selector}.`);
+    }
+    if (Date.now() >= deadline) {
       if (optional) return;
       throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
+    waited = true;
   }
+  // The control was not there at first, so the page has only just drawn it: what it draws next gets the time again.
+  if (waited) change.at = Date.now();
   if (action === "text") {
     const control = await page.evaluate<{ type: string; min: string; max: string }>(
       `(() => { const el = ${find}; return { type: el instanceof HTMLInputElement ? el.type : "", min: el.min ?? "", max: el.max ?? "" }; })()`
@@ -579,6 +606,8 @@ async function runCommand(
         if (setter) setter.call(el, ${JSON.stringify(value)}); else el.value = ${JSON.stringify(value)};
         el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`
     );
+    change.at = Date.now();
+    change.acted = true;
   } else if (action === "check" || action === "uncheck") {
     const wanted = action === "check";
     const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
@@ -590,17 +619,28 @@ async function runCommand(
         throw new SuiteStepError(`The page keeps the declared control ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`, ` Selector: ${selector}.`);
       }
       await page.evaluate(`${find}.click()`);
+      change.at = Date.now();
       const after = await page.evaluate<boolean>(`${find}.checked === true`);
+      if (after && (await page.evaluate<boolean>(`${find}.type === "radio"`))) change.chosen?.push(find);
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
+    // Radio buttons of one group: choosing the second lets go of the first, so going on would submit another choice than the owner's.
+    for (const earlier of change.chosen ?? []) {
+      // biome-ignore lint/performance/noAwaitInLoops: one page, read in order.
+      if (await page.evaluate<boolean>(`${earlier} !== null && ${earlier}.checked === false`)) throw new SuiteStepError(PAGE_TAKES_ONE_CHOICE);
+    }
+    change.acted = true;
     if (!beforeClick) {
+      page.pressing();
       await page.evaluate(`${find}.click()`);
+      change.at = Date.now();
       return;
     }
     const witnessed = await beforeClick();
     const witnessedUrl = typeof witnessed === "string" ? witnessed : witnessed.url;
     const sameDocument = typeof witnessed === "string" ? "true" : `performance.timeOrigin === ${JSON.stringify(witnessed.documentEpoch)}`;
+    page.pressing();
     const clicked = await page.evaluate<boolean>(`(() => {
       if (window.location.href !== ${JSON.stringify(witnessedUrl)} || !(${sameDocument}) || !(${find})) return false;
       ${find}.click();
@@ -611,12 +651,16 @@ async function runCommand(
 }
 
 /**
+ * True for a page command after which no page load is waited for: it waits for, reads or ticks a control, or (`open`)
+ * has already waited for what its press shows.
+ */
+export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "capture-render", "offered", "check", "uncheck", "open"].includes(command[0]);
+
+/**
  * Run a task's commands in order, checking before each one that the browser is still on an origin the product
  * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
+ * The answer says whether any command typed or clicked: when none did, no page load is on its way.
  */
-/** True for a page command that cannot start a page load: it waits for, reads or ticks a control. */
-export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "capture-render", "offered", "check", "uncheck"].includes(command[0]);
-
 export async function runCommands(
   page: BrowserPage,
   commands: readonly PageCommand[],
@@ -626,12 +670,16 @@ export async function runCommands(
   captured: Record<string, CapturedRegion> = {},
   beforeFinalClick?: () => Promise<DecisionWitness>,
   decisionReturned?: () => boolean,
-): Promise<void> {
+  refusalNotice?: string,
+): Promise<boolean> {
   // An unsplit script must never play any part of a choice marked for a separate final review.
   if (containsFinalReviewMarker(commands)) {
     throw new SuiteStepError("A final-review marker requires a separate final review before running this task.");
   }
   let settled = false;
+  // A task whose commands press nothing the page notes (`open`) is measured from its own start.
+  page.pressing();
+  const change: PageChange = { at: Date.now(), chosen: [] };
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
   if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
     throw new SuiteStepError("No required final approval click is declared for this decision task.");
@@ -650,13 +698,14 @@ export async function runCommands(
       );
     }
     const startedAt = Date.now();
-    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined);
+    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice, change);
     if (final >= 0 && index < final) assertPending();
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
     if (took >= 1000) console.error(`[owner-pages] ${command[0]} took ${took} ms`);
     if (command[0] === "wait") settled = true;
   }
+  return change.acted === true;
 }
 
 /** Only the count of cookies is public, never their names or values. */
@@ -700,6 +749,10 @@ async function playOwnerInner(options: {
   /** The origins the product declared. A page on any other origin gets no command and no secret. */
   readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
+  /** Where the product's pages state a refusal, when the kit says: a control the page then lacks is not waited for. */
+  readonly refusalNotice?: string;
+  /** Only the independent owner-entry observation opts into terminal document status. */
+  readonly documentRefusalOrigin?: string;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
@@ -758,6 +811,21 @@ async function playOwnerInner(options: {
       );
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
+    if (options.documentRefusalOrigin === originOf(url) &&
+        !here.some(({ task }) => task === "sign-in")) {
+      const origin = JSON.stringify(options.documentRefusalOrigin);
+      const status = await page.evaluate<number | undefined>(`(() => {
+        const entry = performance.getEntriesByType("navigation")[0];
+        const href = value => new URL(value).href.split("#")[0];
+        if (location.origin !== ${origin} || document.readyState === "loading" ||
+            !entry || href(entry.name) !== href(location.href)) return undefined;
+        return entry.responseStatus;
+      })()`).catch(() => undefined);
+      if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600 &&
+          !returned() && await page.url().catch(() => "") === url) {
+        return { kind: "stuck", url, reason: "The owner was shown an error document.", documentStatus: status, ...(await record()) };
+      }
+    }
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}${await heldCookies(page, url)}`);
     }
@@ -781,7 +849,7 @@ async function playOwnerInner(options: {
     }
     let commands: PageCommand[];
     try {
-      commands = expandCommands(task.commands, lists);
+      commands = expandCommands(task.task === "approve" ? withoutFinalReviewMarker(task.commands) : task.commands, lists);
     } catch (error) {
       return stuck(url, publishedFailure(error));
     }
@@ -795,8 +863,9 @@ async function playOwnerInner(options: {
     if (task.task !== "sign-in") {
       captures.push({ url, task: task.task, phase: "before", html });
     }
+    let acted: boolean;
     try {
-      await runCommands(page, commands, origins, secrets, values, captured,
+      acted = await runCommands(page, commands, origins, secrets, values, captured,
         task.task === decision && decisionEvidence
           ? async () => {
               const requirePending = () => {
@@ -818,16 +887,20 @@ async function playOwnerInner(options: {
             }
           : undefined,
         task.task === decision && decisionEvidence ? returned : undefined,
+        options.refusalNotice,
       );
     } catch (error) {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);
     }
     if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
-    // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.
-    if (!commands.every(startsNoNavigation)) {
-      await page.waitForLoad();
+    // A task that only waits for, reads, opens or ticks controls starts no navigation, nor does one whose optional controls
+    // were all absent, so there is no load to wait for.
+    if (acted && !commands.every(startsNoNavigation)) {
+      await page.waitForLoadAfterPress();
       const deadline = Date.now() + (task.task === decision ? DECISION_WAIT_MS : 2000);
-      while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
+      // A form can answer at its own address: once that answer has loaded, the page has moved although its address has not.
+      const moved = async () => (task.task !== decision && page.loadedSincePress()) || (await page.url().catch(() => url)) !== url;
+      while (!returned() && !(await moved()) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
@@ -877,7 +950,7 @@ export async function stageOwnerFinalReview(
     const { watchWrites } = await import("./flip-pages-owner-browser.ts");
     const watch = watchWrites(page, origins);
     try {
-      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned);
+      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned, options.refusalNotice);
     } finally {
       await watch.settle().catch(() => undefined);
       watch.stop();
@@ -899,7 +972,7 @@ export async function stageOwnerFinalReview(
       return { outcome: await stuck("the choice prefix may carry only the owner's declared choice, not display captures") };
     }
     await watched(before);
-    if (!before.every(startsNoNavigation) && !returned()) await page.waitForLoad();
+    if (!before.every(startsNoNavigation) && !returned()) await page.waitForLoadAfterPress();
     if (returned()) return { outcome: await returnedOutcome() };
     const displayEpoch = await page.evaluate<number>("performance.timeOrigin");
     const shown = await playOwner({ ...options, decision: "none", script: script.filter(({ task }) => task === "show") });
@@ -950,7 +1023,7 @@ export async function stageOwnerFinalReview(
           });
           const deadline = Date.now() + DECISION_WAIT_MS;
           while (!returned() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-          return returned() ? returnedOutcome() : stuck("the final approval did not return to the registered client");
+          return returned() ? returnedOutcome() : stuck(FINAL_APPROVAL_KEPT);
         } catch (error) {
           return stuck(publishedFailure(error));
         } finally {
@@ -1001,7 +1074,7 @@ export async function signInOwner(options: {
   } catch (error) {
     return result(false, publishedFailure(error));
   }
-  await page.waitForLoad();
+  await page.waitForLoadAfterPress();
   // A session cookie is not enough: a tracking cookie and an error page would pass. The owner must also be left on a
   // page of a declared origin. The address is not compared with the sign-in page's: a product returns an owner who
   // signed in at its sign-in address to that same address, so the field the first command typed into is the proof.

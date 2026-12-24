@@ -17,6 +17,8 @@ import { observeServerLookupTrace } from "./server-lookup-trace.ts";
 import { observeSessionComparison } from "./session-comparison.ts";
 
 export interface ObserverInputs extends ObserverContext {
+  /** See `observeBlobRange`. */
+  readonly noByteRanges?: boolean;
   readonly contractInventory?: ContractInventoryInput;
   /** Receipts a product already supplies. They win over what the suite observed. */
   readonly supplied?: ResourceReviewReceipts;

@@ -504,10 +504,13 @@ function legacyRecordVerdict(
       reason: reason.suiteError(`Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`),
     };
   }
-  if (!legacy.perRecord) {
+  // A verdict the case gave this record is that record's verdict. `perRecord` only adds that a missing one is a fault.
+  // A saved observation names its one record itself (`legacyAssertionResults`), so it never decides another through here.
+  const own = aggregate.byRecord?.[item.requirement.id];
+  if (!(legacy.perRecord || (own && !own.savedOrdinaryPushedConsent))) {
     return aggregate;
   }
-  const verdict = aggregate.byRecord?.[item.requirement.id] ?? missingRecordVerdict(item, legacy, aggregate);
+  const verdict = own ?? missingRecordVerdict(item, legacy, aggregate);
   // A per-record verdict is the case's own judgement of one record; the exchanges the case recorded while deciding
   // belong to the case, so a record that passed on them keeps them when its verdict carries none of its own.
   const inherited =

@@ -32,6 +32,7 @@ import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
 import { envelopeConsentFromKit } from "./families/flip-envelope-consent.ts";
 import type { AuthorizationJourney } from "./journey/authorization-journey.ts";
 import type { LegacyFixtures } from "./seed/legacy-fixtures.ts";
+import { otherSourceSingleRead } from "./seed/single-source-read.ts";
 // flip:hosted
 import { hostedClientMembers } from "./families/flip-hosted-clients.ts";
 // flip:passive
@@ -87,6 +88,17 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
   };
 }
 
+/** The seed's own single-instance read, else the kit's other source, of which the owner has one instance. */
+function singleInstanceOwnerRead(parts: Pick<KitTargetMemberParts, "run" | "session" | "queryBase">, legacy: () => Promise<LegacyFixtures | undefined>) {
+  const seeded = fixtureMembers(legacy).singleInstanceOwnerReadFixture;
+  return async () => {
+    const own = await seeded();
+    if (own) return own;
+    const queryBase = parts.queryBase?.();
+    return queryBase ? await otherSourceSingleRead({ run: parts.run, queryBase: new URL(queryBase, parts.run.bases.rs).href.replace(/\/$/u, ""), session: parts.session }) : null;
+  };
+}
+
 /** The owner's listing row for one grant, read with the credential the product accepts for the seeded source (asked for by name). */
 function ownerGrantRowOf(parts: Pick<KitTargetMemberParts, "run" | "sourceId">) {
   const { run } = parts;
@@ -114,10 +126,10 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(introspect && { introspect: (token: string) => introspect(token) }), ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   const operatorHttpFixture =
     recordOperatorFixture && parts.grant && parts.queryBase
-      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }), ownerReader: async () => { const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id]; return alias === undefined ? undefined : mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias })?.reader(); } })
+      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }), ownerReader: async () => { const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id]; if (alias === undefined) return undefined; const signedIn = routeContext(run, await parts.session()); return run.parameters.routes?.instanceCreate ? signedIn.credentials.owner : mintedOwner(run, signedIn, { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias })?.reader(); } })
       : undefined;
   const operatorDocument = run.parameters.operatorHttp?.retainedRevision;
   const projectionMeaningFixture =
@@ -151,6 +163,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),
     ...(parts.legacy && fixtureMembers(parts.legacy)),
+    ...(parts.legacy && { singleInstanceOwnerReadFixture: singleInstanceOwnerRead(parts, parts.legacy) }),
     // A product that mints the owner's credential for one source names no second owner subject: one more request to its own mint
     // route is the exchange a second-subject leg that does not apply cites.
     ...(run.parameters.routes?.ownerTokenMint && run.parameters.routes.instanceRegister && {

@@ -43,6 +43,14 @@ function errorsOf(part: Part, document: unknown): string[] {
   return check(value) ? [] : (check.errors ?? []).map((error) => `${part}${error.instancePath} ${error.message}`);
 }
 
+it("a source names lines by number or by words, and nothing vaguer", () => {
+  const source = ajv.compile({ $ref: `${String(read("../schema/adapter-declaration-3.schema.json").$id)}#/$defs/source` });
+  for (const good of ["repo:src/a.ts#L4", "repo:src/a.ts#L4-L9", "repo:src/a.ts#text=serve the blob bytes", "repo:src/a.ts#text=import x from ../b.ts"]) assert.ok(source(good), good);
+  for (const bad of ["repo:src/a.ts", "repo:src/a.ts#", "repo:src/a.ts#text=", "repo:src/a.ts#text= ", "repo:../a.ts#text=x", "repo:src/../../a.ts#text=x", "repo:src/a.ts#words"]) {
+    assert.ok(!source(bad), bad);
+  }
+});
+
 const KITS = ["server", "client", "publisher", "runtime"] as const;
 const NEGATIVE = new URL("../examples/adapter-3/negative/", import.meta.url);
 const negatives = readdirSync(NEGATIVE)
@@ -103,21 +111,31 @@ describe("the version 3 schemas with the round-5 additions", () => {
     ownerTokenMint: { method: "POST", url: "{as}/api/owner/token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.token" } },
     viewChange: { method: "POST", url: "{rs}/api/views/{instanceId}", as: "owner", body: { view: "{view}" } },
     instanceDisconnect: { method: "DELETE", url: "{as}/api/instances/{instanceId}", as: "owner" },
+    instanceDelete: { method: "DELETE", url: "{as}/api/instances/{instanceId}/records", as: "owner" },
   };
 
-  it("accept the nine flow and control routes, sent by the actors rule K-a names", () => {
+  it("accept the flow and control routes, sent by the actors rule K-a names", () => {
     const parameters = server();
     Object.assign(parameters.routes, FLOW_ROUTES);
     accepted(parameters);
   });
 
-  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "appUser"], ["instanceDisconnect", "appUser"]] as const) {
+  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "appUser"], ["instanceDisconnect", "appUser"], ["instanceDelete", "operator"]] as const) {
     it(`refuse ${name} sent as ${actor}`, () => {
       const parameters = server();
       parameters.routes[name] = { ...FLOW_ROUTES[name], as: actor };
       refused(parameters);
     });
   }
+
+  it("accept a route that adds a connection and returns the id the product gave it, sent by the owner only", () => {
+    const parameters = server();
+    const instanceCreate = { method: "POST", url: "{as}/connectors/{sourceAlias}/connections", as: "owner", body: { name: "{instance}" }, returns: { connectionId: "$.connection_id" } };
+    parameters.routes.instanceCreate = instanceCreate;
+    accepted(parameters);
+    parameters.routes.instanceCreate = { ...instanceCreate, as: "operator" };
+    refused(parameters);
+  });
 
   it("refuse a flow's reply names on a route that does not drive a flow: a returned value is never a verdict", () => {
     const parameters = server();

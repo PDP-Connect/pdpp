@@ -129,6 +129,8 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     return reply.status === 200 && body.id === id && (named || instance === undefined || instance === handleOf(role)) ? object(body.data) : undefined;
   };
 
+  // What a case wrote through the fixture below stays in the store, so a later case is given the record as it is now.
+  const rewritten: Record<string, string> = {};
   const sparseProjectionFixture = async (): Promise<SparseProjectionFixture | null> => {
     // The cast's record whose time field is null: a granted, nullable field stored as null, beside a body that is present.
     const id = cast.records.nullTime;
@@ -143,7 +145,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     return {
       grant: issued(given, selection),
       omittedField: "body",
-      record: { id, instanceId: clientHandle(given, "first"), data: original },
+      record: { id, instanceId: clientHandle(given, "first"), data: { ...original, ...rewritten } },
       requestedField: "created_at",
       requiredFields: floor,
       stream: primary,
@@ -153,7 +155,9 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
           const before = await ownerRead(await ownerToken(), primary, id, "first");
           if (!before) return null;
           edits += 1;
-          await write({ kind: "patch", stream: primary, instanceId: first, id, data: { [field]: `${String(before[field])}-edit-${edits}` } });
+          const value = `${String(before[field])}-edit-${edits}`;
+          await write({ kind: "patch", stream: primary, instanceId: first, id, data: { [field]: value } });
+          rewritten[field] = value;
           const after = await ownerRead(await ownerToken(), primary, id, "first");
           return after ? { before: before[field], after: after[field] } : null;
         },

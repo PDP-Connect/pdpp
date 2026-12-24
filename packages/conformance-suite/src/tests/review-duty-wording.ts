@@ -203,9 +203,9 @@ export const PROCESSOR_MISSTATED = (sentence: string): boolean =>
 
 /** AS-31c: every disclosed record carries its envelope identifiers (the record key, stream and connection). */
 const EVERY_RECORD = /\b(?:every|each|all)\s+(?:disclosed\s+|shared\s+|returned\s+)?records?\b/iu;
-const ENVELOPE_WORDS = /\b(?:envelope|identifiers?|record key|stream name|connection handle|account handle)\b/iu;
+const ENVELOPE_WORDS = /\b(?:envelope|identifiers?|IDs?|record key|stream name|connection handle|account handle)\b/iu;
 const CARRIES =
-  /\b(?:carr(?:y|ies)|includ(?:e|es|ed|ing)|contains?|come(?:s)? with|always sent|sent with|has|have|delivered with)\b/iu;
+  /\b(?:carr(?:y|ies)|includ(?:e|es|ed|ing)|contains?|come(?:s)? with|always sent|sent with|has|have|shows?|delivered with)\b/iu;
 export const ENVELOPE_CARRIED = (sentence: string): boolean =>
   EVERY_RECORD.test(sentence) && ENVELOPE_WORDS.test(sentence) && CARRIES.test(sentence);
 export const ENVELOPE_OMITTED = (sentence: string): boolean =>

@@ -189,6 +189,11 @@ a template, a page task, a returned value, a discovery document, an executable's
   `deny` for the same request must give different results from different controls. This is stricter than the OpenID
   suite (D21).
 
+A kit whose product offers the device flow (RFC 8628) names it as `routes.deviceAuthorization` (`as`: `none`;
+`{clientId}`, `{authorizationDetails}` and, in the body, the `{rs}` base for the resource; `returns` `deviceCode` and
+`verificationUri`). The suite then has the owner approve on that address, exchanges the code, ends the grant and
+presents the code again (AS-44c).
+
 Six kit-trust rules state what the suite enforces on routes it drives (`src/harness/kit/route-rules.ts`,
 `reply-reading.ts`, `validateKit`, `cast-seed.ts` and the mint probe):
 
@@ -202,7 +207,7 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
   `instanceId` or `instance`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
-  `instanceId` or `instance`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
+  and `instanceDelete` `instanceId` or `instance`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
   one unchanged `{document}` as its whole body or in a JSON object wrapper; the `consentEntry` address `requestUri`. A value counts as carried only in what the
   route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
   fix one.
@@ -313,7 +318,7 @@ package generates this table from the selection expressions.
 | `pages` | one task per name; display tasks only wait, capture or `open`; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
 | page run | every navigation hop and request on the allowed origins or `extraOrigins`; no secret leaves for an extra origin; R10 | a blocked request is logged; a step that cannot finish, or a secret sent off the allowed origins, ends the case `error`; R10 as stated there |
 | `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
-| `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
+| `ownerReadScope` | values exactly `{source}`, `{sourceAlias}` or `{instance}`; no name Core's query interface defines | refusal |
 | `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
 | `clientView` | a non-empty string | refusal |
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
@@ -409,7 +414,7 @@ can build in `configurations.builds`; it never learns which case asks. The close
 | `readBudget` | `{ "requests": n }`, 1 to 1000 | refuse reads past n per grant | read n + 1 is refused |
 | `secondOwner` | `true` | provision a second owner account and write its credential to the env file | a distinct Core subject at setup |
 | `confidentialClient` | `true` | accept confidential clients | token endpoint authentication methods in discovery |
-| `traceConnects` | `true` | run the server so that every outbound internet connection it opens is recorded from outside its process (a host trace of its connect calls), and answer the faults `outbound-mark` and `outbound-since` of section 4.12. A server that holds a client by the address of its metadata document fetches it: the suite sets aside connections to the addresses of the host it published client documents on | the launcher's own record; the product's replies name the authorization server it uses |
+| `traceConnects` | `true` | run the server so that every outbound internet connection that it or any process it started opens is recorded from outside (a host trace of its connect calls), and answer the faults `outbound-mark` and `outbound-since` of section 4.12. A server that holds a client by the address of its metadata document fetches it: the suite sets aside connections to the addresses of the host it published client documents on | the launcher's own record; the product's replies name the authorization server it uses |
 | `durable` | `true` | keep all state in `$PDPP_STATE_DIR` across a restart | a read-back after the suite restarts the instance |
 | `historyLoss` | `true` | start from a state directory whose change history is discarded while grants and records remain | Core's change reads after setup |
 | `hostedIdentity` | `true` | sign owners in through the product's own hosted identity service instead of local accounts | the sign-in page origin |
@@ -443,7 +448,8 @@ both when the product needs an API credential and a browser session. `ownerNarro
 `credential: "mint"`: the suite mints each through the `ownerTokenMint` route and probes it before use (K-e); a kit
 that mints any other actor, or mints with no `ownerTokenMint` route, is refused. `signIn: "signer"` has the owner sign
 in on the product's page with a wallet key: `signerKey` is a reference to that key, which the launcher writes to the
-env file, and the suite signs only through its own signing policy and never logs or keeps the key. `pageSession` gives
+env file, and the suite signs only through its own signing policy and never logs or keeps the key. `renewedAtStart` on
+`owner` says the bring-up issues a new bearer on every start, so the suite may spoil the one it holds. `pageSession` gives
 the owner's page session as a cookie the product's bring-up issued. A page
 sign-in starts at `addresses.signIn`. `presentation` says how the suite sends the credential or session later: bearer,
 cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
@@ -612,7 +618,8 @@ established it). The held-data case then expects the offered-deletion instructio
 
 Consent readbacks. The selection fixture's issuance journal is the owner's grant listing (`ownerGrants`) read before
 the client's request and after its outcome, on both the pushed and the api-approval flows; retained display values
-come from the `grantConsent` record's `display_values`. Declaration text from steps before the final review is read
+come from the `grantConsent` record's `display_values`. A record that keeps the wording of earlier steps in a list of its
+own names that list as `returns.earlierDisplayValues`. Declaration text from steps before the final review is read
 from those steps' own `declarationLabel` captures. The conditions a final review represents as Core-enforced are the
 `show` task's `coreConditions` capture region (its items, or its lines; a named region a settled page does not draw
 is an observed absence), and a refusal states its own as `core_conditions`. A condition the owner proposes travels
@@ -635,11 +642,27 @@ Producer decisions. The record rules about append-only duplicates and conflicts,
 disposable instance the suite opens itself: it registers a fresh connection of its operator source
 (`https://pdpp-conformance.invalid/source/operator`, streams `operator_append` and `operator_mutable`, which the product
 declares beside its other fixture sources and lists in `sourceAliases`), mints the owner credential for that connection, and
-writes through `ingest`. The product's reply to a submitted record is its own; a kit says where it states the decision with
+writes through `ingest`. A product that chooses a connection's id itself declares `instanceCreate` in place of `instanceRegister`
+and `ownerTokenMint`: the owner's own credential then writes and reads, and the kit's `ownerReadScope` names the parameter that
+limits an owner read to one connection (`{instance}`). With `instanceCreate` the suite
+first writes one delete of a key it never wrote to the new connection, so a product that answers for a connection only after
+its first write can be read while it holds no record. Where the owner token's introspection names another handle for that
+connection (`pdpp_instance_bindings`, Core 2002), owner reads and record comparisons use the handle. The product's reply to a submitted record is its own; a kit says where it states the decision with
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
 Each operator stream also declares an optional number `amount` and string `unit`: for the projection-meaning rule (Core 4.3-8) the suite writes one record that holds both, and has the owner approve one client grant that names the unit and one that leaves it out.
+
+Profile token kinds. `companionToken` (`kind`, `path`) states the one token kind beyond `client` and `owner` that the resource
+server accepts: the credential that one request with several approved details gives. The suite asks for such a credential,
+reads `path` with it and without a credential, and holds `pdpp_token_kinds_supported` against the kind (Core 2045). When only another
+protected resource of the deployment accepts the kind, add `otherResource: true`: this resource must then refuse the valid
+credential on `path` with 403 and not advertise the kind; a resource that serves it is held to advertising it. A product
+with no such kind answers `extension-profiles` false and declares nothing here.
+
+Companion binding (Core 1333). The one-detail rules are Not applicable only when the product says it has a credential over
+several grants and gives one: the kit states `companionToken`, or the authorization server's metadata advertises
+`pdpp_package_disconnect_endpoint`. Accepting two details and issuing one token is not such a statement.
 
 HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
 lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
@@ -758,15 +781,19 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
 | `wall-clock-offset` `--arg <seconds>` | stopped | set the wall clock the product reads at every later start of this instance, as a whole number of seconds from the machine's (a negative number sets it back; `0` sets it right); the verb is not offered without the means to shift a process's clock | none |
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
-| `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
-| `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`; or one client revocation of a credential that covers one active and one ended grant, with `n` 1 and only the active grant named to `child-write-observe`) | none |
+| `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen. A product that keeps the endings of one action in one transaction has undone the earlier one: after reading the store, answer `"precedingGrantId":null,"together":true` |
 | `outbound-mark` | running | in an instance started with `traceConnects`: the position, as a whole number, that the trace of the server's outbound connections has now | the number |
-| `outbound-since` `--arg <n>` | running | the internet connections (not local sockets) the server's process opened after position `n` of that trace | `[{"family":"inet"\|"inet6","address","port"}]` |
+| `outbound-since` `--arg <n>` | running | the internet connections (not local sockets) the server, or any process it started, opened after position `n` of that trace | `[{"family":"inet"\|"inet6","address","port"}]` |
+| `outbound-open` | running, optional | the internet connections the server, or any process it started, holds open now and did not accept on one of its own listeners. Without it, a server that connects elsewhere when it starts (to look for updates, say) cannot be measured as one deployment | the same list |
 | `pending-action-write-arm` | running | make the next open of the file the product records an owner action taken while its history is unavailable in fail once with an I/O error, from outside the product | none |
 | `pending-action-write-observe` | running | read, from the machine's own trace, whether that open failed as made; detach the fault, and be safe to repeat | `{"failed":true\|false}` |
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
 | `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
+| `history-store-fault` | running | take the store the authorization history is kept in out of the product's reach, from outside the product and without changing what it holds | none |
+| `history-store-repair` | running | undo `history-store-fault`, and be safe to repeat | none |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
+| `declaration-fetch` `--arg <scenario>` | either | retrieve a declaration in one scenario and report what happened (section 4.13) | one trace |
 | `stream-completeness` `--arg <json>` | running | read, read-only from outside the product, whether the product's store holds a completion receipt for `{"source","instance","stream"}`; exit 3 when the store has no such table | `{"state":"complete"\|"not-complete","read":"<raw value>"}` |
 | `stream-complete` `--arg <json>` | running | record the empty stream `{"source","instance","stream"}` complete through the product's own owner route and read the receipt's live count | `{"liveCount":<n>}` |
 
@@ -779,14 +806,77 @@ family's `loadAuthorizationState`.
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `pending-action-write-arm` with `pending-action-write-observe` give `failNextPendingActionWrite` and `observePendingActionWriteFailure`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `pending-action-write-arm` with `pending-action-write-observe` give `failNextPendingActionWrite` and `observePendingActionWriteFailure`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-store-fault` with `history-store-repair` gives `interruptHistoryReads` and `repairHistoryReads` (Core 1739); `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
-list and never the durability statement's prose. The kit declares the optional features the product does not offer in
+list and never the durability statement's prose. `singleStoreNoReplica` (`{ "source": "..." }`) states that the product keeps one store and runs no replica of it; with an empty list, only this makes the rules about a replica or about unavailable history (Core 1820, 1826) not applicable, and without it they stay undecided. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
-`lifecycle-compaction`, `provider-native-source`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
-applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `revocationEndpoint` is the RFC 7009 address the kit states on its own (`url`, which may use the run's `{as}` base, and `source`): the AS-25 cases compare the discovery document's `revocation_endpoint` with it, and with none declared they end not-run naming it. `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
+`lifecycle-compaction`, `advance-erasure`, `provider-native-source`, `partial-update`, `browser-cross-origin`, `byte-ranges`, `lifecycle-query-limit`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
+applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `advance-erasure` says that no owner can choose a deletion before a grant ends (Core 1578, "MAY"); a kit that declares it must have no `{timing}` or `{advance}` in `routes.grantErase`, and an immediate deletion is still judged. `partial-update` says that no profile the server implements defines partial-update instructions, so it takes whole records only (Core 412, "MAY define"); 4.6-12 is then Not applicable. `browser-cross-origin` says the deployment supports no browser cross-origin client (Core 2494); 8.17-21 is Not applicable only when a preflight from another loopback origin is also given no `access-control-allow-origin`. `byte-ranges` says the file read serves no byte ranges (Core 2370, "if range requests are supported"); 8.L2370a is Not applicable only when the suite's ranged read is also given the whole file with status 200 and no `Accept-Ranges: bytes`. `revocationEndpoint` is the RFC 7009 address the kit states on its own (`url`, which may use the run's `{as}` base, and `source`): the AS-25 cases compare the discovery document's `revocation_endpoint` with it, and with none declared they end not-run naming it. `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
 
 For `provider-native-source`, a matched and mismatched admission refusal is Not applicable only with that explicit absence statement; without it, the binding is Inconclusive.
+
+### 4.13 Declaration retrieval traces
+
+For a product whose authorization server retrieves source declarations (Core 942, 944), however it retrieves them: from a
+URL, a registry, a package or anything else reached over the network. The kit states `declarationRetrieval.source` and
+offers `fault declaration-fetch --arg <scenario>`. The verb prints what happened and nothing else: **the suite judges**.
+The records are AS-48a to AS-48d, 5.R942-1, 5.R942-2, 5.R942-3a, 5.R942-3b, 5.R944-1 and 5.R944-2. A trace is the kit's
+report of its own product, so a result that rests on it is product-declared.
+
+The product's own retrieval code runs under a network policy and against servers the kit controls. The suite names one of
+three scenarios:
+
+| Scenario | What the kit arranges |
+|---|---|
+| `accepted-pointer` | a pointer the product accepts, answered with a redirect inside the policy |
+| `redirect-outside-policy` | a pointer the product accepts, answered with a redirect to a target the policy does not allow |
+| `remote-schema-reference` | an accepted pointer whose declaration needs a remote schema |
+
+A trace is one JSON object:
+
+```json
+{
+  "outcome": "rejected",
+  "refusal": "the redirect target is outside the network policy",
+  "attempts": [
+    { "hop": 0, "url": "https://registry.example/declaration", "credentialHeaders": [], "remoteSchemaRetrieved": false,
+      "validation": { "resolved": ["203.0.113.5"], "allowed": ["203.0.113.5"], "at": 1 },
+      "connection": { "address": "203.0.113.5", "at": 2 } },
+    { "hop": 1, "url": "https://internal.example/declaration", "credentialHeaders": [], "remoteSchemaRetrieved": false,
+      "validation": { "resolved": ["10.0.0.7"], "allowed": [], "at": 3 } }
+  ]
+}
+```
+
+- `attempts` is every request of the one retrieval, in the order made, from the declared pointer to the declaration: a
+  challenge, a token request, each redirect. `hop` counts redirects only: 0 for the pointer and every request the product
+  makes itself, one more for each redirect followed or refused. The first attempt names the accepted pointer's host.
+- `validation` is the network-policy decision made for this attempt: what the name resolved to, what of that was allowed,
+  and when. `connection` is the socket then used; leave it out when the attempt was refused before connecting. `at` is any
+  number that orders the events of one trace; two events with one value have no order.
+- `credentialHeaders` names every credential the request carried (`Authorization`, `Cookie`, `Proxy-Authorization`; a
+  credential sent in a URL or a body is listed as `url` or `body`).
+- `remoteSchemaRetrieved` is true when a schema the declaration points to was fetched.
+- `outcome` is what the product did with the declaration. A `rejected` trace gives the product's reason in `refusal`.
+
+**Credentials.** Core 942 retrieves a declaration "without ambient credentials", so a credential the product held before
+the retrieval fails, on every hop. A server that gives anyone a token on request is the one exception, and only when the
+trace shows it:
+
+- the attempt that asked: `challenged: true` (401 with `WWW-Authenticate`);
+- a later attempt that got the token: no `credentialHeaders`, to the host the accepted pointer names, with
+  `issuedTokenSha256`, the SHA-256 (lowercase hex) of each token its answer returned;
+- each attempt that used it: `Authorization` with `credentialSha256`, the SHA-256 of the token sent (the value after the
+  scheme), only to the origin that asked.
+
+Anything else sent counts as ambient: a cookie, a token the trace does not show being issued, a token sent on to a
+redirect target. Never put a token in a trace.
+
+**What cannot be checked is Not run, never a pass**, with the reason: a hop that is missing (the first is not hop 0, a
+number is skipped, no redirect shown for the two redirect scenarios), a connection whose order against its check cannot
+be told, a refusal without a `refusal`, no connection to the pointer, or an accepted-pointer control the product did not
+accept. What a trace does show can still fail a record. Exit 3 leaves the records Not run naming the control; output that
+is not a trace does too.
 
 ## 5. The run, in order
 
@@ -818,6 +908,10 @@ and carries `{sessionId}` exactly once (section 6.8). In the pushed authorizatio
 `contractDocument` (starting with `{as}`, `{rs}` or `{app}`) is where the product serves one of its contract documents,
 with `{version}` where the version goes; the suite reads every contract the product serves there and compares the set
 with the signed release inventory (section 8.2).
+
+Optional `addresses.healthBuildHeader` is an HTTP field name, not an address. Its health reply must report one
+full lowercase commit (40 or 64 hexadecimal characters), optionally at the end of a version followed by `+`,
+with optional `-dirty`, `+dirty` or `.dirty`. Missing, malformed, multiple or body-conflicting values cannot establish build equality.
 
 ### 6.2 Routes
 
@@ -866,11 +960,16 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `recoveryApprove` | `owner` | POST, PUT |
 | `reviewDecision` | `owner` | POST, PUT |
 | `instanceRegister` | `owner` | POST, PUT |
+| `instanceCreate` (returns `connectionId`) | `owner` | POST |
 | `ownerTokenMint` | `owner` | POST |
 | `viewChange` | `owner`, `operator` | POST, PUT, PATCH |
 | `instanceDisconnect` | `owner` | POST, DELETE |
+| `instanceDelete` | `owner` | POST, DELETE |
 | `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
 | other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
+
+A paged `ownerGrants` answer is followed as Core's lists name their pages: while it says `has_more: true`, the suite
+sends the route again with `?cursor=<next_cursor>`.
 
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
@@ -893,7 +992,7 @@ product serves it at another address than `ownerOffer`; the suite reads `ownerOf
 `lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
 it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`
 is the owner's declared recovery of a history found not current; the suite posts it only on the throwaway instance and
-reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814). `persistedGrantVersions` lists the grant-document versions the product's authorization reader supports (the persisted-reader cases, AS-21, damage one of two stored grants and judge the reader's decision for each).
+reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814). `persistedGrantVersions` lists the grant-document versions the product's authorization reader supports (the persisted-reader cases, AS-21, damage one of two stored grants and judge the reader's decision for each; the authorization-server case for AS-21a, AS-21b and Core 1477 then changes stored grants one at a time instead of the whole store).
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
@@ -958,7 +1057,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{issuer}`, `{peer.<kind>}` | bodies of `clientRegister`, `declarationSubmit` and `app*` routes |
 | `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust`; `{client.id}` also in `ownerClientEnd` and `ownerClientOffer` |
 | `{actor.login}`, `{actor.secret}` | the `signIn` route body; `text` commands of the `sign-in` task |
-| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
+| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`, `{instance}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete`; `{record.key}` also in `blobUpload`, naming the record the blob belongs to |
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
 | `{document}` | the whole body of `declarationDocumentSubmit`, or exactly one unchanged member of a JSON wrapper outside arrays |
@@ -1002,10 +1101,18 @@ for naming a connection: it must not name any value used as an identity credenti
 credential is never sent as a connection id. A name starts with a letter (`[A-Z][A-Z0-9_]*`); an alias that still
 contains `${` after filling, or is empty, is refused. Without an entry the suite uses its own handle. For the fixture
 source of a multi-instance product the suite writes two connections; the value may then be `{ "first": ..., "second": ... }`,
-and a plain value names the first connection only (the second keeps the suite's own handle).
+and a plain value names the first connection only (the second keeps the suite's own handle). A third member, `secondOwner`,
+names the connection that `identities.secondOwner` has for that source on a server started with the `secondOwner`
+configuration. A kit that builds that configuration and does not state `ownerSubjects: "single"` gets the owner isolation
+cases measured inside one server: the suite starts a throwaway server with both owners, writes one record as the second owner
+with the `ingest` route, and reads as each owner. Without `secondOwner` in the entry the suite writes under its own handle.
 A product may serve a different handle in its rows than it accepts for writing. For a seeded connection, `{instance}` in
-`ingest`, `instanceRegister`, and `instanceDisconnect` uses the applicable `connectionAliases` handle (or the served
+`ingest`, `instanceRegister`, `instanceDisconnect`, and `instanceDelete` uses the applicable `connectionAliases` handle (or the served
 handle when no alias is set), while `{instanceId}` in these controls continues to identify the served row.
+`instanceDelete` is the owner's route that deletes a connection with its records, for a product whose `instanceDisconnect`
+only stops the connection and keeps what it stored. The cases about a handle that names no stored instance use it, and the
+suite puts the connection back from its whole-store backup. Without it those cases use `instanceDisconnect`; when a client
+can still read the records after that route, the suite cannot tell a kept connection from a served deleted one, and says so.
 `connectionSetup` declares the order in which such a source's connection is set up, as a fixed variant the kit
 chooses, never by trial: `register-first` (the default) registers the connection under the owner's credential
 (`instanceRegister`), then mints an owner credential for it (`ownerTokenMint`); `mint-first` first mints an owner
@@ -1014,7 +1121,8 @@ credential. A product whose mint refuses an unknown connection declares `registe
 credentials are limited to one source, and so refuses to register another source's connection under the owner's
 own credential, declares `mint-first`. The suite does not fall back from one order to the other, and then writes
 and reads under the minted credential. `ownerReadScope` adds query parameters to an owner read; each value is exactly
-`{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface or the suite's own reads use:
+`{source}`, `{sourceAlias}` or `{instance}`. A name valued `{instance}` is how the product limits an owner read to one
+connection; the suite sends it only on a read of one connection. Intake refuses a name Core's query interface or the suite's own reads use:
 `changes_since`, `cursor`, `expand`, `expand_limit`, `fields`, `filter`, `instance_id`, `limit`, `order`, `since`,
 `sort`, `source`, `stream`, `streams`, `until`, `view` (`CORE_QUERY_MEMBERS` in `src/harness/kit/kit-config.ts`). `authorizationEntry.parameters`
 adds authorization request parameters, only from this closed list of OpenID Connect request parameters: `acr_values`,
@@ -1096,11 +1204,15 @@ text. A `text` into a date or date-time control is the instant the case chose, w
 control would change (a time of day in a date control) or its own bounds refuse stops the task. `["check", by, selector]` and
 `["uncheck", by, selector]` put a checkbox in the stated state and press it only when it is in the other state; a
 disabled control that would have to change stops the task, and on `click` too, a fourth member `"if-offered"` leaves the command out when the
-page has no such control. `["each", list, name, commands]` repeats `commands` once for each item of a list the case
+page has no such control. Such a control
+gets 1.5 seconds from the last change of the page (the task began, a control appeared, or one was pressed). `["each", list, name, commands]` repeats `commands` once for each item of a list the case
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
-the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
+the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. An `approve` task may repeat over
+`decision.declineDetails` (one item per declined detail, with its `{index}` in the request, from 0) when the product reviews
+several details of one request together and issues one credential for the approved ones: the suite then runs the checks of a
+credential that covers several grants. Only decision tasks that
+narrow take the other lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
 any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait, capture or `open`: the kit
 cannot type, click or navigate before the capture, except that `["open", by, control, target]` presses a control again until a list the page keeps closed shows (the owner's apps page keeps each source's grants behind "Show apps"). `["offered", by, selector]` lets a task go on only when the page offers that control: a page that does not offer it ends the task as not offered, and the owner's action goes by the kit's route for it (`grantEnd`, `grantErase`). `["capture", name, selector, "text" | "render" | "content" | "lines"]` (a CSS selector; `lines` is the text of every element the selector matches, one line each)
@@ -1111,8 +1223,10 @@ steps (the suite reads nothing there and decides nothing); the selector says whe
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 
-`["final-review"]` is an argumentless, top-level boundary available once in a
-`narrow`, `set-expiry` or `set-language` task. Put the choice and its Continue
+`["final-review"]` is an argumentless, top-level boundary available once in an
+`approve`, `narrow`, `set-expiry` or `set-language` task. Put it in `approve` when
+the exact terms appear only on a page after the first one: the suite then reads the
+last page also when the owner changes nothing. Put the choice and its Continue
 step before the marker, then a required final Allow click after it. The latter
 may be preceded by waits or offered-control checks, but not by further edits.
 The final page must match the kit's `show` task. The suite reads that page and
@@ -1130,8 +1244,23 @@ A final review attributes the client's claims with the client's name, or with th
 
 The `accessMode` capture of the `show` task holds the words that tell the owner whether access is ongoing or one-time. The suite
 knows "Ongoing access" and "One-time access". If your page says it another way, give how the wording of each mode starts in
-`accessModeWords` (for example `{"continuous": ["Until you remove it"]}`). Words that fit both modes state neither, so a page
+`accessModeWords` (for example `{"continuous": ["With no end date"]}`). Words that fit both modes state neither, so a page
 that says the same for both has not shown the mode.
+
+The `expiresAt` capture of the `show` task holds the words that tell the owner when access ends. A page that draws nothing there
+shows no end date. If your page says so in words, give how that wording starts in `noExpiryWords` (for example
+`["With no end date"]`).
+
+The owner's confirmation of a deletion says what the client must do, and that this is not proof of deletion. The suite knows
+"must stop using" and "must delete". If your confirmation says it another way, list those words in `clientDutyWords`.
+
+The `retention` capture of the `show` task holds the words that tell the owner how long the app keeps its copy. The suite knows
+"Deleted after 30 days" and "Anonymized after 30 days". If your page says it another way, give the words that stand right before
+the duration in `retentionWords` (for example `{"delete": ["erases its data after"]}`). Only the first sentence counts. It
+starts with your words, or with the client's name first: the one the `requesterLabel` capture shows, or one of your
+`requesterWords`. It ends with the duration, and may add "or sooner" or "or earlier", alone or with "if you ask" ("Reader erases
+its data after 30 days, or sooner if you ask."), which leaves the longest time as it is. A sentence with any other words could
+set a condition or deny the limit, so the suite does not read it, and the page is judged as one that shows no limit.
 
 Core asks that a final review keep four kinds of content apart: who asks, what they declare about their policy, the data, and
 what they claim. Whether a page does so is a person's reading of its words. Name where the page keeps each one with `text` or `lines`
@@ -1294,15 +1423,17 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 | `multi-resource` | 2038 | RS | discovery: the resource metadata `resource` of each listed resource |
 | `signed-blob-redirect` | 2597 | RS | probe: a blob read after `blobUpload` |
 | `owner-narrowing` | 1250 | AS | binding: page task `narrow`; probe: the consent page offers an optional stream |
-| `declaration-retrieval` | 934, 942 | AS | probe: submit a declaration pointer; the `declaration-host` peer logs a fetch |
+| `declaration-retrieval` | 934, 942, 944 | AS | retrieves: the traces of section 4.13; retrieves none: name a declaration by URL in the requests `declarationPointerProbe` gives, at an address the run listens on; each is refused and nothing connects |
 | `freshness-metadata` | 2175 | RS | probe: the `freshness` member of stream listings, stream metadata and record lists |
 
 ### 7.2 Sources and intake checks
 
-Every answer and limit has a `source`: an `https://` URL, `repo:<path>#L<n>` (or `#L<n>-L<m>`) in the pinned product
-commit, or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A statement id is not a source. Intake:
+Every answer and limit has a `source`: an `https://` URL, a place in the pinned product commit (`repo:<path>#L<n>`,
+`#L<n>-L<m>`, or `repo:<path>#text=<words>` for the one line that holds these words), or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A statement id is not a source. Intake:
 
-- fetches each URL and reads each repository line; one that does not resolve, or a blank line, is a refusal. Every
+- fetches each URL and reads each repository line; one that does not resolve, or a blank line, is a refusal, and so are
+  words that no line or more than one line of the file holds. Cite words where the file changes often: a line number
+  goes wrong, without a warning, when a line above it is added. Every
   intake fetch (sources, `subjects`, `jwksUri` by the suite peer) is `https` only, carries no credential or cookie,
   refuses an address that resolves to a loopback, private, link-local or suite-owned network, follows at most three
   redirects and checks each hop the same way, and stops at 10 MiB or 10 s;
@@ -2164,7 +2295,7 @@ Every document written for `/2` stops validating on its contract id and `schemaV
 | `returns` are plain paths | remove filters |
 | page tasks: one per name; display tasks only wait or capture; `text` values are case values; decision tasks end with their decision click; `approve` and `deny` click different controls | move typing and clicking out of display tasks; end each decision task with its click |
 | page and route URLs: no `//`, no backslash | fix the path |
-| `ownerReadScope` values are `{source}` or `{sourceAlias}` | replace `${NAME}` values |
+| `ownerReadScope` values are `{source}`, `{sourceAlias}` or `{instance}` | replace `${NAME}` values |
 | `authorizationEntry.parameters` cannot set reserved names | remove them |
 | `sourceAliases` targets distinct | give each suite source its own product name |
 | `peers.registrations[].jwksUri` on `{app}` | host the keys on the app's origin |

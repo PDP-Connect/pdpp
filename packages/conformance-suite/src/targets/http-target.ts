@@ -49,15 +49,17 @@ import { publishedFailure } from "../harness/published-failure.ts";
 import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
-import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
+import { type InProcessResponse, type PdppResponse, request, resolveResponseLink } from "../harness/http.ts";
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
+import type { CompanionAuthorization } from "../harness/families/authorization.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
-import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
+import { severalGrantsFromKit } from "../harness/families/several-grants-from-kit.ts";
+import { ownerSetsExpiry, shortGrantEnding, suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
-import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { AuthorizationJourney, type InstancePick } from "../harness/journey/authorization-journey.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
@@ -66,13 +68,13 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId, sourceAliasOf } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { companionTokenProbe, type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect, kitIntrospectByScope } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
-import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
+import { otherOwnerServerOpener, sharedOwnerServerOpener, sharesServerBetweenOwners } from "../harness/seed/other-owner-server.ts";
 import { type RevocationInterruption, revocationInterruption } from "../harness/families/revocation-interruption.ts";
 import { caseChannelFromEnv, onProductBoot, onProductRecovery, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
@@ -89,8 +91,8 @@ import { ownerQueryNow, ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
 import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
-import { missingBindingLoader, persistedStateLoader } from "../harness/seed/persisted-state-load.ts";
-import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
+import { missingBindingLoader, persistedStateLoader, storedGrantFault } from "../harness/seed/persisted-state-load.ts";
+import { ownerDeleteUndo, ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
 import { syncHistoryOfKit } from "../harness/seed/sync-history.ts";
@@ -102,7 +104,7 @@ import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
 import type { ResourceControls, ResourceGrant, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import type { IntrospectedIssuance } from "../harness/separated-introspection.ts";
-import { kitResourceControls } from "../harness/seed/record-writes.ts";
+import { kitResourceControls, seededRecordsOf } from "../harness/seed/record-writes.ts";
 import type { Evidence } from "../report/result.ts";
 import { observeBoundTopology } from "../harness/kit/topology-evidence.ts";
 import { type ApplicabilityDeclarations, validTopologyEvidence } from "../requirements/applicability.ts";
@@ -260,6 +262,15 @@ function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: rea
 export function needsConfidentialRestart(parameters: { readonly configurations?: { readonly builds: readonly string[] } | undefined }): boolean {
   return parameters.configurations === undefined || parameters.configurations.builds.includes("confidentialClient");
 }
+
+/** The `fetch_url` the resource server put on one file's `blob_ref`, as the grant's token lists the stream (Core: get a blob). */
+async function recordFileLink(queryBase: string, stream: string, token: string, blobId: string): Promise<string | undefined> {
+  const list = await request(queryBase, `${new URL(queryBase).pathname.replace(/\/$/u, "")}/streams/${encodeURIComponent(stream)}/records`, { token, query: { limit: "100" } });
+  const rows = (list.json as { data?: readonly { data?: { blob_ref?: { blob_id?: unknown; fetch_url?: unknown } } }[] } | undefined)?.data;
+  const link = list.status === 200 ? rows?.map((row) => row.data?.blob_ref).find((ref) => ref?.blob_id === blobId)?.fetch_url : undefined;
+  return typeof link === "string" ? resolveResponseLink(list, link) : undefined;
+}
+
 
 export class HttpTargetAdapter implements TargetAdapter {
   private readonly seededDeclarationIdentity = {};
@@ -463,8 +474,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       approved: { readonly clientId: string; readonly logicalSource: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly storedAlias?: string; readonly requiredFields?: readonly string[] }
     ): Promise<IntrospectedIssuance | undefined> => {
       const issued = grant.issuanceCapture;
-      const handle = grant.handles?.[approved.stored];
       const delivered = deliveredGrant(issued?.json);
+      const handle = grant.handles?.[approved.stored] ?? soleHandle(delivered, approved.stream);
       const revision = object(delivered.source_declaration).version;
       const streams = Array.isArray(delivered.streams) ? delivered.streams.map(object) : [];
       const floor = streams.find(({ name }) => name === approved.stream)?.required_fields;
@@ -495,7 +506,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (!requiredFields) return {};
       const selection = [{ name: streams.primary, fields: [...new Set([...requiredFields, "id", "title"])], instanceIds: [instances.first] }];
       requireHeld(fixture.storedInstances, selection);
-      const instancePicks = unnamedInstancePicks(selection, fixture);
+      const instancePicks = unnamedInstancePicks(kit, selection, fixture);
       const primary = { logicalSource: fixture.sourceId, sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, ...(fixture.firstInstanceAlias !== undefined && { storedAlias: fixture.firstInstanceAlias }), requiredFields };
       const grantPrimary = (client?: { readonly id: string; readonly redirectUri: string }) =>
         journey.grant(selection, { sourceId: fixture.sourceId, ...(instancePicks && { instancePicks }), ...(client && { client }) });
@@ -506,11 +517,14 @@ export class HttpTargetAdapter implements TargetAdapter {
       const foreign = (kit.parameters.seed as { readonly foreign?: { readonly stream: string; readonly data?: Record<string, unknown> } } | undefined)?.foreign;
       const alias = kit.parameters.sourceAliases?.[FOREIGN_SOURCE];
       const stored = connectionOf(kit, FOREIGN_SOURCE, "suite-alternate-source-connection");
+      // The kit's own name for that connection is what the suite writes under, not a handle the product serves: a request
+      // names none then, and the one connection of the source is the answer.
+      const named = kit.parameters.connectionAliases?.[FOREIGN_SOURCE] === undefined;
       const otherSource =
         foreign && alias && stored
           ? await capture(
               await journey.grant(
-                [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: [stored] }],
+                [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: named ? [stored] : [] }],
                 { sourceId: FOREIGN_SOURCE }
               ),
               { clientId: journey.client().id, logicalSource: FOREIGN_SOURCE, sourceId: productSourceId(kit, FOREIGN_SOURCE), stream: foreign.stream, stored }
@@ -556,15 +570,19 @@ export class HttpTargetAdapter implements TargetAdapter {
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
-    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it.
+    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it. A
+    // product with one owner bearer for every source is asked about that bearer, whose answer holds each source's bindings.
     const ownerContexts =
-      mint && aliases && fixture
+      (mint || (routeContext(kit).credentials.owner !== undefined && kit.parameters.identities?.owner?.presentation?.kind === "bearer")) && aliases && fixture
         ? async () => {
             const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
             const answers = [];
             for (const source of sources) {
-              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: sourceAliasOf(kit, source) }, routeContext(kit));
-              if ("token" in credential) {
+              const standing = routeContext(kit).credentials.owner;
+              const credential = mint
+                ? await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: sourceAliasOf(kit, source) }, routeContext(kit))
+                : { token: standing ?? "" };
+              if ("token" in credential && credential.token !== "") {
                 answers.push({ source, ...(await introspect(credential.token, credential.token)) });
               }
             }
@@ -591,6 +609,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(pairwise && { pairwiseCaptures: pairwise }),
         queryBase,
         ...(this.outboundTrace && { outbound: this.outboundTrace }),
+        ...(shortLived && { shortenTokens: shortLived }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
           const metadataIssuer = kit.bases.as ?? this.baseUrl;
@@ -660,6 +679,12 @@ export class HttpTargetAdapter implements TargetAdapter {
             if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
             return counted;
           },
+          open: async () => {
+            await trace();
+            // A launcher that offers no such fault leaves the measurement as strict as it was: every connection since the start counts.
+            const seen = await channel.fault("outbound-open").catch(() => undefined);
+            return seen === undefined ? undefined : (JSON.parse(seen) as readonly Connect[]);
+          },
           ownListeners: async () => {
             await trace();
             const topology = await this.boundTopology();
@@ -695,6 +720,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       metadataUrl,
       ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
+      ...(kit.parameters.singleStoreNoReplica && { singleStoreNoReplica: kit.parameters.singleStoreNoReplica }),
       ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       ...healthAndBuild(kit),
@@ -873,7 +899,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), declarationSnapshot: () => this.seededDeclarationIdentity, ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), declarationSnapshot: () => this.seededDeclarationIdentity, ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(this.config.kit.parameters.persistedGrantVersions && { storedGrantFault: storedGrantFault() }), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...severalGrantsOf(this.config.kit, journey), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${publishedFailure(error)}\n`);
         this.journey = undefined;
@@ -890,7 +916,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         }
         requireHeld(seeded.fixture.storedInstances, selection);
         this.journey ??= AuthorizationJourney.open(kit);
-        const instancePicks = unnamedInstancePicks(selection, seeded.fixture);
+        const instancePicks = unnamedInstancePicks(kit, selection, seeded.fixture);
         return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId, ...(instancePicks && { instancePicks }) });
       };
       const grantFromPreset: NonNullable<ResourceKitParts["grantFromPreset"]> = async (preset) => {
@@ -900,7 +926,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(kit);
         // A preset names no connected account, so a product with several asks which to share: the cast's first instance.
         const { cast } = seeded.fixture;
-        const instancePicks = (seeded.fixture.storedInstances?.length ?? 0) > 1 ? [{ stream: cast.streams.primary, instance: cast.instances.first }] : undefined;
+        const instancePicks = unnamedInstancePicks(kit, [{ name: cast.streams.primary, instanceIds: [] }], seeded.fixture);
         return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset, ...(instancePicks && { instancePicks }) });
       };
       // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
@@ -961,7 +987,27 @@ export class HttpTargetAdapter implements TargetAdapter {
                   },
                 }),
               }),
+              ...(sharesServerBetweenOwners(kit.parameters) && {
+                openSharedOwnerServer: sharedOwnerServerOpener({
+                  channel: runChannel,
+                  queryBase,
+                  run: kit,
+                  seed: async (server, base) => {
+                    const journey = await AuthorizationJourney.open(server);
+                    try {
+                      const { fixture, freshOwnerReader, originals } = await seedResourceCast({ queryBase: base, run: server, session: await journey.ownerSession() });
+                      const { instances, records, streams } = fixture.cast;
+                      const data = originals.get(`${instances.first}\u0000${streams.primary}\u0000${records.shared}`);
+                      if (data === undefined) throw stop.fixture("first-owner-record", "The first owner's shared record, held as written");
+                      return { ownerToken: await freshOwnerReader(), record: { id: records.shared, data }, source: fixture.sourceId, stream: streams.primary };
+                    } finally {
+                      await journey.close();
+                    }
+                  },
+                }),
+              }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
+              ...companionTokenProbe(kit, () => (this as TargetAdapter).issueSharedGrants),
               ...ownerGrantListOfKit(kit),
               ...servedSourcesOfKit(kit, () => (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.streams.primary),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? sourceAliasOf(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
@@ -975,6 +1021,9 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(seeded.beforeOwnerDelete && { beforeOwnerDelete: seeded.beforeOwnerDelete }),
+              ...(kit?.parameters.identities?.owner?.renewedAtStart === true && { renewedOwnerToken: () => routeContext(kit).credentials.owner }),
+              ...(seeded.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: seeded.ownerRemovalDeletes }),
               ...(await this.localIntrospection(kit, seeded.fixture, queryBase,
                 seeded.fixture ? this.pairwiseCaptures(kit, seeded.fixture) : undefined
               )),
@@ -1006,6 +1055,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit, mintValues),
               ...introspectOf(kit, mintValues),
+              ...severalGrantsOf(kit, journey, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
@@ -1016,7 +1066,10 @@ export class HttpTargetAdapter implements TargetAdapter {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,
                 fields: primary.fields,
-                ...(kit.multiInstance && { instanceId: seeded.fixture.cast.instances.first }),
+                ...(kit.multiInstance && {
+                  instanceId: seeded.fixture.cast.instances.first,
+                  other: { instanceId: seeded.fixture.cast.instances.second, records: [seeded.fixture.cast.records.blobbed, seeded.fixture.cast.records.secondOnly] },
+                }),
               },
             }),
           };
@@ -1172,9 +1225,13 @@ export class HttpTargetAdapter implements TargetAdapter {
             stream: { name: stream.name, fields: stream.fields },
           }), checkedDiscoveryTopology: extra })
       : () => ({ checkedDiscoveryTopology: extra });
+    // The signed-redirect probe fetches the seeded file as an app does: by the link the grant's record read carries.
+    const file = fixture.blobs.find(({ instanceId }) => instanceId === fixture.cast.instances.first);
+    const fileLink = file && grant && stream ? await recordFileLink(options.queryBase, stream.name, grant.token, file.id) : undefined;
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(clientGrantStop && { clientGrantStop }),
+      ...(file && fileLink && { blob: { mediaType: file.contentType, url: fileLink } }),
       ...(grant && { grant }),
       ...(ownerRead && { ownerToken: ownerRead }),
       procedures,
@@ -1256,6 +1313,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       const { notes, receipts } = await observerReceipts({
         ...(serverTrace && { serverTrace }),
+        ...(this.config.kit?.parameters.absentCapabilities?.["byte-ranges"]?.source.trim() && { noByteRanges: true }),
         queryBase,
         fixture: seeded.fixture,
         grant,
@@ -1311,7 +1369,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         run: kit,
         session,
         originals: cast.originals,
-        removedByCases: [{ stream: streams.primary, id: records.deletable, instanceId: instances.first }],
+        // The owner-delete case (8.L2345c) removes the shared record of the first instance and one record of the other stream.
+        removedByCases: [
+          { stream: streams.primary, id: records.deletable, instanceId: instances.first },
+          { stream: streams.primary, id: records.shared, instanceId: instances.first },
+          ...seededRecordsOf(cast.originals, streams.unrelated),
+        ],
         addedByCases: [{ stream: streams.primary, id: SOURCE_SENTINEL_RECORD, instanceId: instances.first }],
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
@@ -1328,6 +1391,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         sourceId: cast.fixture.sourceId,
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
+      const ownerDelete = ownerDeleteUndo(() => this.wholeStore);
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
@@ -1340,7 +1404,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         grant: async (selection) => {
           requireHeld(cast.fixture.storedInstances, selection);
           this.journey ??= AuthorizationJourney.open(kit);
-          const instancePicks = unnamedInstancePicks(selection, cast.fixture);
+          const instancePicks = unnamedInstancePicks(kit, selection, cast.fixture);
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId, ...(instancePicks && { instancePicks }) });
         },
         multiInstance: kit.multiInstance,
@@ -1369,6 +1433,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restoreDeclaration = cast.declarationControls.restore;
       const restoreStore = async () => {
+        await ownerDelete.restore();
         await restoreDeclaration();
         await legacy.restore();
         await store?.restore();
@@ -1376,7 +1441,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, putBack: ownerInstance?.owed };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, ownerRemovalDeletes: ownerInstance?.removalDeletes, beforeOwnerDelete: ownerDelete.beforeOwnerDelete, putBack: () => ownerDelete.owed() ?? ownerInstance?.owed() };
     } catch (error) {
       return {
         controls: undefined,
@@ -1384,6 +1449,8 @@ export class HttpTargetAdapter implements TargetAdapter {
         restore: undefined,
         submitRecord: undefined,
         disconnectOwnerInstance: undefined,
+        ownerRemovalDeletes: undefined,
+        beforeOwnerDelete: undefined,
         putBack: undefined,
         ownerReadScope: undefined,
         fixture: undefined,
@@ -1535,6 +1602,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     return fresh ? await fresh() : kit && reference !== undefined ? secretOf(reference, kit.secrets) : this.config.ownerToken;
   }
 
+  /** A kit whose `instance.kind` is `throwaway` runs on a server the launcher started for this run, which holds only the suite's records. */
+  get multiInstanceOwnerNamespaceDisposable(): boolean {
+    return this.config.kit?.parameters.instance?.kind === "throwaway";
+  }
+
   get advertisedIssuer(): string | undefined {
     return this.config.kit?.bases.as?.replace(/\/+$/u, "");
   }
@@ -1592,17 +1664,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /**
-   * The kit's short-lived client (`expiry`) is granted the stream, the token is proven to read it, and the suite waits on
-   * the product's own clock until the grant's ending the product answered has passed. Null when the kit declares no such client.
+   * A grant that ends in about 20 seconds is given the stream, the token is proven to read it, and the suite waits on the
+   * product's own clock until the grant's ending the product answered has passed. The ending comes from the kit's short-lived
+   * client (`expiry`), or from the owner at approval when the kit's review takes `ownerExpiresAt`. Null when it has neither.
    */
   private async expiredKitToken(stream: string): Promise<string | null> {
     const kit = this.config.kit;
     const seeded = this.seededStreams.find((candidate) => candidate.name === stream);
-    if (!(kit && this.members.issueGrant && seeded && kit.parameters.clients?.some((c) => c.name === "expiry"))) {
+    const expiryClient = kit?.parameters.clients?.some((c) => c.name === "expiry") === true;
+    const ownerChooses = ownerSetsExpiry(kit);
+    if (!(kit && this.members.issueGrant && seeded && (expiryClient || ownerChooses))) {
       return null;
     }
     const grant = await this.members.issueGrant({
-      client: "expiry",
+      ...(expiryClient && { client: "expiry" }),
+      ...(ownerChooses && { ownerExpiresAt: shortGrantEnding() }),
       streams: [{ name: seeded.name, fields: [...seeded.fields] }],
     });
     if (!grant) {
@@ -1697,16 +1773,29 @@ export function queryBaseFromDiscovery(status: number, body: unknown, baseUrl: s
     : { queryBase, note: `note: pdpp_core_query_base names the resource server ${origin} by another loopback name; taken as the same server` };
 }
 
+/** The one handle an issued grant gives a stream; undefined when it gives none or several. */
+export function soleHandle(grant: Readonly<Record<string, unknown>>, stream: string): string | undefined {
+  const rows = Array.isArray(grant.streams) ? (grant.streams as readonly { readonly name?: unknown; readonly instance_ids?: unknown }[]) : [];
+  const ids = rows.find((row) => row?.name === stream)?.instance_ids;
+  return Array.isArray(ids) && ids.length === 1 && typeof ids[0] === "string" ? ids[0] : undefined;
+}
+
 /**
  * A product that holds several instances of the source asks which to share when a request names none for a stream. The owner
- * then picks the cast's first instance for each such stream, as for a preset.
+ * then picks the cast's first instance for each such stream, as for a preset. The page is asked for it by the kit's own name
+ * for the connection, which can differ from the handle the product serves in its rows.
  */
 export function unnamedInstancePicks(
+  run: KitRun,
   selection: readonly { readonly name: string; readonly instanceIds: readonly string[] }[],
-  fixture: { readonly storedInstances?: readonly string[]; readonly cast: { readonly instances: { readonly first: string } } }
-): readonly { readonly stream: string; readonly instance: string }[] | undefined {
+  fixture: { readonly sourceId: string; readonly storedInstances?: readonly string[]; readonly cast: { readonly instances: { readonly first: string } } }
+): readonly InstancePick[] | undefined {
   if ((fixture.storedInstances?.length ?? 0) < 2) return undefined;
-  const picks = selection.filter((stream) => stream.instanceIds.length === 0).map((stream) => ({ stream: stream.name, instance: fixture.cast.instances.first }));
+  const { first } = fixture.cast.instances;
+  const named = writeConnectionHandle(run, fixture.sourceId, first, fixture.storedInstances);
+  const picks = selection
+    .filter((stream) => stream.instanceIds.length === 0)
+    .map((stream) => ({ stream: stream.name, instance: first, ...(named !== first && { named }) }));
   return picks.length > 0 ? picks : undefined;
 }
 
@@ -1772,6 +1861,16 @@ function introspectOf(
   return introspect ? { introspect } : {};
 }
 
+/** One request with several details, for a kit whose owner page declines single details of it. */
+function severalGrantsOf(
+  kit: KitRun,
+  journey: AuthorizationJourney,
+  mintValues?: () => Promise<TemplateValues>
+): { readonly companionAuthorization?: CompanionAuthorization } {
+  const companionAuthorization = severalGrantsFromKit({ run: kit, journey, ...endGrantOf(kit, mintValues), ...introspectOf(kit, mintValues) });
+  return companionAuthorization ? { companionAuthorization } : {};
+}
+
 function endGrantOf(
   kit: KitRun,
   mintValues?: () => Promise<TemplateValues>
@@ -1792,8 +1891,9 @@ const CONTENT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
  * A content digest is not a Git commit. For that pin type, only the generic build observation from the launched checkout
  * can supply the declared commit; the product still has to report its independently measured build.
  */
-export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
+export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly healthBuildHeader?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
   const template = (kit.parameters as { readonly addresses?: { readonly health?: unknown } }).addresses?.health;
+  const header = kit.parameters.addresses?.healthBuildHeader;
   const pinned = (kit.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown } } }).subject?.pins?.product;
   if (pinned !== undefined && (typeof pinned !== "string" || !(BUILD_COMMIT.test(pinned) || CONTENT_DIGEST.test(pinned)))) {
     throw new Error("subject.pins.product must be a full commit (40 or 64 lowercase hexadecimal characters) or a sha256: content digest");
@@ -1804,6 +1904,7 @@ export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; read
       ? launchCommit : undefined;
   return {
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
+    ...(typeof header === "string" && { healthBuildHeader: header }),
     ...(commit && { declaredBuild: { commit, dirty: false } }),
   };
 }

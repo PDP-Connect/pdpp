@@ -42,13 +42,13 @@ export const ENDING_INVENTORY_URL = "http://ending-inventory.kit.invalid/ending-
 const control = (member: string, text: string) => stop.control(`tokens.openOwnerLifecycle.ownerHistory.${member}`, text);
 
 /** A route's address on the product's bases, with no query: the exact URL a capture of that route is bound to. */
-function endpointOf(run: KitRun, route: RouteTemplate | undefined): string | undefined {
+function endpointOf(run: KitRun, route: RouteTemplate | undefined, values: Readonly<Record<string, string>> = {}): string | undefined {
   if (!route) {
     return undefined;
   }
   try {
     // Its query names the grant or client a read is about, which the address does not: the bound address is the path.
-    const url = new URL(expandAddress(route.url.split("?")[0] as string, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, run.secrets));
+    const url = new URL(expandAddress(route.url.split("?")[0] as string, { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values }, run.secrets));
     return `${url.origin}${url.pathname}`;
   } catch {
     return undefined;
@@ -110,7 +110,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
   // identity, and the inventory the deployment is judged by is exactly that list.
   const declared = run.parameters.ownerEndings;
   const surfaceFor = (entry: NonNullable<typeof declared>["interfaces"][number]): OwnerEndingSurface | undefined => {
-    const endpoint = endpointOf(run, entry.use === "revoke" ? routes.ownerRevoke : entry.use === "decommission" ? routes.decommissionConfirm : entry.use === "account" ? routes.accountEnd : undefined);
+    // One grant per request: its id is in the address of some products, so that segment matches any one grant.
+    const endpoint = endpointOf(run, entry.use === "revoke" ? routes.ownerRevoke : entry.use === "decommission" ? routes.decommissionConfirm : entry.use === "account" ? routes.accountEnd : undefined, entry.use === "revoke" ? { grantId: "*" } : {});
     // The built-in programmatic surface ends a whole client on the client-ending route (the case's scope), one grant on `grantEnd`.
     if (entry.use === "builtin-programmatic") {
       const ending = endpointOf(run, routes.ownerClientEnd) ?? endpointOf(run, routes.grantEnd);
@@ -136,8 +137,10 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     separate: declared.separate,
   }) : undefined;
   const inventoryFetch: typeof fetch = async () => new Response(inventoryBody, { status: 200, headers: { "content-type": "application/json" } });
+  const queryLimitAbsent = run.parameters.absentCapabilities?.["lifecycle-query-limit"]?.source;
   return {
     ...(clients && { clients }),
+    ...(queryLimitAbsent && { queryLimitAbsent }),
     // The owner's own read of whether the history is current (the kit's `lifecycleHistory` route): the product's answer, as it came.
     ...(history && { historyCurrency: async () => (await callRoute(history, baseValues(run), routeContext(run))).reply }),
     ...(parts.introspect && { introspect: parts.introspect }),
