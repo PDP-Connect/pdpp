@@ -967,6 +967,9 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
 | other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
 
+A paged `ownerGrants` answer is followed as Core's lists name their pages: while it says `has_more: true`, the suite
+sends the route again with `?cursor=<next_cursor>`.
+
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
 reads the request digest, review digest and approved minimum from its answer. `lookupTrace` reads the product's own trace of the lookups it made for one request (its URL carries `{requestId}`, the

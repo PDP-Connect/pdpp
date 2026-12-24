@@ -19,7 +19,7 @@ import { runFor } from "./fixtures/kit-stand-in.ts";
 import { legacyAssertion } from "./legacy-outcome-kit.ts";
 
 /** A product with a device flow: each approval adds `perApproval` grants to the owner's list; every exchange is counted. */
-async function deviceProduct(perApproval = 1) {
+async function deviceProduct(perApproval = 1, paged = false) {
   let exchanges = 0;
   const grants = [{ grant_id: "grt_old" }];
   const server = createServer((incoming, outgoing) => {
@@ -27,7 +27,8 @@ async function deviceProduct(perApproval = 1) {
     const bodies: Readonly<Record<string, unknown>> = {
       "/device": { device_code: "code-1", verification_uri: `${origin}/verify` },
       "/.well-known/oauth-authorization-server": { token_endpoint: `${origin}/token` },
-      "/grants": { grants },
+      "/grants": paged ? { grants: grants.slice(0, 1), has_more: true, next_cursor: "page 2" } : { grants },
+      "/grants?cursor=page%202": { grants: grants.slice(1), has_more: false },
       "/token": { access_token: "device-token", grant_id: "grt_new_0" },
     };
     if (incoming.url === "/token") exchanges += 1;
@@ -99,6 +100,22 @@ test("the kit names no grant for a device code without an owner grant list, or w
     } finally {
       await product.close();
     }
+  }
+});
+
+test("the kit reads every page of the owner's grant list, and says when the grant comes only with the exchange", async () => {
+  const paged = await deviceProduct(1, true);
+  const late = await deviceProduct(0);
+  try {
+    assert.equal((await paged.family(true).deviceGrant?.([{}], "client_1"))?.grantId, "grt_new_0");
+    const device = await late.family(true).deviceGrant?.([{}], "client_1");
+    assert.match(device?.unnamed ?? "", /creates the grant only at the exchange/u);
+    const result = await judge(OWNER_ENDING, () => ({ deviceGrant: () => Promise.resolve(device) }));
+    assert.equal(result.outcome, "not-verified");
+    assert.match(JSON.stringify(result), /creates the grant only at the exchange/u);
+  } finally {
+    await paged.close();
+    await late.close();
   }
 });
 
@@ -191,16 +208,20 @@ async function expiry(reply: Reply, ownerSets = false) {
 // Each run waits for a real grant to end, so the runs go side by side.
 test("expiry judges a device code first exchanged after the grant's end", async () => {
   const later = new Date(Date.now() + 3_600_000).toISOString();
-  const [issued, refused, ownerIssued, ownerRefused, stillRuns] = await Promise.all([
+  const ending = (expires_at: string) => ({ status: 200, body: { access_token: "device-token", authorization_details: [{ grant: { expires_at } }] } });
+  const [issued, unstated, refused, ownerIssued, ownerRefused, stillRuns] = await Promise.all([
+    // With no end chosen by the owner, the reply has to name an end that has passed.
+    expiry(ending(new Date(Date.now() - 1000).toISOString())),
     expiry(ISSUED),
     expiry(REFUSED),
     expiry(ISSUED, true),
     expiry(REFUSED, true),
     // The token's own reply says the grant has not ended, so it is not counted against the product.
-    expiry({ status: 200, body: { access_token: "device-token", authorization_details: [{ grant: { expires_at: later } }] } }),
+    expiry(ending(later)),
   ]);
   for (const [{ result, afterEnding }, outcome] of [
     [issued, "fail"],
+    [unstated, "not-verified"],
     [refused, "pass"],
     [ownerIssued, "fail"],
     [ownerRefused, "pass"],

@@ -67,6 +67,8 @@ test("a token product's own shared credential answers the two-detail rule only w
       await peer.close();
     }
   };
-  assert.equal((await judge({})).outcome, "not-verified");
+  const unstated = await judge({});
+  assert.equal(unstated.outcome, "not-verified");
+  assert.match(JSON.stringify(unstated), /companionToken.*pdpp_package_disconnect_endpoint/u);
   assert.equal((await judge({ statedBinding: STATED })).outcome, "pass");
 });

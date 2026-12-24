@@ -838,9 +838,13 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     );
   }
   if (companion?.kind !== "known-absent" || !companion.inventoryObserved) {
+    const statement =
+      answer.error === undefined
+        ? ". A product whose own credential covers several grants states it with kit parameters.companionToken, or advertises pdpp_package_disconnect_endpoint in its authorization server metadata"
+        : "";
     return unresolved(
       boundEvidence,
-      "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
+      `An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed${statement}`
     );
   }
   if (answer.error === undefined) {
@@ -2901,27 +2905,30 @@ const DEVICE_CODE_WAITING = new Set(["authorization_pending", "slow_down"]);
 
 /**
  * A device code first exchanged after its grant ended: a token contradicts the ending, a decoded OAuth error refuses it.
- * `stillRuns` says the token's own reply shows a grant that has not ended, where the case could not know the end itself.
+ * `unproven` says why a token's own reply does not show an ended grant, where the case could not know the end itself.
  */
 async function endedDeviceCodeDecision(
   redeem: () => Promise<{ readonly status: number; readonly body: unknown }>,
-  stillRuns: (body: Readonly<Record<string, unknown>>) => boolean = () => false
+  unproven: (body: Readonly<Record<string, unknown>>) => string | undefined = () => undefined
 ): Promise<DevicePath> {
   const reply = await redeem().catch(() => undefined);
   const body = object(reply?.body);
   if (text(body.access_token) || text(body.refresh_token)) {
-    return stillRuns(body)
-      ? { decision: "undecided", why: "the token reply shows a grant that has not ended yet" }
-      : { decision: "fail" };
+    const why = unproven(body);
+    return why ? { decision: "undecided", why } : { decision: "fail" };
   }
   const refused = reply?.status === 400 && typeof body.error === "string" && !DEVICE_CODE_WAITING.has(body.error);
   return { decision: refused ? "pass" : "undecided" };
 }
 
-const grantEndsLater = (body: Readonly<Record<string, unknown>>) =>
-  (Array.isArray(body.authorization_details) ? body.authorization_details : []).some(
-    (detail) => Date.parse(String(object(object(detail).grant).expires_at)) > Date.now()
-  );
+/** With no end chosen by the owner, only the reply's own `expires_at` shows that the token's grant has ended. */
+function grantNotShownEnded(body: Readonly<Record<string, unknown>>): string | undefined {
+  const ends = (Array.isArray(body.authorization_details) ? body.authorization_details : [])
+    .map((detail) => Date.parse(String(object(object(detail).grant).expires_at)))
+    .filter(Number.isFinite);
+  if (ends.length === 0) return "the token reply names no expires_at, and the owner chose no end, so its grant may still run";
+  return ends.some((at) => at > Date.now()) ? "the token reply shows a grant that has not ended yet" : undefined;
+}
 
 /**
  * The AS-44c paths (Core 2560, 1818) beyond the refresh exchange and the lifecycle answer, probed after the grant ended:
@@ -3020,7 +3027,7 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
   } else if (device) {
     deviceEnded = {
       decision: "undecided",
-      why: "nothing names the grant of a device code before its first exchange: the flow does not, and the owner's grant list showed no single new grant",
+      why: device.unnamed ?? "nothing names the grant of a device code before its first exchange: the flow does not, and the owner's grant list showed no single new grant",
     };
   }
   const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh, deviceEnded);
@@ -3087,7 +3094,7 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
     const endsAt = choice?.expiresAt === undefined ? Date.now() + (ending - askedAt) : Date.parse(choice.expiresAt);
     if (endsAt - Date.now() <= 90_000) {
       await waitPastEnding(endsAt + 1000);
-      deviceEnded = await endedDeviceCodeDecision(device.redeem, choice?.expiresAt === undefined ? grantEndsLater : undefined);
+      deviceEnded = await endedDeviceCodeDecision(device.redeem, choice?.expiresAt === undefined ? grantNotShownEnded : undefined);
     } else {
       deviceEnded = { decision: "undecided", why: "the grant of the device code ends more than 90 seconds from now" };
     }

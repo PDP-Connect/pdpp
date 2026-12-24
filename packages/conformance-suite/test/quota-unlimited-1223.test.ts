@@ -55,6 +55,7 @@ test("a whole burst admitted shows no limit only where the kit states there is n
   const undeclared = await lifecycleQueriesUnlimited(withoutControl(false));
   assert.equal(undeclared?.outcome, "not-run", JSON.stringify(undeclared));
   assert.match(JSON.stringify(undeclared), /500 queries of one grant by one client.*absentCapabilities\.lifecycle-query-limit/u);
+  assert.match(JSON.stringify(undeclared), /ownerHistory\.enableQueryLimit/u);
 
   const stated = await lifecycleQueriesUnlimited(withoutControl(false, "docs/limits.md: lifecycle queries are not limited"));
   assert.equal(stated?.outcome, "not-applicable");

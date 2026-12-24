@@ -378,7 +378,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * before the exchange. Absent altogether when the kit names no device authorization request.
    */
   readonly deviceGrant?: (details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => Promise<
-    | { readonly grantId?: string; readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }> }
+    | {
+        readonly grantId?: string;
+        /** Why `grantId` is absent, when the target knows. */
+        readonly unnamed?: string;
+        readonly redeem: () => Promise<{ readonly status: number; readonly body: unknown }>;
+      }
     | undefined
   >;
   /**

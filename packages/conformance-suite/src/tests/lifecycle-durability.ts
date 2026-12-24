@@ -1484,6 +1484,12 @@ const undetectedHistoryLoss = (fixture: LifecycleFixture, deployment: LifecycleD
     ? undefined
     : deployment.singleStoreNoReplica && deployment.detectedRestorePaths && restorePathGate(deployment, "history-loss");
 
+/** What else leaves a history-loss case undecided: a loss declared undetected without the one-store declaration. */
+const oneStoreNeed = (deployment: LifecycleDeployment): string =>
+  deployment.detectedRestorePaths?.includes("history-loss") === false && !deployment.singleStoreNoReplica
+    ? " The kit declares no history loss detected but not `singleStoreNoReplica`, without which this rule stays undecided."
+    : "";
+
 /**
  * Core 1739: "When the AS cannot compute an answer from ordered state, it returns HTTP 503 `temporarily_unavailable` with
  * `Retry-After`." The rule needs no lost history: a history the AS cannot read for a while leaves it just as unable to
@@ -1535,7 +1541,7 @@ const historyLoss = disruptiveCase(lifecycleCase(
       const gap = lifecycleControlGap(
         fixture,
         ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "exchangeRefresh", "introspect"],
-        "No history loss, authoritative recovery, and enforcement probes."
+        `No history loss, authoritative recovery, and enforcement probes.${oneStoreNeed(deployment)}`
       );
       // A server that declares the loss undetected owes the answer it cannot compute all the same (Core 1739).
       return deployment.detectedRestorePaths?.includes("history-loss") === false
@@ -1662,7 +1668,7 @@ const pendingRecordFailure = disruptiveCase(lifecycleCase(
       return lifecycleControlGap(
         fixture,
         ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "failNextPendingActionWrite", "observePendingActionWriteFailure"],
-        "No history loss, authoritative recovery, owner review, and failing record write for one request."
+        `No history loss, authoritative recovery, owner review, and failing record write for one request.${oneStoreNeed(deployment)}`
       );
     }
     const clock = await lifecycleClock(fixture);

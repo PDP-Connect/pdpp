@@ -156,7 +156,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   };
   /**
    * The device flow up to the owner's approval on the product's pages; the exchange is left to the case. The grant is
-   * named only when the owner's grant list shows exactly one more grant after the approval than before it.
+   * named only when the owner's grant list shows exactly one more grant after the approval than before it; otherwise
+   * `unnamed` says why.
    */
   const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => {
     const route = run.parameters.routes?.deviceAuthorization;
@@ -191,7 +192,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     };
     const added = before && (await listed())?.filter((id) => !before.includes(id));
     const [grantId] = added?.length === 1 ? added : [];
-    return { redeem, ...(grantId !== undefined && { grantId }) };
+    if (grantId !== undefined) return { redeem, grantId };
+    let unnamed = "the flow names no grant before the exchange, and the owner's grant list could not be read whole";
+    if (added) {
+      unnamed =
+        added.length === 0
+          ? "the product creates the grant only at the exchange (the owner's grant list shows no new grant after the approval), so it cannot be ended before the code's first exchange"
+          : "the flow names no grant before the exchange, and the owner's grant list showed more than one new grant";
+    }
+    return { redeem, unnamed };
   };
   const detailOf = (stream: Readonly<Record<string, unknown>>) => ({
     type: DATA_ACCESS,

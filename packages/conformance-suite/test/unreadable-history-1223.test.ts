@@ -42,6 +42,7 @@ it("an empty list alone does not excuse a server that may have a replica from it
   for (const suffix of [LOSS, RECORD_WRITE]) {
     const result = await run(suffix, { replicas: true });
     assert.equal(result.outcome, "not-run", `${suffix}: ${result.detail ?? ""}`);
+    assert.match(JSON.stringify(result), /singleStoreNoReplica/u, suffix);
   }
   assert.equal(await answerRule({ replicas: true }), "pass");
   assert.equal(await answerRule({ replicas: true, defect: "answer-from-unreadable-history" }), "fail");

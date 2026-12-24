@@ -156,7 +156,7 @@ function whenQueriesNotLimited(admitted: readonly PdppResponse[], stated: string
       outcome: "not-run",
       reason: reason.control(
         "absentCapabilities.lifecycle-query-limit",
-        `${seen}. That shows no limit was reached, not that there is none; the kit states none (absentCapabilities.lifecycle-query-limit).`
+        `${seen}. That shows no limit was reached, not that there is none; the kit states none (absentCapabilities.lifecycle-query-limit) and gives no control that turns a limit on (ownerHistory.enableQueryLimit).`
       ),
       exchanges: cited.map((reply) => reply.evidence),
     };
