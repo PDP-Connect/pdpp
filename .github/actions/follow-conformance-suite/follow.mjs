@@ -66,7 +66,11 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
       ...(body ? {body: JSON.stringify(body)} : {}),
     });
     if (optional && response.status === 404) return null;
-    if (!response.ok) fail(`GitHub API ${method} ${path} failed (${response.status})`);
+    if (!response.ok) {
+      const said = await response.json().catch(() => null);
+      throw Object.assign(new Error(`GitHub API ${method} ${path} failed (${response.status})`),
+        {status:response.status, said:String(said?.message ?? "")});
+    }
     if (response.status === 204) return null;
     return response.json();
   };
@@ -99,6 +103,24 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
     }
     return changed;
   };
+  // Where a repository does not let a workflow open pull requests, one open issue offers the change instead.
+  const openNotice = async () => {
+    const issues = await pages(local + "/issues?state=open&creator=" + encodeURIComponent(identity)).catch((error) => {
+      if ([403, 404, 410].includes(error.status)) return [];
+      throw error;
+    });
+    return issues.find((issue) => !issue.pull_request && issue.title === title);
+  };
+  const offerInIssue = async (base, body) => {
+    const notice = await openNotice() ?? await api(local + "/issues", "POST", {title, body}).catch((error) => {
+      if (![403, 404, 410].includes(error.status)) throw error;
+      fail(`GitHub lets this workflow open neither a pull request nor an issue. The change is on the branch ${branch}: open its pull request by hand, or give the workflow "issues: write".`);
+    });
+    const open = `https://github.com/${repository}/compare/${encodeURIComponent(base)}...${branch}?` +
+      new URLSearchParams({expand:"1", title, body:`Closes #${notice.number}`}).toString().replaceAll("+", "%20");
+    await api(local + "/issues/" + notice.number, "PATCH", {body:
+      `This repository does not let a workflow open pull requests. The change is ready on the branch \`${branch}\`: [open its pull request](${open}).\n\n${body}`});
+  };
   const newest = (await api(upstream + "/commits?path=" + suite + "&per_page=1"))[0]?.sha;
   if (!sha.test(newest ?? "")) fail("No newest suite commit returned");
   const product = await api(local), base = product.default_branch;
@@ -127,8 +149,12 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
         : `${branch} holds a person's commits and has no open pull request; no change. Delete the branch to continue.`;
       warn(message); await summary(message); return {status:"held"};
     }
-    // Without a pull request the branch is left over from an earlier one: start again from the default branch.
-    if (!prs.length) head = baseHead;
+    if (!prs.length) {
+      // An issue that already offers this very change waits for a person; say it once, not every week.
+      if ((await pinAt(head, newest)).old === newest && await openNotice()) return {status:"offered"};
+      // Otherwise the branch is left over from an earlier pull request: start again from the default branch.
+      head = baseHead;
+    }
     current = await pinAt(head, newest);
     if (current.old !== original.old && current.old !== newest &&
         (await api(compare(upstream, current.old, newest))).status !== "ahead") {
@@ -173,7 +199,13 @@ export async function follow({ fetchImpl = fetch, env = process.env, log = conso
     }
   }
   if (prs.length) await api(local + "/pulls/" + prs[0].number, "PATCH", {title, body});
-  else await api(local + "/pulls", "POST", {title, body, head:branch, base});
+  else {
+    try { await api(local + "/pulls", "POST", {title, body, head:branch, base}); }
+    catch (error) {
+      if (error.status !== 403 || !/not permitted to create/.test(error.said ?? "")) throw error;
+      await offerInIssue(base, body);
+    }
+  }
   for (const workflow of dispatch) {
     try { await api(local + "/actions/workflows/" + encodeURIComponent(workflow) + "/dispatches", "POST", {ref:branch}); }
     catch { fail("Failed to dispatch workflow: " + workflow); }

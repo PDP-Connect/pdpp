@@ -1,7 +1,9 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 name: Follow the PDPP conformance suite
-description: Open or update a pull request that moves a product to the current conformance suite
+description: >-
+  Open or update a pull request that moves a product to the current conformance suite. Where a repository does not let a
+  workflow open pull requests, one issue holds a link that opens it; the workflow then needs the permission issues, write.
 inputs:
   pin-file:
     required: true
