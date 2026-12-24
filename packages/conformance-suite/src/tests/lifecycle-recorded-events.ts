@@ -374,12 +374,13 @@ function recordedResult({ answer, disposition }: DisconnectResult, ending: Endin
   if (disposition === "keep") {
     return ending(answer, "revoked", "permitted");
   }
+  // One owner request makes both, so the acceptance meets the same clock check as the ending. Core 1612 sets an immediate
+  // instruction's effective time to its acceptance time; it does not say that both carry the ending's exact millisecond.
   const instruction = object(answer.erasure);
-  const endedAt = time(answer.ended_at);
   return (
     ending(answer, "revoked", "erase") &&
-    time(instruction.accepted_at) === endedAt &&
-    time(instruction.effective_at) === endedAt
+    ending({ ...answer, ended_at: instruction.accepted_at }, "revoked", "erase") &&
+    time(instruction.effective_at) === time(instruction.accepted_at)
   );
 }
 

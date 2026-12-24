@@ -79,6 +79,7 @@ for (const defect of [
   "report-multi-grant-complete-with-pending",
   "discard-recorded-grants-on-partial-write",
   "replace-interrupted-instruction-on-retry",
+  "accept-long-after-ending",
 ] as const) {
   it(`P1a on the real clock: catches ${defect}`, async () => {
     const result = await runCase(scenario(), makeContext(realClockTarget(defect), []));
@@ -88,5 +89,10 @@ for (const defect of [
 
 it("P1a on the real clock: accepts a delete committed but not acknowledged before the interruption", async () => {
   const result = await runCase(scenario(), makeContext(realClockTarget("commit-interrupted-child-write"), []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("P1a on the real clock: accepts a deletion recorded one millisecond after the ending of the same request", async () => {
+  const result = await runCase(scenario(), makeContext(realClockTarget("accept-just-after-ending"), []));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

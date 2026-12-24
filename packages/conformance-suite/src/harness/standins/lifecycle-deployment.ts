@@ -114,6 +114,10 @@ export type LifecycleDefect =
   | "reuse-grant-id-after-restore"
   | "reuse-instruction-id-after-restore"
   | "reassign-pairwise-after-restore"
+  // Conforming: one action stamps the instruction with a second clock reading, a millisecond after the ending.
+  | "accept-just-after-ending"
+  // The fault: the instruction carries a time outside the request that made it.
+  | "accept-long-after-ending"
   | "commit-interrupted-child-write"
   // Conforming: one action's endings are kept together, so the interrupted action leaves none of them.
   | "undo-interrupted-action"
@@ -717,6 +721,8 @@ export function createLifecycleDeployment(
         const effectiveAt =
           (erasure?.effective ?? now) +
           (defect === "advance-election-wrong-effective-at" && read === "expired" ? 1 : 0);
+        const acceptedLater =
+          defect === "accept-just-after-ending" ? 1 : defect === "accept-long-after-ending" ? 10_000 : 0;
         grantEntry({
           assessed_at: iso(now),
           read_state: read,
@@ -725,9 +731,9 @@ export function createLifecycleDeployment(
           ...(effective && {
             erasure: {
               instruction_id: erasure.id ?? `erasure-${id}`,
-              accepted_at: iso(erasure.accepted),
-              effective_at: iso(effectiveAt),
-              stop_use_by: iso(erasure.effective + 2 * DAY),
+              accepted_at: iso(erasure.accepted + acceptedLater),
+              effective_at: iso(effectiveAt + acceptedLater),
+              stop_use_by: iso(erasure.effective + acceptedLater + 2 * DAY),
               // A retry that rewrites a member of the recorded instruction beyond its four stated times.
               ...(defect === "retry-rewrites-recorded-erasure" && {
                 disposition_basis: now > erasure.effective ? "retry" : "initial",
