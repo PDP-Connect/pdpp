@@ -708,6 +708,8 @@ Under [PDPP governance](../../GOVERNANCE.md), each status has a role, version, a
 
 ## Self-test and CI
 
+To keep a product's pinned suite current, see [Following the conformance suite](docs/following-the-suite.md).
+
 CI runs the self-test and compares it with [the checked-in results](targets/self-test.expected.json): every case and clause outcome, including the stand-ins' known gaps. A green comparison means the suite's cases reached the same outcomes on its own stand-ins as the reviewed baseline. A change to a case, an oracle, a stand-in or `spec-core.md` that moves any outcome fails the job until the expected file is regenerated in the same change, so the difference shows in review. The suite's own digest is not part of that baseline (it moves with every edit under `src/`, outcomes unchanged); the run is still refused unless its digest is the one this checkout computes:
 
 `--target self-test` finishes in about two and a half minutes because its stand-ins state short lifetimes: grants that end 3.2 s ahead, a 1 s introspection cache, and a 4 s grant for the token-expiry case (`src/targets/self-test-waits.ts`). Cases and outcomes are the same as with the lifetimes a real product needs, which a run against a product keeps. Four cases that need a lifetime to end (the erasure-instruction ending AS-42c, the single-use first-token window AS-10, and the two RS-3 introspection-cache cases) wait it out on the real clock with a 4 s lifetime; the rest of the self-test moves a made-up clock. Those cases add about 25 s to the run (the full run takes about 140 s).

@@ -1,0 +1,39 @@
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Follow the PDPP conformance suite
+description: Open or update a pull request that moves a product to the current conformance suite
+inputs:
+  pin-file:
+    required: true
+    description: Path of the pin file
+  pin-keys:
+    required: true
+    description: Space-separated pin keys
+  also-in:
+    description: Space-separated paths of other files that state the same suite commit
+    default: ""
+  title:
+    description: Pull request title
+    default: "chore(conformance): measure with the current conformance suite"
+  sign-off:
+    description: The token bot identity and email
+    default: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+  dispatch:
+    description: Space-separated workflow filenames to start on the follower branch
+    default: ""
+  dry-run:
+    description: Print the proposal without writing anything
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PIN_FILE: ${{ inputs.pin-file }}
+        PIN_KEYS: ${{ inputs.pin-keys }}
+        ALSO_IN: ${{ inputs.also-in }}
+        PR_TITLE: ${{ inputs.title }}
+        SIGN_OFF: ${{ inputs.sign-off }}
+        DISPATCH: ${{ inputs.dispatch }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: node "$GITHUB_ACTION_PATH/follow.mjs"
