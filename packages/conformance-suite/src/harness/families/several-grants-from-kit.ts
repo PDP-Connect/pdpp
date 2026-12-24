@@ -136,6 +136,13 @@ export function severalGrantsFromKit(parts: {
       return outcomes;
     },
     sharesCredential: (first, second) => credentialOf.has(first) && credentialOf.get(first) === credentialOf.get(second),
+    statedBinding() {
+      if (run.parameters.companionToken) return "kit parameters.companionToken";
+      // The access extension, section 5: how an authorization server signals that it issues grant packages.
+      return text(object(journey.metadataObservation().json).pdpp_package_disconnect_endpoint) === undefined
+        ? undefined
+        : "authorization server metadata: pdpp_package_disconnect_endpoint";
+    },
     async end(grantId) {
       if (endGrant === undefined) return null;
       await endGrant(grantId, "keep");

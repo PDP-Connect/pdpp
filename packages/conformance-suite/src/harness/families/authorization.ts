@@ -316,6 +316,11 @@ export interface CompanionAuthorization {
   credential?: (grantId: string, seen?: (answer: { readonly status: number; readonly body: unknown }) => void) => Promise<"active" | "ended" | null>;
   /** Whether the product issued one and the same credential for both grants. */
   sharesCredential?: (first: string, second: string) => boolean;
+  /**
+   * Where the product says it has a companion binding (Core 1333): the kit's declaration or the server's metadata.
+   * Undefined when neither does; issuing one credential over two grants is not by itself such a statement.
+   */
+  statedBinding?: () => string | undefined;
 }
 
 /**

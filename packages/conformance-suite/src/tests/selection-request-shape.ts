@@ -573,16 +573,19 @@ function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
 }
 
 /**
- * Not applicable when the AS gave one credential that covers two approved grants: the rule it conditions ("Without such
- * a credential") then does not arise. The two grants and the shared credential are read from the product's own answers.
+ * Not applicable when the AS says it has a companion binding and gave one credential that covers two approved grants: the
+ * rule it conditions ("Without such a credential") then does not arise. The two grants and the shared credential are read
+ * from the product's own answers. Without the statement the rule is judged, whatever the product issued.
  */
 async function companionCredentialSeen(
   issue: (() => Promise<PdppResponse | null>) | undefined,
+  binding: (() => string | undefined) | undefined,
   recordId: string
 ): Promise<CaseVerdict | undefined> {
   const reply = await issue?.();
+  const stated = reply ? binding?.() : undefined;
   const { trigger } = requirementRecord(recordId);
-  if (!reply || trigger.kind !== "core-condition") {
+  if (!reply || stated === undefined || trigger.kind !== "core-condition") {
     return;
   }
   return notApplicable(
@@ -594,6 +597,7 @@ async function companionCredentialSeen(
           source: "One request with two data-access details, each approved by the owner",
           observation: `The AS issued two grants with their own ids and one credential that covers both (HTTP ${reply.status}).`,
         },
+        { source: stated, observation: "The deployment says it has a companion binding." },
       ],
     },
     [reply.evidence]
@@ -638,7 +642,7 @@ function requestShape(
         control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
       }
       if (onlyWithoutCompanion !== undefined && control === undefined) {
-        const absent = await companionCredentialSeen(adapter.issueSharedGrants, onlyWithoutCompanion);
+        const absent = await companionCredentialSeen(adapter.issueSharedGrants, adapter.companionBinding, onlyWithoutCompanion);
         if (absent) return absent;
       }
       const judged: { readonly value: CaseVerdict; readonly exchanges: readonly Evidence[] }[] = [];

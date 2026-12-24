@@ -659,6 +659,10 @@ protected resource of the deployment accepts the kind, add `otherResource: true`
 credential on `path` with 403 and not advertise the kind; a resource that serves it is held to advertising it. A product
 with no such kind answers `extension-profiles` false and declares nothing here.
 
+Companion binding (Core 1333). The one-detail rules are Not applicable only when the product says it has a credential over
+several grants and gives one: the kit states `companionToken`, or the authorization server's metadata advertises
+`pdpp_package_disconnect_endpoint`. Accepting two details and issuing one token is not such a statement.
+
 HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
 lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
 client grant over that instance on the product's own pages, and reads the list itself over a socket that keeps the trailer

@@ -1910,6 +1910,12 @@ export interface TargetAdapter {
   readonly issueSharedGrants?: () => Promise<PdppResponse | null>;
 
   /**
+   * Where this deployment says it has a companion binding, a credential over several grants (Core 1333), or undefined.
+   * Read it after `issueSharedGrants`.
+   */
+  readonly companionBinding?: () => string | undefined;
+
+  /**
    * The seeded source capabilities used in selection probes are public and
    * independent of any owner's connected sources or accepted declarations.
    */

@@ -647,7 +647,9 @@ test("the one-detail rule is Not applicable only when the AS gave one credential
       details.length === 1 ? review() : { outcome: { status: 400, errorCode: "invalid_authorization_details", body: { error: "invalid_authorization_details" } } },
   } as unknown as SelectionFixture;
   const run = (issueSharedGrants?: () => Promise<unknown>) =>
-    kase.run({ adapter: { selectionFixture: async () => fixture, ...(issueSharedGrants && { issueSharedGrants }) } } as never);
+    kase.run({
+      adapter: { selectionFixture: async () => fixture, ...(issueSharedGrants && { issueSharedGrants }), companionBinding: () => "kit parameters.companionToken" },
+    } as never);
   const seen = await run(async () => ({ status: 200, evidence: { note: "token reply" } }));
   assert.equal(seen.outcome, "not-applicable");
   assert.equal("applicability" in seen && seen.applicability.condition?.coreLine, 1333);

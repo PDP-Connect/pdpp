@@ -172,6 +172,10 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     return tokens?.companionAuthorization && (() => sharedGrantsReply(tokens));
   }
 
+  get companionBinding(): (() => string | undefined) | undefined {
+    return this.families?.tokens?.companionAuthorization?.statedBinding;
+  }
+
   protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
     const reviewed = run && ownerReviewFromKit({ run });

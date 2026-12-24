@@ -816,7 +816,7 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
       ""
     );
   }
-  if (answer.error === undefined && family.companionAuthorization) {
+  if (answer.error === undefined && family.companionAuthorization?.statedBinding?.() !== undefined) {
     const shared = await sharedGrants(family, family.companionAuthorization);
     if (shared.length > 1) {
       return observed(
