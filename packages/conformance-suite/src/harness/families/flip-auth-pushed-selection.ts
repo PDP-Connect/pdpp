@@ -12,6 +12,7 @@
 // review through an ordinary approval. A submission by itself never takes a decision.
 
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome, SelectionRequest, TargetAdapter } from "../adapter.ts";
 import type { OwnerOutcome } from "../browser/owner-pages.ts";
 import { type PageRender, renderedFieldsOf } from "../consent-render.ts";
@@ -105,8 +106,8 @@ export const describeDecision = (outcome: { readonly kind: string; readonly url?
 
 /**
  * Whether an owner choice leaves the review as the push presented it: it names every stream the pushed details named, no other,
- * each with the field list the push gave (or none), and adds no window or proposal. The pushed product shows the pushed request
- * to the owner and offers no narrowing, so such a choice is the same as no choice; any other choice cannot be taken.
+ * each with the field list the push gave (or none), and adds no window or proposal. A window the pushed stream already states
+ * is not an added one. Such a choice is the same as no choice, and the owner is walked to the review of the request itself.
  */
 export function narrowsNothing(selection: OwnerSelection, details: readonly unknown[]): boolean {
   if (selection.proposedCondition !== undefined || selection.proposedRetention !== undefined) return false;
@@ -115,14 +116,14 @@ export function narrowsNothing(selection: OwnerSelection, details: readonly unkn
     return Array.isArray(rows) ? rows : [];
   });
   const named = pushed.flatMap((row) => {
-    const { name, fields } = (row ?? {}) as { name?: unknown; fields?: unknown };
-    return typeof name === "string" ? [{ name, fields: Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : undefined }] : [];
+    const { name, fields, time_range: range } = (row ?? {}) as { name?: unknown; fields?: unknown; time_range?: unknown };
+    return typeof name === "string" ? [{ name, range, fields: Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : undefined }] : [];
   });
   if (named.length !== selection.streams.length) return false;
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
-  return named.every(({ name, fields }) => {
+  return named.every(({ name, fields, range }) => {
     const stream = kept.get(name);
-    if (stream === undefined || stream.timeRange !== undefined) return false;
+    if (stream === undefined || (stream.timeRange !== undefined && !isDeepStrictEqual(stream.timeRange, range))) return false;
     return stream.fields === undefined || fields === undefined || (stream.fields.length === fields.length && stream.fields.every((f, i) => f === fields[i]));
   });
 }
