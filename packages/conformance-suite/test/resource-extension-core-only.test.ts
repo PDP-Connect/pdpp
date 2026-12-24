@@ -241,7 +241,16 @@ const LEAKS: Readonly<Record<string, Parameters<typeof answering>[0]>> = {
   "returns the same key of the other account": (q, granted, peer) =>
     honest(q, { ...granted, instance_id: peer.fixture.cast.instances.second }),
   "matches words of a withheld field": (q, granted) => (q === "Alpha" || q.includes("body") ? [granted] : []),
-  "searches the other account": (q, granted) => (q === "Alpha" || q.split(" ").includes("b") ? [granted] : []),
+  // The index skips words of one or two letters.
+  "searches the other account": (q, granted, peer) => {
+    const other = peer.fixture.cast.titles.sharedSecond.toLowerCase().split(" ");
+    return q === "Alpha" || q.split(" ").some((word) => word.length > 2 && other.includes(word)) ? [granted] : [];
+  },
+  "quotes withheld text under a granted field's name": (q, granted) => honest(q, { ...granted, snippet: { field: "title", text: "<em>body</em> of Alpha" } }),
+  "quotes withheld text in an excerpt": (q, granted) => honest(q, { ...granted, evidence_excerpts: [{ field: "body", text: "body of Alpha" }] }),
+  "nests a record that holds withheld text": (q, granted) => honest(q, { ...granted, record: { body: "body of Alpha" } }),
+  "repeats the record for another account it names its own way": (q, granted, peer) =>
+    q === "Alpha" ? [granted, { ...granted, instance_id: undefined, connection_id: peer.fixture.cast.instances.second }] : [],
 };
 
 for (const [name, rows] of Object.entries(LEAKS)) {
@@ -250,6 +259,30 @@ for (const [name, rows] of Object.entries(LEAKS)) {
     assert.equal(result?.outcome, "fail", JSON.stringify(result));
   });
 }
+
+test("S12-extensions-1 passes a row that marks its match and names the account and record its own way", async () => {
+  const result = await grantKept(
+    answering((q, granted) =>
+      honest(q, {
+        ...granted,
+        snippet: { field: "title", text: "<mark>Alpha</mark>" },
+        connection_id: "x",
+        display_name: "My notes",
+        record_url: "/v1/streams/notes/records/n1",
+        emitted_at: "2026-01-10T00:00:00Z",
+      })
+    )
+  );
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
+});
+
+test("S12-extensions-1 fails a semantic search that quotes withheld text", async () => {
+  const result = await grantKept(
+    answering((_q, granted) => [{ ...granted, matched_fields: [], snippet: { field: "title", text: "body of Alpha" } }], "/search/semantic"),
+    OTHER
+  );
+  assert.equal(result?.outcome, "fail", JSON.stringify(result));
+});
 
 test("S12-extensions-1 lets a semantic search answer any query with the granted record", async () => {
   const result = await grantKept(

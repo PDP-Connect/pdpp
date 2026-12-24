@@ -39,7 +39,7 @@ export const DEFAULT_NAMES: ResourceNames = {
     absent: "nope",
   },
   streams: { primary: "notes", related: "folders", unrelated: "tags", moments: "moments", days: "days" },
-  titles: { sharedFirst: "Alpha", sharedSecond: "Alpha in b" },
+  titles: { sharedFirst: "Alpha", sharedSecond: "Alpha Quebec" },
 };
 
 /** Two keys that differ only where code point order and UTF-16 code unit order disagree. */
