@@ -752,6 +752,9 @@
         },
         "byte-ranges": {
           "$ref": "#/$defs/absentCapability"
+        },
+        "lifecycle-query-limit": {
+          "$ref": "#/$defs/absentCapability"
         }
       }
     },

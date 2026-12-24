@@ -137,8 +137,10 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     separate: declared.separate,
   }) : undefined;
   const inventoryFetch: typeof fetch = async () => new Response(inventoryBody, { status: 200, headers: { "content-type": "application/json" } });
+  const queryLimitAbsent = run.parameters.absentCapabilities?.["lifecycle-query-limit"]?.source;
   return {
     ...(clients && { clients }),
+    ...(queryLimitAbsent && { queryLimitAbsent }),
     // The owner's own read of whether the history is current (the kit's `lifecycleHistory` route): the product's answer, as it came.
     ...(history && { historyCurrency: async () => (await callRoute(history, baseValues(run), routeContext(run))).reply }),
     ...(parts.introspect && { introspect: parts.introspect }),

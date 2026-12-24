@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -139,21 +140,36 @@ const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
  * admit each of them. The product's own interval is long (an hour for one reference product), so the case asks the
  * deployment for an access token that lives past the wait (QUOTA_TOKEN_SECONDS) and is the longest wait of the suite.
  */
-/** Core 1739 binds the quota duty where the AS limits the operation. An AS that admitted every query of a long burst limits none. */
-function whenQueriesNotLimited(admitted: readonly PdppResponse[]): AssertionOutcome {
+/**
+ * Core 1739 binds the quota duty where the AS limits the operation. A long burst admitted in full shows only that no limit
+ * was reached, so the duty is Not applicable only where the kit also states that the operation is not limited.
+ */
+function whenQueriesNotLimited(admitted: readonly PdppResponse[], stated: string | undefined): AssertionOutcome {
   const { trigger } = requirementRecord("7.21-21b");
   if (trigger.kind !== "core-condition") {
     throw new Error("7.21-21b no longer conditions on a limited operation.");
   }
   const cited = [admitted[0], admitted.at(-1)].filter((reply) => reply !== undefined);
+  const seen = `${admitted.length} queries of one grant by one client, sent one after another, were all answered with the grant's status and none with HTTP 429`;
+  if (!stated) {
+    return {
+      outcome: "not-run",
+      reason: reason.control(
+        "absentCapabilities.lifecycle-query-limit",
+        `${seen}. That shows no limit was reached, not that there is none; the kit states none (absentCapabilities.lifecycle-query-limit).`
+      ),
+      exchanges: cited.map((reply) => reply.evidence),
+    };
+  }
   return {
     outcome: "not-applicable",
     condition: { coreLine: trigger.coreLine, condition: trigger.condition },
     evidence: [
       {
         source: "Lifecycle queries of one grant by one client, sent one after another",
-        observation: `All ${admitted.length} queries were answered with the grant's status and none with HTTP 429: the AS does not rate-limit the operation (measured).`,
+        observation: `${seen}.`,
       },
+      { source: "absentCapabilities.lifecycle-query-limit", observation: redactCredentials(stated) },
     ],
     exchanges: cited.map((reply) => reply.evidence),
   };
@@ -176,7 +192,7 @@ export async function lifecycleQueriesUnlimited(
       if (!status(reply, grant.grantId, "active", "permitted")) return undefined;
       admitted.push(reply);
     }
-    return whenQueriesNotLimited(admitted);
+    return whenQueriesNotLimited(admitted, ownerHistory.queryLimitAbsent?.trim());
   } finally {
     await opened.close();
   }
