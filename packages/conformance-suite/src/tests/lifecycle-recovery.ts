@@ -26,7 +26,7 @@ import {
   time,
   windowClosed,
 } from "./lifecycle-case.ts";
-import { advance, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expiry.ts";
 import { missingLifetime, usableLifetime } from "./real-lifetime.ts";
 
@@ -136,9 +136,9 @@ async function liveAndEnded(
     return null;
   }
   await fixture.advanceTo(clock.T0 + clock.HOUR);
-  const sentAt = Date.now();
+  const sentAt = productNow(fixture);
   const action = await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
-  return action.acknowledged ? [live, ended, { sentAt, receivedAt: Date.now() }] : null;
+  return action.acknowledged ? [live, ended, { sentAt, receivedAt: productNow(fixture) }] : null;
 }
 
 const discovery = lifecycleCase(

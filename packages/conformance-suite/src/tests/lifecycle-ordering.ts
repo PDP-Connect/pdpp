@@ -14,7 +14,7 @@ import type { LifecycleClient, LifecycleScenario } from "./lifecycle-case.ts";
 import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import { onlyRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
-import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { CLOCK_SLACK_MS, endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
 import { capabilityAbsent, entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
@@ -53,12 +53,12 @@ async function holdUntilAcknowledged(
       return { detail: "No request reached the pre-decision barrier." };
     }
     await advance(fixture, clock, endedAt);
-    const sentAt = Date.now();
+    const sentAt = productNow(fixture);
     const ended =
       operation === "query"
         ? await fixture.ownerErase(grant.grantId, "now")
         : await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
-    window = { sentAt, receivedAt: Date.now() };
+    window = { sentAt, receivedAt: productNow(fixture) };
     if (!ended.acknowledged) {
       return { detail: "The owner did not receive acknowledgement before the pending operation's decision." };
     }
@@ -81,9 +81,9 @@ async function acceptsCurrentWrite(
   if (!control) {
     return false;
   }
-  const sentAt = Date.now();
+  const sentAt = productNow(fixture);
   const answered = entry(await query(control, { pdpp_disposition: "delete" }), control);
-  return endedAtClock(clock, answered, "revoked", "erase", clock.T0, { sentAt, receivedAt: Date.now() });
+  return endedAtClock(clock, answered, "revoked", "erase", clock.T0, { sentAt, receivedAt: productNow(fixture) });
 }
 
 /** The pending write must be refused by the authority recheck itself; a server error or an empty reply is no decision. */
@@ -323,9 +323,9 @@ const survivesReopen = disruptiveCase(lifecycleCase(
     if (!(erased && unaffected && matches(entry(await query(unaffected), unaffected), "active", "permitted"))) {
       return notRun(reason.fixture("unaffected-pre-restart-control", "No unaffected positive control before restart."));
     }
-    const sentAt = Date.now();
+    const sentAt = productNow(fixture);
     const owner = await decidingRun(() => fixture.ownerErase(erased.grantId, "now"));
-    const receivedAt = Date.now();
+    const receivedAt = productNow(fixture);
     if (!(owner.acknowledged && owner.instruction)) {
       return notRun(
         reason.fixture(

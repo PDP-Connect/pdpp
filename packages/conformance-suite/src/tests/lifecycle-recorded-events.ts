@@ -34,7 +34,7 @@ import {
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
-import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, lifecycleClock, productNow } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
@@ -529,9 +529,9 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
       );
     }
     await fixture.failNextChildWrite(b.grantId, "interrupt");
-    const firstSentAt = Date.now();
+    const firstSentAt = productNow(fixture);
     const partial = await fixture.ownerEnd(ids, dispositions);
-    const firstWindow = { sentAt: firstSentAt, receivedAt: Date.now() };
+    const firstWindow = { sentAt: firstSentAt, receivedAt: productNow(fixture) };
     const endedInFirst: Ending = (answer, state, held) =>
       endedAtClock(clock, answer, state, held, endedAt, firstWindow);
     const interruption = await fixture.observeChildWriteInterruption();
@@ -581,9 +581,9 @@ const multiGrantResults = disruptiveCase(lifecycleCase(
     }
 
     await advance(fixture, clock, retryAt);
-    const retrySentAt = Date.now();
+    const retrySentAt = productNow(fixture);
     const retry = await fixture.ownerEnd(ids, dispositions);
-    const retryWindow = { sentAt: retrySentAt, receivedAt: Date.now() };
+    const retryWindow = { sentAt: retrySentAt, receivedAt: productNow(fixture) };
     const endedInRetry: Ending = (answer, state, held) =>
       endedAtClock(clock, answer, state, held, retryAt, retryWindow);
     if (!retry.acknowledged) {
