@@ -851,7 +851,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * on a disposable deployment, with an `afterCase` that puts the connection back.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
-  /** True when that route leaves no stored connection. Otherwise it may only stop the connection and keep its records. */
+  /**
+   * Called by a case just before the owner deletes a record the shared cast needs: the target may take a copy of its
+   * store, which its `afterCase` puts back. A product may never take an owner-deleted record again.
+   */
+  readonly beforeOwnerDelete?: () => Promise<void>;
+  /** True when `disconnectOwnerInstance` leaves no stored connection. Otherwise it may only stop the connection and keep its records. */
   readonly ownerRemovalDeletes?: boolean;
   /**
    * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client

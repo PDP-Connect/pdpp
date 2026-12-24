@@ -152,6 +152,7 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
       "The owner deletion did not obey the selector required by its scope."
     );
   }
+  await family.beforeOwnerDelete?.();
   if (stored.includes(instances.second)) {
     async function bothPresent(failure: string) {
       await present(streams.primary, records.shared, instances.first, failure);

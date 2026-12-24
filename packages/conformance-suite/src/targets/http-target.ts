@@ -92,7 +92,7 @@ import { ownerQueryNow, ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
 import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
 import { missingBindingLoader, persistedStateLoader, storedGrantFault } from "../harness/seed/persisted-state-load.ts";
-import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
+import { ownerDeleteUndo, ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
 import { syncHistoryOfKit } from "../harness/seed/sync-history.ts";
@@ -1020,6 +1020,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(seeded.beforeOwnerDelete && { beforeOwnerDelete: seeded.beforeOwnerDelete }),
               ...(kit?.parameters.identities?.owner?.renewedAtStart === true && { renewedOwnerToken: () => routeContext(kit).credentials.owner }),
               ...(seeded.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: seeded.ownerRemovalDeletes }),
               ...(await this.localIntrospection(kit, seeded.fixture, queryBase,
@@ -1389,6 +1390,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         sourceId: cast.fixture.sourceId,
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
+      const ownerDelete = ownerDeleteUndo(() => this.wholeStore);
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
@@ -1430,6 +1432,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restoreDeclaration = cast.declarationControls.restore;
       const restoreStore = async () => {
+        await ownerDelete.restore();
         await restoreDeclaration();
         await legacy.restore();
         await store?.restore();
@@ -1437,7 +1440,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, ownerRemovalDeletes: ownerInstance?.removalDeletes, putBack: ownerInstance?.owed };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance, ownerRemovalDeletes: ownerInstance?.removalDeletes, beforeOwnerDelete: ownerDelete.beforeOwnerDelete, putBack: () => ownerDelete.owed() ?? ownerInstance?.owed() };
     } catch (error) {
       return {
         controls: undefined,
@@ -1446,6 +1449,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         submitRecord: undefined,
         disconnectOwnerInstance: undefined,
         ownerRemovalDeletes: undefined,
+        beforeOwnerDelete: undefined,
         putBack: undefined,
         ownerReadScope: undefined,
         fixture: undefined,

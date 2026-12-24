@@ -268,6 +268,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     "The granted client could not read the fixture record after the client DELETE.",
     "A granted read between the client and owner DELETE probes"
   );
+  await family.beforeOwnerDelete?.();
   const deleted = await seen.get(family, deletePath, { token: ownerToken, method: "DELETE", query: ownerSelector });
   // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
   seen.expectResponse(

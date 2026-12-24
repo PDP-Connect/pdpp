@@ -29,6 +29,28 @@ export interface OwnerInstanceControl {
   readonly owed: () => (() => Promise<void>) | undefined;
 }
 
+/**
+ * The owner deleting a record the shared cast needs. A product may keep an owner-deleted record away for good, also when
+ * the source sends it again, so the suite cannot write it back: it takes a copy of the whole store before the delete and
+ * restores it after the case. Without a whole-store backup the record is written back as before (`record-writes.ts`).
+ */
+export function ownerDeleteUndo(wholeStore: () => WholeStoreBackup | undefined) {
+  let copy: string | undefined;
+  const restore = async (): Promise<void> => {
+    if (copy === undefined) return;
+    // Forgotten only once the store is back: a restore that failed is still owed.
+    await wholeStore()?.restore(copy);
+    copy = undefined;
+  };
+  return {
+    beforeOwnerDelete: async (): Promise<void> => {
+      copy ??= await wholeStore()?.capture();
+    },
+    owed: () => (copy === undefined ? undefined : restore),
+    restore,
+  };
+}
+
 /** Undefined unless the kit declares the routes: an ending the suite cannot undo is not offered (the member's own rule). */
 export function ownerInstanceControl(options: {
   /** The data the seed stored for each record, by `instance\0stream\0id`. */

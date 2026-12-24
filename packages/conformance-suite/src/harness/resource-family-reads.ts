@@ -87,6 +87,7 @@ export interface ResourceKitParts {
   readonly capturedLocalTokenValidation?: (family: () => ResourcesFamily) => NonNullable<ResourcesFamily["capturedLocalTokenValidation"]>;
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
   readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
+  readonly beforeOwnerDelete?: ResourcesFamily["beforeOwnerDelete"];
   readonly renewedOwnerToken?: ResourcesFamily["renewedOwnerToken"];
   readonly ownerRemovalDeletes?: ResourcesFamily["ownerRemovalDeletes"];
 }
@@ -277,6 +278,7 @@ export async function resourceFamilyFromReads(
     }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
+    ...(kit?.beforeOwnerDelete && { beforeOwnerDelete: kit.beforeOwnerDelete }),
     ...(kit?.renewedOwnerToken && { renewedOwnerToken: kit.renewedOwnerToken }),
     ...(kit?.ownerRemovalDeletes !== undefined && { ownerRemovalDeletes: kit.ownerRemovalDeletes }),
     ...(kit?.introspection && { introspection: kit.introspection }),
