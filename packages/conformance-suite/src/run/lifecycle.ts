@@ -7,7 +7,7 @@
 
 import { runSubjectPins } from "./subject-pins.ts";
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve, sep } from "node:path";
@@ -121,15 +121,25 @@ class UpEnded extends RunStartupError {
   }
 }
 
-const freePort = () =>
-  new Promise<number>((done, fail) => {
+/** The port, when nothing listens on it now; undefined when it is taken. */
+const portIfFree = (port: number) =>
+  new Promise<number | undefined>((done) => {
     const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
-    });
+    server.once("error", () => done(undefined));
+    server.listen(port, "127.0.0.1", () => server.close(() => done(port)));
   });
+
+/**
+ * A free port below the range a system gives out by itself (from 32768 on Linux, 49152 elsewhere). The product binds it a
+ * moment after it is chosen; a port from that range could go to any other connection in between.
+ */
+const freePort = async (): Promise<number> => {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const port = await portIfFree(randomInt(20_000, 32_768));
+    if (port !== undefined) return port;
+  }
+  throw new Error("No free port was found between 20000 and 32767");
+};
 
 /** A real folder, not a link to one, made by this user. */
 function isPlainFolder(path: string): boolean {

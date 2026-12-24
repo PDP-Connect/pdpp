@@ -10,6 +10,7 @@ import { type CaseChannelClient, caseChannelClient } from "../src/harness/case-c
 import { CaseStop } from "../src/harness/stop.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 import type { Executor, ExecContext, InstanceView } from "../src/run/executor.ts";
+import { LoopbackGrants } from "./fixtures/loopback-grant.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -68,6 +69,23 @@ test("a case crashes, restarts, stops, copies and restores state, moves the cloc
   assert.match(String(seen.secondAs), /^http:\/\/127\.0\.0\.1:\d+$/u);
   assert.match(String(seen.wrongToken), /run token as a bearer credential/u);
   assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("a run chooses its ports below the range a system gives to other connections", async () => {
+  const chosen: number[] = [];
+  const grants = new LoopbackGrants();
+  try {
+    const result = await runCaptured(withClock(), throughChannel(async () => undefined), {
+      portChosen: (port) => {
+        chosen.push(port);
+        grants.allow(port);
+      },
+    });
+    assert.equal(result.exit, 0, result.stderr);
+  } finally {
+    grants.revoke();
+  }
+  assert.ok(chosen.length > 0 && chosen.every((port) => port >= 20_000 && port < 32_768), chosen.join(", "));
 });
 
 test("a crash of the serving process kills only what serves the health address, found beforehand or not", async () => {
