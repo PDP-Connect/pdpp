@@ -165,7 +165,7 @@ for (const [feature, line, suffixes] of [
   });
 }
 
-const NO_ADVANCE = { "advance-erasure": { supported: false, source: "server/routes/ref-access-endings.ts takes no time of deletion" } };
+const NO_ADVANCE = { "advance-erasure": { supported: false, source: "The deletion route takes no time of deletion" } };
 
 for (const suffix of [
   "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",

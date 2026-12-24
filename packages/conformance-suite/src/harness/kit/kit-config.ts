@@ -164,6 +164,12 @@ export interface AccessModeWords {
   readonly single_use?: readonly string[];
 }
 
+/** For each outcome, the words that stand right before the duration on a page that states a retention limit (the kit's `retentionWords`). */
+export interface RetentionWords {
+  readonly delete?: readonly string[];
+  readonly anonymize?: readonly string[];
+}
+
 export interface KitParameters {
   readonly introspectionCaller?: { readonly clientId: string; readonly secret: string };
   readonly addresses?: Readonly<Partial<Record<KitAddressName, string>>>;
@@ -265,6 +271,8 @@ export interface KitParameters {
   readonly requesterWords?: readonly string[];
   /** How the owner pages' wording for each access mode starts, when it is not "Ongoing access" or "One-time access". */
   readonly accessModeWords?: AccessModeWords;
+  /** For each outcome, the words that stand before the duration in the owner pages' `retention` region. */
+  readonly retentionWords?: RetentionWords;
   /** How the wording of the owner pages' `expiresAt` region starts when the access has no end date. */
   readonly noExpiryWords?: readonly string[];
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */

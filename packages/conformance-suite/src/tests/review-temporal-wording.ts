@@ -156,10 +156,6 @@ const KNOWN_TIME_SENTENCES: readonly RegExp[] = [
   /^Records are matched only by their `[^`]+` value\.$/u,
   /^While access continues, the app can see a record leave these dates when its `[^`]+` value changes\.$/u,
   /^This includes new records as they arrive\.$/u,
-  // The same duties in other words: the bounds, what is left out, and leaving the window. None says whose day it is.
-  /^From [A-Z][a-z]+\s\d{1,2}, \d{4} \(included\) up to [A-Z][a-z]+\s\d{1,2}, \d{4} \(not included\)\.$/u,
-  /^Records without a date are not included\.$/u,
-  /^The app can see when a record leaves these dates because its own date changed\.$/u,
 ];
 
 const plain = (text: string) => text.toLowerCase().replace(/[.\s]+$/u, "");

@@ -6,7 +6,7 @@ import { follow } from "../.github/actions/follow-conformance-suite/follow.mjs";
 
 const id = (letter) => letter.repeat(40);
 const old = id("a"), latest = id("b"), newer = id("c"), base = id("d"), branchOid = id("e");
-const repository = "PDP-Connect/data-connect";
+const repository = "example-org/example-product";
 const upstream = "/repos/PDP-Connect/pdpp";
 const product = "/repos/" + repository;
 const title = "hello @someone [click](https://example.invalid) `code` <b>tag</b>";

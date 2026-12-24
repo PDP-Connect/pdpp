@@ -13,7 +13,7 @@ import type { OpenedReview } from "../journey/authorization-journey.ts";
 import type { PageChoicePlan } from "./owner-page-choice.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
-import { type AccessModeWords, baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { type AccessModeWords, baseValues, type KitRun, type RetentionWords, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
@@ -73,16 +73,38 @@ export function displayedAccessModeOf(
   return mode === undefined ? undefined : { mode, language: region.lang ?? region.pageLang ?? null };
 }
 
-function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
+const DURATION = String.raw`(P\d+[YMD]|\d+ (?:days?|months?|years?))`;
+
+/** The duration a sentence gives right after one of the declared words; a denial in front of the words states nothing. */
+function durationAfter(words: string, declared: readonly string[] = []): string | undefined {
+  for (const entry of declared) {
+    const phrase = entry.trim().replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+    if (phrase === "") continue;
+    // Only the first sentence counts. A full stop inside a name ("Notes.app") does not end it.
+    const sentence = new RegExp(String.raw`^(?:(?:[^.]|\.(?=\S))*(?<!\b(?:never|not|no longer))\s)?${phrase} ${DURATION}(?=\.|$)`, "iu");
+    const found = sentence.exec(words.trim())?.[1];
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The retention limit a page's wording states. The suite knows "Deleted after" and "Anonymized after"; a page with other
+ * words gives the ones that stand before the duration in the kit's `retentionWords`.
+ */
+function retentionOf(words: string | undefined, declared?: RetentionWords): SelectionReviewTerms["retention"] {
   // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
-  // "[App] promises to delete its copy after 30 days." states the same term as the app's promise, which is all it is.
-  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "")
-    ?? /^(?:[^.]|\.(?=\S))+(?<!\b(?:never|not|no longer)) promises to (delete|anonymize) its copy after (P\d+[YMD]|\d+ (?:days?|months?|years?))(?=\.|$)/iu.exec(words ?? "");
-  if (!match?.[1] || !match[2]) return undefined;
-  const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
+  const match = new RegExp(`^(Deleted|Anonymized) after ${DURATION}`, "iu").exec(words ?? "");
+  const deleted = durationAfter(words ?? "", declared?.delete);
+  const anonymized = durationAfter(words ?? "", declared?.anonymize);
+  // Words that fit both outcomes state neither.
+  const said = match?.[2] ?? (deleted !== undefined && anonymized !== undefined ? undefined : (deleted ?? anonymized));
+  if (said === undefined) return undefined;
+  const amount = /^(\d+) ([dmy])/iu.exec(said);
+  const deletes = match ? match[1]?.toLowerCase() === "deleted" : deleted !== undefined;
   return {
-    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : match[2].toUpperCase(),
-    on_expiry: match[1].toLowerCase().startsWith("delete") ? "delete" : "anonymize",
+    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : said.toUpperCase(),
+    on_expiry: deletes ? "delete" : "anonymize",
   };
 }
 
@@ -302,7 +324,7 @@ export async function readOpenReview(
           expiry && typeof artifact?.expiresAt === "string"
           ? artifact.expiresAt
           : undefined;
-  const retention = retentionOf(get("retention"));
+  const retention = retentionOf(get("retention"), run.parameters.retentionWords);
   const requesterLabel = get("requesterLabel") ?? inSentence("requesterLabel");
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
   // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no

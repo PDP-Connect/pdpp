@@ -64,7 +64,7 @@ test("an unverified status and a no-details notice are read from a page with no 
 });
 
 test("an unverified status in the page's own words waits for a person's reading; a page that names no such region stays open", () => {
-  const said = "Says it is Reader. Approve only if you started this yourself a moment ago.";
+  const said = "Says it is Reader. Nobody has checked that.";
   const shown = { positiveTrustIndicator: null, requesterLabel: "Reader" };
   const worded = unverifiedIndicator({ renderedHtml: `<p>${said}</p>`, shown, categoryTexts: { requester: said } } as never);
   assert.equal(worded.outcome, "not-run");

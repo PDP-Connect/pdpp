@@ -281,20 +281,28 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
-  it("reads a retention worded as the app's promise, and nothing from a sentence that promises nothing", async () => {
+  it("reads a retention in the words the kit declares, and nothing from words it does not declare or a sentence that denies it", async () => {
     const live = await product();
     try {
-      const read = async (text: string, extra: object = {}) => {
+      const retentionWords = { delete: ["erases its data after"], anonymize: ["strips names after"] };
+      const read = async (text: string, extra: object = {}, declared: object = { retentionWords }) => {
         const { journey } = journeyOn(live.origin, PAGE, { retention: { found: true, text }, ...extra });
-        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+        const run = kitRun(live.origin);
+        Object.assign(run.parameters, declared);
+        const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run });
         return (await family.review?.(`${live.origin}/review/s-1`))?.shown;
       };
-      const promise = "Notes.app promises to delete its copy after 30 days. This server cannot enforce this promise.";
+      const promise = "Notes.app erases its data after 30 days. Nobody checks this.";
       assert.deepEqual((await read(promise))?.retention, { max_duration: "P30D", on_expiry: "delete" });
-      assert.deepEqual((await read("This app promises to anonymize its copy after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
-      for (const text of ["This app never promises to delete its copy after 30 days.", "This app does not say. Others promises to delete its copy after 30 days.", "This app promises to delete its copy after 30 days without a request."]) {
+      assert.deepEqual((await read("Reader strips names after P1Y"))?.retention, { max_duration: "P1Y", on_expiry: "anonymize" });
+      for (const text of ["Reader never erases its data after 30 days.", "Reader does not say. Others erases its data after 30 days.", "Reader erases its data after 30 days without a request."]) {
         assert.equal((await read(text))?.retention, undefined, text);
       }
+      assert.equal((await read(promise, {}, {}))?.retention, undefined, "words no kit declares");
+      const both = { retentionWords: { delete: ["ends it after"], anonymize: ["ends it after"] } };
+      assert.equal((await read("Reader ends it after 30 days.", {}, both))?.retention, undefined, "words for both outcomes");
+      assert.equal((await read("Reader keeps it for 30 days.", {}, { retentionWords: { delete: [" "] } }))?.retention, undefined, "blank words");
+      assert.deepEqual((await read("Deleted after 30 days", {}, {}))?.retention, { max_duration: "P30D", on_expiry: "delete" });
       // The client identifier is what the page draws, never the one the route answers with.
       assert.equal((await read(promise, { clientId: { found: true, text: " shown-client " } }))?.clientId, "shown-client");
       assert.equal((await read(promise, { clientId: { found: false } }))?.clientId, undefined);
@@ -331,12 +339,12 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(withRoute?.shown?.expiresAt, EXPIRES);
       // Words the kit names as "no end date" state that there is none; a dated end is not read as one.
       const worded = kitRun(live.origin);
-      Object.assign(worded.parameters, { noExpiryWords: ["Until you remove it", " "] });
+      Object.assign(worded.parameters, { noExpiryWords: ["With no end date", " "] });
       const expiryOf = async (text: string) => {
         const { journey } = journeyOn(live.origin, PAGE, { expiresAt: { found: true, text } });
         return (await authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: worded }).review?.(`${live.origin}/review/s-1`))?.shown?.expiresAt;
       };
-      assert.equal(await expiryOf("Until you remove it."), null);
+      assert.equal(await expiryOf("With no end date."), null);
       assert.equal(await expiryOf("Until 30 Jun 2026."), undefined);
     } finally {
       await live.close();

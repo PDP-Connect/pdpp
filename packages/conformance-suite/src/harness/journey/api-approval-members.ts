@@ -250,9 +250,7 @@ export function approvalMembersOver(parts: {
         return decided;
       };
       // The review's artifact as the product published it, where the kit says it sits in the review reply. Unparsed.
-      // The reference format is the whole reply: the review with the revision that digests it and the request it answers.
-      const wholeReply = run.parameters.approvalArtifactFormat === "reference-approval-review-v1" && "approval_review" in plainObject(approval.read.reply.json);
-      const artifact = wholeReply ? approval.read.reply.json : approval.read.returned.artifact;
+      const artifact = approval.read.returned.artifact;
       return {
         handle: approval.sessionId,
         requestClientId: clientId,
