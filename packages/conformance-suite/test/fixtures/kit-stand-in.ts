@@ -66,6 +66,8 @@ export interface StandIn {
     blobType?: string;
     /** What the product serves for the blob it was sent. */
     blobServed?: string;
+    /** A client's blob read is answered with a redirect to a signed URL, not the bytes. */
+    redirectsClientBlobs?: boolean;
     /** What the product serves for one blob only, by the key its upload was bound to. */
     blobServedFor?: { readonly key: string; readonly bytes: string };
     /** The discovery document names an authorization endpoint on another origin. */
@@ -338,6 +340,9 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
           return json(response, 400, { error: "invalid_request" });
         }
         const sent = state.blobs.get(key);
+        if (state.flags.redirectsClientBlobs && request.headers.authorization === "Bearer client-token") {
+          return response.writeHead(307, { location: "https://media.fixture.invalid/signed" }).end();
+        }
         return sent
           ? response.writeHead(200, { "content-type": state.flags.blobType ?? sent.type }).end(state.flags.blobServedFor?.key === decodeURIComponent(blobRead[1] ?? "") ? state.flags.blobServedFor.bytes : (state.flags.blobServed ?? sent.bytes))
           : json(response, 404, {});

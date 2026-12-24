@@ -19,6 +19,8 @@ export interface ProbeWorldInput {
   readonly ownerToken?: string;
   /** A seeded stream with records the grant may read. */
   readonly stream?: string;
+  /** A file the seed uploaded, referenced by a record the grant may read: where it is fetched, and its media type. */
+  readonly blob?: { readonly mediaType: string; readonly url: string };
   /** flip:decl. The multi-request probes (`run/flip-decl-procedures.ts`), when the run could build them. */
   readonly procedures?: (send: ProbeWorld["send"]) => NonNullable<ProbeWorld["procedures"]>;
 }
@@ -38,6 +40,7 @@ export function probeWorldFor(input: ProbeWorldInput): ProbeWorld {
     arrangement: {
       ...(stream !== undefined && { stream }),
       ...(issued && { tokenResponse: answerOf(issued) }),
+      ...(input.blob && { blobFetchUrl: input.blob.url, blobMediaType: input.blob.mediaType }),
     },
     async send({ body, credential, method, url, headers }) {
       const token = credential === "owner" ? ownerToken : credential === "client" ? grant?.token : undefined;

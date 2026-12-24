@@ -92,6 +92,42 @@ describe("setup() probes what the declaration says is absent", () => {
     }
   });
 
+  // Without a seeded file in the probe's world the signed-redirect probe was never sent, so no product could be judged.
+  it("a product that says it gives no signed blob redirect is judged by a fetch of the seeded file", async () => {
+    const product = await standIn();
+    product.flags.clientReads = true;
+    try {
+      const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1", "signed-blob-redirect"));
+      try {
+        const [row] = adapter.absenceProbes?.() ?? [];
+        assert.ok(row?.kind === "request" && row.request.url.includes("/v1/blobs/"), "the file was fetched");
+        assert.ok(adapter.declarations?.inapplicable?.some(({ recordId }) => recordId === "RS-18e"));
+        assert.deepEqual(adapter.absenceDecision?.contradictions, []);
+      } finally {
+        await adapter.teardown();
+      }
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("a product that says it gives no signed blob redirect and redirects the fetch is contradicted", async () => {
+    const product = await standIn();
+    product.flags.clientReads = true;
+    product.flags.redirectsClientBlobs = true;
+    try {
+      const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1", "signed-blob-redirect"));
+      try {
+        assert.equal(adapter.absenceDecision?.contradictions.length, 1);
+        assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
+      } finally {
+        await adapter.teardown();
+      }
+    } finally {
+      await product.close();
+    }
+  });
+
   it("a citation to a blank line fails the declaration and sends no probe", async () => {
     const product = await standIn();
     product.flags.clientReads = true;

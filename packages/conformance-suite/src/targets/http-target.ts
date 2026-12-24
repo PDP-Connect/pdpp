@@ -1214,9 +1214,12 @@ export class HttpTargetAdapter implements TargetAdapter {
             stream: { name: stream.name, fields: stream.fields },
           }), checkedDiscoveryTopology: extra })
       : () => ({ checkedDiscoveryTopology: extra });
+    // The signed-redirect probe fetches the seeded file through the grant, so it needs the grant's record to reference one.
+    const file = fixture.blobs.find(({ instanceId }) => instanceId === fixture.cast.instances.first);
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(clientGrantStop && { clientGrantStop }),
+      ...(file && { blob: { mediaType: file.contentType, url: `${options.queryBase}/blobs/${encodeURIComponent(file.id)}` } }),
       ...(grant && { grant }),
       ...(ownerRead && { ownerToken: ownerRead }),
       procedures,
