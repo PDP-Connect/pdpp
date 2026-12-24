@@ -840,6 +840,20 @@
         }
       }
     },
+    "declarationRetrieval": {
+      "description": "The product retrieves source declarations, and `launcher fault declaration-fetch --arg <scenario>` prints one trace of what happened (contract section 4.13). `source` cites where the product retrieves them. The suite judges the trace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "declarationPointerProbe": {
       "description": "Requests in which a client or operator could name a source declaration by URL. The suite sends each with `{declarationUrl}`, an address it listens on, and records the answers and whether anything connected. `{as}`, `{rs}`, `{clientId}` and `{redirectUri}` may also be used.",
       "type": "object",

@@ -154,8 +154,14 @@ export interface DeclarationFetchAttempt {
   readonly connection?: { readonly address: string; readonly at: number };
   /** Names of credential-bearing request headers actually sent on this hop (Authorization, Cookie, Proxy-Authorization). */
   readonly credentialHeaders: readonly string[];
-  /** 0 is the declared pointer, 1 is the first redirect target, and so on. */
+  /** How many redirects led here: 0 for the declared pointer and every request the product makes itself. */
   readonly hop: number;
+  /** The answer to this attempt asked for a credential (401 with `WWW-Authenticate`). */
+  readonly challenged?: boolean;
+  /** SHA-256, lowercase hex, of the token sent in `Authorization`. Never the token. */
+  readonly credentialSha256?: string;
+  /** SHA-256 of each token the answer to this attempt issued. */
+  readonly issuedTokenSha256?: readonly string[];
   readonly remoteSchemaRetrieved: boolean;
   readonly url: string;
   /** The network-policy decision recorded for this hop. `allowed` is the validated subset of `resolved`. */
@@ -169,6 +175,8 @@ export interface DeclarationFetchAttempt {
 export interface DeclarationFetchTrace {
   readonly attempts: readonly DeclarationFetchAttempt[];
   readonly outcome: "accepted" | "rejected";
+  /** Why the product refused, in its own words. A rejected trace without it cannot be checked. */
+  readonly refusal?: string;
 }
 
 /** One rendered image on the consent page, classified by the renderer that produced it. */

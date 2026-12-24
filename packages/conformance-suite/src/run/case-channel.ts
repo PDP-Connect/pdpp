@@ -27,7 +27,7 @@ const PROBE_MS = 1500;
 /** Section 4.12: the faults and what state the instance is in when the run calls them. */
 const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore", "wall-clock-offset", "store-version-unsupported", "store-shape-malformed", "store-emptied", "store-binding-absent"]);
 const RUNNING_FAULTS: ReadonlySet<string> = new Set(["operator-receipt", "record-store-fault", "record-store-repair", "history-store-fault", "history-store-repair", "child-write-arm", "child-write-observe", "pending-action-write-arm", "pending-action-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance", "outbound-mark", "outbound-since", "outbound-open", "stream-completeness", "stream-complete"]);
-const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
+const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["declaration-fetch", "history-devices"]);
 const MAX_BODY = 64 * 1024;
 const MAX_SEARCH_VALUES = 64;
 const MAX_SEARCH_LENGTH = 512;

@@ -788,6 +788,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `history-store-fault` | running | take the store the authorization history is kept in out of the product's reach, from outside the product and without changing what it holds | none |
 | `history-store-repair` | running | undo `history-store-fault`, and be safe to repeat | none |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
+| `declaration-fetch` `--arg <scenario>` | either | retrieve a declaration in one scenario and report what happened (section 4.13) | one trace |
 | `stream-completeness` `--arg <json>` | running | read, read-only from outside the product, whether the product's store holds a completion receipt for `{"source","instance","stream"}`; exit 3 when the store has no such table | `{"state":"complete"\|"not-complete","read":"<raw value>"}` |
 | `stream-complete` `--arg <json>` | running | record the empty stream `{"source","instance","stream"}` complete through the product's own owner route and read the receipt's live count | `{"liveCount":<n>}` |
 
@@ -808,6 +809,69 @@ list and never the durability statement's prose. The kit declares the optional f
 applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `advance-erasure` says that no owner can choose a deletion before a grant ends (Core 1578, "MAY"); a kit that declares it must have no `{timing}` or `{advance}` in `routes.grantErase`, and an immediate deletion is still judged. `partial-update` says that no profile the server implements defines partial-update instructions, so it takes whole records only (Core 412, "MAY define"); 4.6-12 is then Not applicable. `browser-cross-origin` says the deployment supports no browser cross-origin client (Core 2494); 8.17-21 is Not applicable only when a preflight from another loopback origin is also given no `access-control-allow-origin`. `byte-ranges` says the file read serves no byte ranges (Core 2370, "if range requests are supported"); 8.L2370a is Not applicable only when the suite's ranged read is also given the whole file with status 200 and no `Accept-Ranges: bytes`. `revocationEndpoint` is the RFC 7009 address the kit states on its own (`url`, which may use the run's `{as}` base, and `source`): the AS-25 cases compare the discovery document's `revocation_endpoint` with it, and with none declared they end not-run naming it. `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
 
 For `provider-native-source`, a matched and mismatched admission refusal is Not applicable only with that explicit absence statement; without it, the binding is Inconclusive.
+
+### 4.13 Declaration retrieval traces
+
+For a product whose authorization server retrieves source declarations (Core 942, 944), however it retrieves them: from a
+URL, a registry, a package or anything else reached over the network. The kit states `declarationRetrieval.source` and
+offers `fault declaration-fetch --arg <scenario>`. The verb prints what happened and nothing else: **the suite judges**.
+The records are AS-48a to AS-48d, 5.R942-1, 5.R942-2, 5.R942-3a, 5.R942-3b, 5.R944-1 and 5.R944-2. A trace is the kit's
+report of its own product, so a result that rests on it is product-declared.
+
+The product's own retrieval code runs under a network policy and against servers the kit controls. The suite names one of
+three scenarios:
+
+| Scenario | What the kit arranges |
+|---|---|
+| `accepted-pointer` | a pointer the product accepts, answered with a redirect inside the policy |
+| `redirect-outside-policy` | a pointer the product accepts, answered with a redirect to a target the policy does not allow |
+| `remote-schema-reference` | an accepted pointer whose declaration needs a remote schema |
+
+A trace is one JSON object:
+
+```json
+{
+  "outcome": "rejected",
+  "refusal": "the redirect target is outside the network policy",
+  "attempts": [
+    { "hop": 0, "url": "https://registry.example/declaration", "credentialHeaders": [], "remoteSchemaRetrieved": false,
+      "validation": { "resolved": ["203.0.113.5"], "allowed": ["203.0.113.5"], "at": 1 },
+      "connection": { "address": "203.0.113.5", "at": 2 } },
+    { "hop": 1, "url": "https://internal.example/declaration", "credentialHeaders": [], "remoteSchemaRetrieved": false,
+      "validation": { "resolved": ["10.0.0.7"], "allowed": [], "at": 3 } }
+  ]
+}
+```
+
+- `attempts` is every request of the one retrieval, in the order made, from the declared pointer to the declaration: a
+  challenge, a token request, each redirect. `hop` counts redirects only: 0 for the pointer and every request the product
+  makes itself, one more for each redirect followed or refused. The first attempt names the accepted pointer's host.
+- `validation` is the network-policy decision made for this attempt: what the name resolved to, what of that was allowed,
+  and when. `connection` is the socket then used; leave it out when the attempt was refused before connecting. `at` is any
+  number that orders the events of one trace; two events with one value have no order.
+- `credentialHeaders` names every credential the request carried (`Authorization`, `Cookie`, `Proxy-Authorization`; a
+  credential sent in a URL or a body is listed as `url` or `body`).
+- `remoteSchemaRetrieved` is true when a schema the declaration points to was fetched.
+- `outcome` is what the product did with the declaration. A `rejected` trace gives the product's reason in `refusal`.
+
+**Credentials.** Core 942 retrieves a declaration "without ambient credentials", so a credential the product held before
+the retrieval fails, on every hop. A server that gives anyone a token on request is the one exception, and only when the
+trace shows it:
+
+- the attempt that asked: `challenged: true` (401 with `WWW-Authenticate`);
+- a later attempt that got the token: no `credentialHeaders`, to the host the accepted pointer names, with
+  `issuedTokenSha256`, the SHA-256 (lowercase hex) of each token its answer returned;
+- each attempt that used it: `Authorization` with `credentialSha256`, the SHA-256 of the token sent (the value after the
+  scheme), only to the origin that asked.
+
+Anything else sent counts as ambient: a cookie, a token the trace does not show being issued, a token sent on to a
+redirect target. Never put a token in a trace.
+
+**What cannot be checked is Not run, never a pass**, with the reason: a hop that is missing (the first is not hop 0, a
+number is skipped, no redirect shown for the two redirect scenarios), a connection whose order against its check cannot
+be told, a refusal without a `refusal`, no connection to the pointer, or an accepted-pointer control the product did not
+accept. What a trace does show can still fail a record. Exit 3 leaves the records Not run naming the control; output that
+is not a trace does too.
 
 ## 5. The run, in order
 
@@ -1340,7 +1404,7 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 | `multi-resource` | 2038 | RS | discovery: the resource metadata `resource` of each listed resource |
 | `signed-blob-redirect` | 2597 | RS | probe: a blob read after `blobUpload` |
 | `owner-narrowing` | 1250 | AS | binding: page task `narrow`; probe: the consent page offers an optional stream |
-| `declaration-retrieval` | 934, 942, 944 | AS | probe: name a declaration by URL in the requests `declarationPointerProbe` gives, at an address the run listens on; each is refused and nothing connects |
+| `declaration-retrieval` | 934, 942, 944 | AS | retrieves: the traces of section 4.13; retrieves none: name a declaration by URL in the requests `declarationPointerProbe` gives, at an address the run listens on; each is refused and nothing connects |
 | `freshness-metadata` | 2175 | RS | probe: the `freshness` member of stream listings, stream metadata and record lists |
 
 ### 7.2 Sources and intake checks

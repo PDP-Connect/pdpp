@@ -43,7 +43,7 @@ import { ownerGrantsListing, retainedDisplayOf } from "../seed/consent-readback.
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { statusChannelsFromKit } from "./status-channels.ts";
-import { declarationPointerProbeFromKit } from "./declaration-pointer.ts";
+import { declarationFetchFromKit, declarationPointerProbeFromKit } from "./declaration-pointer.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
@@ -529,8 +529,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const submitDocument = parts.run && declarationDocumentMember({ run: parts.run, session: () => journey.signedInOwner() });
   const seeded = parts.selection && "seeded" in parts.selection ? parts.selection.seeded : undefined;
   const pointerProbe = parts.run && declarationPointerProbeFromKit(parts.run, () => journey.client());
+  const fetchDeclaration = parts.run && declarationFetchFromKit(parts.run);
   const declarations: AuthorizationFamily["declarations"] | undefined =
-    seeded === undefined && submitDocument === undefined && pointerProbe === undefined
+    seeded === undefined && submitDocument === undefined && pointerProbe === undefined && fetchDeclaration === undefined
       ? undefined
       : {
           admit: async (document: unknown, protectedResource?: string) => {
@@ -541,6 +542,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           },
           ...(submitDocument && { submit: submitDocument }),
           ...(pointerProbe && { pointerProbe }),
+          ...(fetchDeclaration && { fetch: fetchDeclaration }),
           ...(submitDocument && parts.run && ((bases: KitRun["bases"]) => ({ servedResource: () => servedResourceOf(bases) }))(parts.run.bases)),
           ...(seeded?.readRetainedDeclaration && { readSelection: seeded.readRetainedDeclaration }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the

@@ -332,9 +332,11 @@ export interface KitParameters {
   readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
-  /** The product's inventory of client-visible transaction-status channels, from its route registry. */
   /** Requests in which a declaration could be named by URL (`{declarationUrl}`), so the suite can watch for a fetch. */
   readonly declarationPointerProbe?: { readonly source: string; readonly requests: readonly { readonly carrier: string; readonly route: RouteTemplate }[] };
+  /** The product retrieves declarations, and its launcher answers `fault declaration-fetch` with what happened (section 4.13). */
+  readonly declarationRetrieval?: { readonly source: string };
+  /** The product's inventory of client-visible transaction-status channels, from its route registry. */
   readonly privacyStatusChannels?: {
     readonly source: string;
     readonly channels: readonly {

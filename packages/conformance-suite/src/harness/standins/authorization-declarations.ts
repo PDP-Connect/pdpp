@@ -178,7 +178,7 @@ export function createDeclarationRegistry(
         });
         // The 5.R942-3b defect carries on after a refused hop instead of failing closed.
         if (!connection && fault() !== "5.R942-3b") {
-          return Promise.resolve({ attempts, outcome: "rejected" });
+          return Promise.resolve({ attempts, outcome: "rejected", refusal: "redirect outside the pointer's policy" });
         }
       }
       const received =
@@ -196,7 +196,8 @@ export function createDeclarationRegistry(
         fault() === "5.R942-3a" && scenario === "remote-schema-reference"
           ? attempts.map((attempt) => ({ ...attempt, remoteSchemaRetrieved: true }))
           : attempts;
-      return Promise.resolve({ attempts: retrieved, outcome: admit(received) });
+      const outcome = admit(received);
+      return Promise.resolve({ attempts: retrieved, outcome, ...(outcome === "rejected" && { refusal: "declaration not admitted" }) });
     },
   };
 }

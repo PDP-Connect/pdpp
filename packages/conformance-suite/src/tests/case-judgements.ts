@@ -260,12 +260,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // and erase that split.
   "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
-  "AS-48a/authorization-family-retrieval-policy-audit": {
-    "AS-48b":
-      "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",
-    "AS-48c":
-      "needs the operator's record of the socket destination for each connection, with the address validated immediately before it; the client wire cannot show which address the connection used",
-  },
   // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
   "4.11-3/accepts-redacted-reference-in-place": ALL,
   // Legacy client bindings that also cite a Core Section 4, 7 or 8 record or a Section 9 client cell.

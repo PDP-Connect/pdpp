@@ -1355,11 +1355,6 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
     lacks: "A reviewed operator data-use inventory and authorization evidence for any training on owner data.",
   },
   {
-    suffix: "deployment-retrieval-evidence",
-    ids: ["AS-48b", "AS-48c"],
-    lacks: "A deployment capture binding TLS, DNS policy and each independently observed socket connection.",
-  },
-  {
     suffix: "authenticated-noninteractive-authorization",
     ids: ["6.12-26", "6.12-27"],
     lacks: "A supported noninteractive flow with a valid owner session and a matched eligible control.",

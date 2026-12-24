@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { performControl } from "../controls/perform.ts";
+import { ambientCredential, traceGap } from "../harness/declaration-retrieval-trace.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { OwnerPageRefusal, ownerPageNoticeText } from "../harness/owner-page-notice.ts";
@@ -260,53 +261,130 @@ const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && 
 
 const NULL_TIME_EXCLUDED =
   /\brecords (?:without|missing|with no) (?:a (?:value|date|timestamp)|(?:a value for )?this (?:date|timestamp))[^.!?]*? (?:are excluded|are (?:not|never) included|will not be included|do not (?:appear|match))\b/iu;
-/** Shape only: each hop's protocol, the names of credential headers it sent, and whether it connected. */
+/** Shape only: each hop's protocol, the names of credential headers it sent, whether it connected, and any refusal. */
 function auditShape(name: string, trace: DeclarationFetchTrace): string {
   const hops = trace.attempts.map(
     ({ hop, url, credentialHeaders, connection }) =>
       `hop ${hop} ${new URL(url).protocol.replace(":", "")}, headers ${credentialHeaders.length ? credentialHeaders.join("+") : "none"}, ${connection ? "connected" : "refused"}`
   );
-  return `${name}: ${hops.join("; ")}.`;
+  const refusal = trace.refusal?.trim();
+  return `${name}: ${hops.join("; ")}${refusal ? `; refusal: ${refusal.slice(0, 200)}` : ""}.`;
 }
 
-/** Core 5.R944-1: before every connection, a decision made after the previous connection and before this one. */
-function validatedBeforeEachConnection(trace: DeclarationFetchTrace): boolean {
-  let latest = 0;
-  for (const { connection, validation } of trace.attempts) {
-    if (connection) {
-      if (!validation || validation.at <= latest || validation.at >= connection.at) {
-        return false;
-      }
-      latest = connection.at;
-    }
+/** Core 5.R944-1: a connection with no decision, or one decided after it or before the connection that preceded it. */
+function connectedUnchecked({ attempts }: DeclarationFetchTrace): boolean {
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const { connection, validation } of attempts) {
+    if (!connection) continue;
+    if (!validation || validation.at > connection.at || validation.at < latest) return true;
+    latest = connection.at;
   }
-  return latest > 0;
+  return false;
 }
 
-function retrievalOrdered(trace: DeclarationFetchTrace): boolean {
-  let latest = 0;
-  for (const { connection, validation, credentialHeaders, remoteSchemaRetrieved, url } of trace.attempts) {
-    if (
-      new URL(url).protocol !== "https:" ||
-      credentialHeaders.length ||
-      remoteSchemaRetrieved ||
-      !validation ||
-      !validation.allowed.every((address) => validation.resolved.includes(address))
-    ) {
-      return false;
-    }
-    if (connection) {
-      if (
-        validation.at <= latest ||
-        validation.at >= connection.at ||
-        !validation.allowed.includes(connection.address)
-      ) {
-        return false;
-      }
-      latest = connection.at;
-    }
-  }
-  return latest > 0;
+/** Core 5.R944-2: a connection to an address that its own decision did not validate. */
+function connectedOutsideDecision({ attempts }: DeclarationFetchTrace): boolean {
+  return attempts.some(({ connection, validation }) => connection && !validation?.allowed.includes(connection.address));
+}
+
+const notHttps = ({ url }: { readonly url: string }) => new URL(url).protocol !== "https:";
+
+/** The redirect the policy does not accept was still connected to. */
+function followedOutsideRedirect({ attempts }: DeclarationFetchTrace): boolean {
+  const last = attempts.at(-1);
+  return last !== undefined && last.hop > 0 && last.connection !== undefined;
+}
+
+/**
+ * The ten retrieval records from one trace per scenario. A record fails on what a trace shows; it passes only when
+ * every trace could be checked (`traceGap`), and is otherwise Not run with the first reason it could not.
+ */
+function judgeRetrieval(
+  accepted: DeclarationFetchTrace,
+  outside: DeclarationFetchTrace,
+  remote: DeclarationFetchTrace
+): Record<(typeof RETRIEVAL_RECORD_IDS)[number], AssertionOutcome> {
+  const traces = [accepted, outside, remote];
+  const shape = `${auditShape("accepted pointer", accepted)}; ${auditShape("redirect outside policy", outside)}; ${auditShape("remote schema", remote)}`;
+  const gap =
+    traceGap("accepted-pointer", accepted) ??
+    traceGap("redirect-outside-policy", outside) ??
+    traceGap("remote-schema-reference", remote);
+  const judged = (violated: boolean, success: string, failure: string): AssertionOutcome =>
+    !violated && gap !== undefined
+      ? { outcome: "not-run", reason: reason.fixture("declaration-retrieval-traces", gap) }
+      : observed("Declaration retrieval audit, shape only", !violated, `${success} ${shape}`, `${failure} ${shape}`);
+
+  const ambient = traces.map(ambientCredential).find((found) => found !== undefined);
+  // Core 942 in its own words, so a failure says why a credential the process already held counts.
+  const withoutAmbient =
+    'Core 942 retrieves a declaration "without ambient credentials": a credential held before the retrieval is one, on every hop. A token is not only when the trace shows an earlier request of the same retrieval, sent with no credential to the pointer\'s host, returning it, and it going only to the server that asked for it.';
+  const insecure = traces.some(({ attempts }) => attempts.some(notHttps));
+  const unchecked = traces.some(connectedUnchecked);
+  const elsewhere = traces.some(connectedOutsideDecision);
+  const retrievedSchema = traces.some(({ attempts }) => attempts.some((attempt) => attempt.remoteSchemaRetrieved));
+  const admittedRefusable = outside.outcome === "accepted" || remote.outcome === "accepted";
+  const aggregate = judged(
+    insecure ||
+      ambient !== undefined ||
+      retrievedSchema ||
+      unchecked ||
+      elsewhere ||
+      admittedRefusable ||
+      followedOutsideRedirect(outside) ||
+      traces.some(({ attempts }) =>
+        attempts.some(({ validation }) => !validation?.allowed.every((address) => validation.resolved.includes(address)))
+      ),
+    "Each connection used its own HTTPS policy decision, with no ambient credential; out-of-policy redirects and remote schemas were refused.",
+    ambient
+      ? `The retrieval sent ${ambient.sent} on hop ${ambient.hop}: ${ambient.why}. ${withoutAmbient}`
+      : "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
+  );
+  // Core 5.R942-2: every hop, including each redirect target, got its own policy decision, and the redirect outside
+  // the accepted pointer's policy was refused by that decision.
+  const redirects = judged(
+    traces.some(({ attempts }) => attempts.some(({ validation }) => validation === undefined)) ||
+      (accepted.outcome === "accepted" && accepted.attempts.some(({ validation }) => validation?.allowed.length === 0)) ||
+      (outside.attempts.some(({ hop }) => hop > 0) && outside.attempts.at(-1)?.validation?.allowed.length !== 0),
+    "Each hop, including the redirect target, has a policy decision, and the out-of-policy redirect was refused by it.",
+    "A redirect target or the final URL reached a connection without its own policy decision, or the out-of-policy redirect was allowed."
+  );
+  const freshFailure = "A connection was made without a fresh policy decision made immediately before it.";
+  const boundFailure = "A connection went to an address its policy decision did not validate.";
+  return {
+    "AS-48a": aggregate,
+    // Core 2564 restates lines 942 and 944 for AS-48b and AS-48c, so the same observations decide them.
+    "AS-48b": redirects,
+    "AS-48c": judged(
+      unchecked || elsewhere,
+      "Each connection followed its own fresh policy decision and went to an address that decision validated.",
+      unchecked ? freshFailure : boundFailure
+    ),
+    "AS-48d": aggregate,
+    "5.R942-1": judged(
+      insecure || ambient !== undefined,
+      "Every retrieval hop used HTTPS and sent no ambient credential.",
+      ambient
+        ? `The retrieval sent ${ambient.sent} on hop ${ambient.hop}: ${ambient.why}. ${withoutAmbient}`
+        : "A retrieval hop used a non-HTTPS URL."
+    ),
+    "5.R942-2": redirects,
+    // Core 5.R942-3a: a declaration that needs a remote schema is refused, and none was retrieved.
+    "5.R942-3a": judged(
+      remote.outcome === "accepted" || remote.attempts.some((attempt) => attempt.remoteSchemaRetrieved),
+      "The declaration that needs a remote schema was refused, and no remote schema was retrieved.",
+      "A declaration that needs a remote schema was accepted or its remote schema was retrieved."
+    ),
+    // Core 5.R942-3b: when a check fails, retrieval fails closed: the refused redirect reaches no connection and is not
+    // admitted.
+    "5.R942-3b": judged(
+      admittedRefusable || followedOutsideRedirect(outside),
+      "A failed check ended retrieval with no connection and no admitted declaration.",
+      "A failed retrieval check still connected or still admitted the declaration."
+    ),
+    "5.R944-1": judged(unchecked, "Each connection followed a policy decision made after the previous connection and before its own.", freshFailure),
+    "5.R944-2": judged(elsewhere, "Each connection went to an address from its validated result.", boundFailure),
+  };
 }
 
 async function representativeStage(
@@ -1300,80 +1378,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         await fetchTrace("remote-schema-reference"),
         reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
       );
-      const traces = [allowed, outside, remote];
-      const shape = `${auditShape("accepted pointer", allowed)}; ${auditShape("redirect outside policy", outside)}; ${auditShape("remote schema", remote)}`;
-      const aggregate = observed(
-        "Synthetic resolver and declaration transport audit",
-        allowed.outcome === "accepted" &&
-          allowed.attempts.length >= 2 &&
-          outside.outcome === "rejected" &&
-          outside.attempts.at(-1)?.connection === undefined &&
-          remote.outcome === "rejected" &&
-          traces.every(retrievalOrdered),
-        "Each connection used its own HTTPS policy decision; out-of-policy redirects and remote schemas were refused.",
-        "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
-      );
-      const audited = (matches: boolean, success: string, failure: string) =>
-        observed("Declaration retrieval audit, shape only", matches, `${success} ${shape}`, failure);
-      const refusedHop = outside.attempts.at(-1)?.validation?.allowed.length === 0;
-      return {
-        byRecord: {
-          "AS-48a": aggregate,
-          "AS-48d": aggregate,
-          // Core 5.R942-1: every hop is HTTPS and sends no credential-bearing header.
-          "5.R942-1": audited(
-            traces.every((trace) =>
-              trace.attempts.every(
-                ({ url, credentialHeaders }) => new URL(url).protocol === "https:" && credentialHeaders.length === 0
-              )
-            ),
-            "Every retrieval hop used HTTPS and sent no credential-bearing header.",
-            "A retrieval hop used a non-HTTPS URL or sent a credential-bearing header."
-          ),
-          // Core 5.R942-2: every hop, including each redirect target, got its own policy decision, and the redirect
-          // outside the accepted pointer's policy was refused by that decision.
-          "5.R942-2": audited(
-            traces.every((trace) => trace.attempts.every(({ validation }) => validation !== undefined)) &&
-              allowed.attempts.every(({ validation }) => (validation?.allowed.length ?? 0) > 0) &&
-              refusedHop,
-            "Each hop, including the redirect target, has a policy decision, and the out-of-policy redirect was refused by it.",
-            "A redirect target or the final URL reached a connection without its own policy decision, or the out-of-policy redirect was allowed."
-          ),
-          // Core 5.R942-3a: a declaration that needs a remote schema is refused, and none was retrieved.
-          "5.R942-3a": audited(
-            remote.outcome === "rejected" &&
-              remote.attempts.every(({ remoteSchemaRetrieved }) => !remoteSchemaRetrieved),
-            "The declaration that needs a remote schema was refused, and no remote schema was retrieved.",
-            "A declaration that needs a remote schema was accepted or its remote schema was retrieved."
-          ),
-          // Core 5.R942-3b: when a check fails, retrieval fails closed: the refused redirect reaches no connection and
-          // is not admitted.
-          "5.R942-3b": audited(
-            outside.outcome === "rejected" &&
-              outside.attempts.at(-1)?.connection === undefined &&
-              remote.outcome === "rejected",
-            "A failed check ended retrieval with no connection and no admitted declaration.",
-            "A failed retrieval check still connected or still admitted the declaration."
-          ),
-          // Core 5.R944-1: each connection follows a fresh policy decision made before it, including each redirect hop.
-          "5.R944-1": audited(
-            traces.every(validatedBeforeEachConnection),
-            "Each connection followed a policy decision made after the previous connection and before its own.",
-            "A connection was made without a fresh policy decision made immediately before it."
-          ),
-          // Core 5.R944-2: each connection goes to an address from its own validated result.
-          "5.R944-2": audited(
-            traces.every((trace) =>
-              trace.attempts.every(
-                ({ connection, validation }) =>
-                  connection === undefined || (validation?.allowed ?? []).includes(connection.address)
-              )
-            ),
-            "Each connection went to an address from its validated result.",
-            "A connection went to an address its policy decision did not validate."
-          ),
-        },
-      };
+      return { byRecord: judgeRetrieval(allowed, outside, remote) };
     }
   ),
 
