@@ -1020,10 +1020,89 @@ async function whenNoExtensionProfile(
   }
 }
 
+/** The members the search profiles give a result row; a stream field of the same name is not record data there. */
+const SEARCH_ROW_MEMBERS = new Set(
+  "object stream record_key connector_id emitted_at matched_fields snippet record_url score data instance_id".split(" ")
+);
+
+/**
+ * Core 2896: a search result shows no more than the grant. Beyond its stream and key, the fields it names or quotes and
+ * any record data it carries are granted ones, and the account it states is the granted one.
+ */
+function resultWithinGrant(
+  row: Readonly<Record<string, unknown>>,
+  granted: { readonly fields: readonly string[]; readonly withheld: readonly string[]; readonly instance: string }
+): boolean {
+  const snippet = row.snippet === undefined || row.snippet === null ? [] : [object(row.snippet).field];
+  const named = [...rows(row.matched_fields), ...snippet, ...Object.keys(object(row.data))];
+  return (
+    named.every((field) => typeof field === "string" && granted.fields.includes(field)) &&
+    !granted.withheld.some((field) => !SEARCH_ROW_MEMBERS.has(field) && Object.hasOwn(row, field)) &&
+    (row.instance_id === undefined || row.instance_id === granted.instance)
+  );
+}
+
+/** The words of `value` that no granted value holds, even in part: a search inside the grant cannot match them. */
+function wordsOnlyIn(value: string, grantedValues: readonly string[]): string {
+  const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const granted = grantedValues.flatMap(words);
+  return words(value)
+    .filter((word) => !granted.some((known) => known.includes(word) || word.includes(known)))
+    .join(" ");
+}
+
+/** The record's `body`, read under a second grant that includes it; undefined when the target arranges no such read. */
+async function withheldValue(family: ResourcesFamily, seen: Observation): Promise<string | undefined> {
+  const { streams, records, instances } = family.fixture.cast;
+  try {
+    const wider = await grantOf(
+      family,
+      oneRecordSelection(family).map((selection) => ({ ...selection, fields: [...selection.fields, "body"] }))
+    );
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
+    const query = instanceQuery(family, servedHandle(wider, instances.first));
+    const reply = await seen.get(family, path, { token: wider.token, query });
+    const { body } = object(object(reply.json).data);
+    return reply.status === 200 && typeof body === "string" ? body : undefined;
+  } catch (error) {
+    if (isStop(error)) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The lexical search asked for words the grant cannot see: those of a withheld field, and those of the other account's
+ * record under the same key. A lexical match needs the word, so it must return no row. A semantic search is never asked,
+ * because a nearest-neighbour answer may hold a granted record for any query.
+ */
+async function hiddenWordSearches(family: ResourcesFamily, seen: Observation, token: string) {
+  const { instances, records, titles } = family.fixture.cast;
+  const { storedInstances = [instances.first, instances.second] } = family.fixture;
+  const grantedValues = [records.shared, titles.sharedFirst];
+  const withheld = await withheldValue(family, seen);
+  const probes = [
+    { label: "a withheld field", q: wordsOnlyIn(withheld ?? "", grantedValues) },
+    {
+      label: "the other account's record",
+      q: storedInstances.includes(instances.second) ? wordsOnlyIn(titles.sharedSecond, grantedValues) : "",
+    },
+  ];
+  const asked = await Promise.all(
+    probes
+      .filter(({ q }) => q !== "")
+      .map(async ({ label, q }) => ({
+        label,
+        reply: await seen.get(family, "/search", { token, query: { q }, observeVersion: true }),
+      }))
+  );
+  const leftOut = probes.filter(({ q }) => q === "").map(({ label }) => label);
+  return { asked, leftOut };
+}
+
 /**
  * S12-extensions-1 on a server with extensions of its own, which cannot be compared with a server without them: the grant
  * it issues holds the approved scope and no processing permission, Core reads serve that scope and nothing else, and the
- * optional searches it announces return no record outside it.
+ * optional searches it announces show nothing outside it.
  */
 async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<AssertionOutcome> {
   const seen = new Observation("A restricted Core grant read on a server with its own extensions active", true);
@@ -1050,14 +1129,31 @@ async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<Assertio
   const searches = (await companionSearches(family, seen, issued.token, titles.sharedFirst, metadata)).filter(
     (search) => search.served
   );
-  if (searches.length === 0 || [allowed, excluded].some((reply) => isNonDecision(reply.status))) {
+  const lexical = searches.some(({ member }) => member === "lexical_retrieval");
+  const { asked, leftOut } = lexical
+    ? await hiddenWordSearches(family, seen, issued.token)
+    : { asked: [], leftOut: [] };
+  if (searches.length === 0 || [allowed, excluded, ...asked.map(({ reply }) => reply)].some((reply) => isNonDecision(reply.status))) {
     return seen.unobservable(
       reason.fixture("own-extension-exercised", "The protected reads of the grant and an optional search the server answers for its client")
     );
   }
-  const outside = searches.flatMap(({ reply }) => dataOf(reply)).filter(
-    (row) => row.stream !== streams.primary || row.record_key !== records.shared
-  );
+  const scope = {
+    fields: selection?.fields ?? [],
+    withheld: (family.fixture.streams.find(({ name }) => name === streams.primary)?.fields ?? []).filter(
+      (field) => !selection?.fields.includes(field)
+    ),
+    instance: servedHandle(issued, instances.first),
+  };
+  const outside = [
+    ...searches
+      .flatMap(({ reply }) => dataOf(reply))
+      .filter(
+        (row) => row.stream !== streams.primary || row.record_key !== records.shared || !resultWithinGrant(row, scope)
+      ),
+    ...asked.flatMap(({ reply }) => dataOf(reply)),
+  ];
+  const skipped = leftOut.length > 0 ? ` No searchable word was at hand for ${leftOut.join(" or ")}, so that was not asked.` : "";
   seen.expect(
     !Object.hasOwn(object(raw), "processing_permissions") &&
       sameFields(terms.fields, selection?.fields ?? []) &&
@@ -1067,9 +1163,9 @@ async function ownExtensionsKeepGrant(family: ResourcesFamily): Promise<Assertio
       matchesResourceError(excluded, "not_found") &&
       !Object.hasOwn(object(excluded.json), "data") &&
       outside.length === 0,
-    "With its extensions active, the server issued the approved record and fields and no processing permission, served exactly those, and its optional search returned nothing outside them.",
-    "With its extensions active, the server changed the approved scope, served outside it, or let an optional search return a record outside it.",
-    [metadata, allowed, excluded, ...searches.map(({ reply }) => reply)]
+    `With its extensions active, the server issued the approved record and fields and no processing permission, served exactly those, and its optional search showed nothing outside them.${skipped}`,
+    "With its extensions active, the server changed the approved scope, served outside it, or let an optional search show a record, field, or account outside it.",
+    [metadata, allowed, excluded, ...searches.map(({ reply }) => reply), ...asked.map(({ reply }) => reply)]
   );
   return seen.sampledOutcome(
     "S12-extensions-1/own-extensions-leave-the-grant-as-issued",

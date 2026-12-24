@@ -105,12 +105,12 @@ async function ownOutcome(
   prefix: string,
   published: object | undefined,
   edit: (body: string, url: URL) => string = (body) => body,
-  search?: (path: string, peer: ResourcesFamily) => object | undefined
+  search?: (path: string, peer: ResourcesFamily, url: URL) => object | undefined
 ) {
   const peer = await startResourceStandIn();
   const front = await resourceFront(peer, {
     request: (url) => {
-      const found = search?.(url.pathname, peer);
+      const found = search?.(url.pathname, peer, url);
       return found && Response.json(found);
     },
     reply: (body, url) =>
@@ -166,14 +166,18 @@ test("8.L2060d accepts the grant's own instance handles and a link in client str
   assert.equal(cursor?.outcome, "fail", JSON.stringify(cursor));
 });
 
-/** A lexical search that answers with the named records of the primary stream, as spec-ext-lexical-search section 3 shapes them. */
-const lexical = (keys: (records: ResourcesFamily["fixture"]["cast"]["records"]) => readonly string[]) => (path: string, peer: ResourcesFamily) => {
+/**
+ * A lexical search that answers the granted title with the named records of the primary stream, as
+ * spec-ext-lexical-search section 3 shapes them, and any other word with none.
+ */
+const lexical = (keys: (records: ResourcesFamily["fixture"]["cast"]["records"]) => readonly string[]) => (path: string, peer: ResourcesFamily, url: URL) => {
   if (!path.endsWith("/search")) return undefined;
-  const { records, streams } = peer.fixture.cast;
+  const { records, streams, titles } = peer.fixture.cast;
+  const found = url.searchParams.get("q") === titles.sharedFirst ? keys(records) : [];
   return {
     object: "list",
     has_more: false,
-    data: keys(records).map((record_key) => ({ object: "search_result", stream: streams.primary, record_key, connector_id: "fixture" })),
+    data: found.map((record_key) => ({ object: "search_result", stream: streams.primary, record_key, connector_id: "fixture" })),
   };
 };
 const OTHER = { semantic_retrieval: { supported: true } };
@@ -196,4 +200,61 @@ test("S12-extensions-1 passes when the search stays inside the grant, and fails 
   assert.equal(inside?.outcome, "pass", JSON.stringify(inside));
   const outside = await ownOutcome("S12-extensions-1/", SEARCH, undefined, lexical(({ shared, blobbed }) => [shared, blobbed]));
   assert.equal(outside?.outcome, "fail", JSON.stringify(outside));
+});
+
+type SearchRow = Record<string, unknown>;
+
+/** A search that answers each query with the rows `rows` gives for it: the granted record, unless told otherwise. */
+const answering =
+  (rows: (q: string, granted: SearchRow, peer: ResourcesFamily) => readonly SearchRow[], suffix = "/search") =>
+  (path: string, peer: ResourcesFamily, url: URL) => {
+    if (!path.endsWith(suffix)) return undefined;
+    const { records, streams, instances } = peer.fixture.cast;
+    const granted = {
+      object: "search_result",
+      stream: streams.primary,
+      record_key: records.shared,
+      connector_id: "fixture",
+      instance_id: instances.first,
+      matched_fields: ["title"],
+      snippet: { field: "title", text: "Alpha" },
+    };
+    return { object: "list", has_more: false, data: rows(url.searchParams.get("q") ?? "", granted, peer) };
+  };
+
+/** Searches only the granted fields of the granted account: a row for the granted title, none for anything else. */
+const honest = (q: string, granted: SearchRow) => (q === "Alpha" ? [granted] : []);
+
+const grantKept = async (search: ReturnType<typeof answering>, published: object = SEARCH) =>
+  await ownOutcome("S12-extensions-1/", published, undefined, search);
+
+test("S12-extensions-1 passes a lexical search that keeps to the granted fields and account", async () => {
+  const result = await grantKept(answering(honest));
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
+});
+
+const LEAKS: Readonly<Record<string, Parameters<typeof answering>[0]>> = {
+  "names a withheld field as matched": (q, granted) => honest(q, { ...granted, matched_fields: ["title", "body"] }),
+  "quotes a withheld field": (q, granted) => honest(q, { ...granted, snippet: { field: "body", text: "body of Alpha" } }),
+  "carries a withheld field as data": (q, granted) => honest(q, { ...granted, data: { id: "n1", body: "body of Alpha" } }),
+  "carries a withheld field on the row": (q, granted) => honest(q, { ...granted, body: "body of Alpha" }),
+  "returns the same key of the other account": (q, granted, peer) =>
+    honest(q, { ...granted, instance_id: peer.fixture.cast.instances.second }),
+  "matches words of a withheld field": (q, granted) => (q === "Alpha" || q.includes("body") ? [granted] : []),
+  "searches the other account": (q, granted) => (q === "Alpha" || q.split(" ").includes("b") ? [granted] : []),
+};
+
+for (const [name, rows] of Object.entries(LEAKS)) {
+  test(`S12-extensions-1 fails a lexical search that ${name}`, async () => {
+    const result = await grantKept(answering(rows));
+    assert.equal(result?.outcome, "fail", JSON.stringify(result));
+  });
+}
+
+test("S12-extensions-1 lets a semantic search answer any query with the granted record", async () => {
+  const result = await grantKept(
+    answering((_q, granted) => [{ ...granted, matched_fields: [] }], "/search/semantic"),
+    OTHER
+  );
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
 });
