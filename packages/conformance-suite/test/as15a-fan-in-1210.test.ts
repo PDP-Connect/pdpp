@@ -112,6 +112,73 @@ test("AS-15a: a product that asks for a choice among several instances is not fa
   }
 });
 
+type Streams = { instance_ids?: string[]; resources?: unknown }[];
+
+/** The stand-in with each token reply's stream grants open to change, and told whether the grant names single records. */
+function rewritingGrants(base: AuthorizationFamily, change: (streams: Streams, token: string) => void): AuthorizationFamily["request"] {
+  return async (request) => {
+    const response = await base.request(request);
+    if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) return response;
+    const body = (await response.clone().json()) as { access_token: string; authorization_details?: { grant?: { streams?: Streams } }[] };
+    change(body.authorization_details?.flatMap((each) => each.grant?.streams ?? []) ?? [], body.access_token);
+    return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+  };
+}
+
+const records = (ids: readonly string[]) =>
+  new Response(JSON.stringify({ data: ids.map((id) => ({ id })), has_more: false }), { status: 200, headers: { "content-type": "application/json" } });
+
+/** A handle per grant; a grant that names single records reads `named`, any other reads the chosen connection. */
+function perGrantHandles(named: readonly string[]): AuthorizationFamily {
+  const base = standIn();
+  const naming = new Set<string>();
+  let grants = 0;
+  return {
+    ...base,
+    instanceRecords: { client: async (token) => records(naming.has(token) ? named : ["r1", "r2"]), owner: async () => records(["r1", "r2"]) },
+    request: rewritingGrants(base, (streams, token) => {
+      grants += 1;
+      for (const row of streams) {
+        if (row.resources) naming.add(token);
+        if (row.instance_ids) row.instance_ids = row.instance_ids.map((_id, index) => `client_handle_${grants}_${index}`);
+      }
+    }),
+  };
+}
+
+test("AS-15a: the later grant's own read ties its handle to the chosen connection", async () => {
+  const kept = await judged(perGrantHandles(["r1"]));
+  assert.equal(kept["AS-15a"]?.outcome, "pass", JSON.stringify(kept["AS-15a"]));
+  for (const reads of [["r9"], ["r1", "r9"], []]) {
+    const lost = await judged(perGrantHandles(reads));
+    assert.equal(lost["AS-15a"]?.outcome, "fail", `${reads}: ${JSON.stringify(lost["AS-15a"])}`);
+  }
+});
+
+test("AS-15a: a later grant that names the owner's other connection fails, whatever it reads", async () => {
+  const base = createAuthorizationStandIn(undefined, { policyExpiry: true, offersOwnerExpiry: false, listsSecondInstance: true });
+  let other: string | undefined;
+  const found = await judged({
+    ...base,
+    // Both connections hold records under the same keys.
+    instanceRecords: { client: async () => records(["r1"]), owner: async () => records(["r1"]) },
+    controls: {
+      ...(base.controls as NonNullable<AuthorizationFamily["controls"]>),
+      setSecondInstance: async () => {
+        const listed = (await base.controls?.setSecondInstance?.()) ?? [];
+        other = listed[1];
+        return listed;
+      },
+    },
+    request: rewritingGrants(base, (streams) => {
+      for (const row of streams) {
+        if (other && row.resources && row.instance_ids) row.instance_ids = [other];
+      }
+    }),
+  });
+  assert.equal(found["AS-15a"]?.outcome, "fail", JSON.stringify(found["AS-15a"]));
+});
+
 test("the code of a refused owner approval is read as a string or from an error object", async () => {
   const code = (status: number, body: unknown) => answeredError(new Response(JSON.stringify(body), { status }));
   assert.equal(await code(409, { error: "stale_review" }), "stale_review");

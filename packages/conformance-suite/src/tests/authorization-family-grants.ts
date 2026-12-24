@@ -3836,6 +3836,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     // The instance the review named is the one the client's handle reads: a read under the client's token returns the
     // records the owner's own read finds in the connection the review named.
     let instanceBound: Part = lacks("A read under the client's handle and the owner's read of the reviewed connection");
+    /** The reviewed connection's records, as the owner read them while the owner had only that connection. */
+    let chosenRows: readonly string[] = [];
     /** Undefined without a binding: the client's handle and the owner's name for a connection then have no common reading. */
     const readsReviewedConnection = async (issued: { readonly body: Detail }): Promise<Part | undefined> => {
       if (!binding) return undefined;
@@ -3847,12 +3849,31 @@ export const AUTHORIZATION_GRANT_CASES = [
         const [client, owner] = [await binding.client(token, FIXTURE.stream), await binding.owner(FIXTURE.stream)];
         return { client: await recordKeys(client), owner: await recordKeys(owner) };
       });
+      chosenRows = reviewedRows.owner ?? [];
       return reviewedRows.client && reviewedRows.owner
         ? held(
             reviewedRows.owner.length > 0 && isDeepStrictEqual(reviewedRows.client, reviewedRows.owner),
             `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
           )
         : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+    };
+    /**
+     * The same tie, read with the grant under judgment itself. It may name single records, so what it reads is some of the
+     * reviewed connection's records and nothing else.
+     */
+    const readsWithinChosen = async (issued: { readonly body: Detail }, kept: string): Promise<Part> => {
+      if (!binding || chosenRows.length === 0) return lacks("The owner's own read of the reviewed connection's records");
+      const token = requiredObservation(
+        text(issued.body.access_token),
+        reason.fixture("issued-grant-observation", "A client credential for the later grant")
+      );
+      const read = await decidingRun(async () => ({ rows: await recordKeys(await binding.client(token, FIXTURE.stream)) }));
+      if (!read.rows) return lacks("A successful read under the later grant's handle");
+      const outside = read.rows.filter((key) => !chosenRows.includes(key)).length;
+      return held(
+        read.rows.length > 0 && outside === 0,
+        `${kept}, as a read under that grant shows (it returned ${read.rows.length} records, ${outside} of them not in the chosen connection)`
+      );
     };
     /** The client's handles in the grant that the read above tied to the reviewed connection. */
     let boundHandles: unknown;
@@ -3862,7 +3883,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       boundHandles = "ok" in instanceBound && instanceBound.ok ? stream(bound.grant).instance_ids : undefined;
     }
     if (secondInstanceReady && secondInstanceControl) {
-      await secondInstanceControl();
+      // The owner's names for the connections of the source, where the control states them.
+      const listed: readonly string[] = (await secondInstanceControl()) || [];
       // A step the target's review cannot show leaves its part out.
       try {
         const noChoice = await (await stage(family, detail)).finish();
@@ -3881,13 +3903,15 @@ export const AUTHORIZATION_GRANT_CASES = [
           const kept = "the instance the owner chose stayed the only instance in the later grant";
           // The owner's name for the connection and the client's handle for it can differ (see `binding` above). The handle
           // is then the one already tied to the reviewed connection by a read, or, for an AS that gives each grant its own
-          // handle, is judged by what a grant for the same choice reads. That grant names no single records, so it reads all.
+          // handle, is judged by what this grant itself reads.
+          const [handle] = Array.isArray(handles) && handles.length === 1 ? handles.map(text) : [];
           if (isDeepStrictEqual(handles, [instance]) || (boundHandles !== undefined && isDeepStrictEqual(handles, boundHandles))) {
             chosenKept = held(true, kept);
-          } else if (binding && Array.isArray(handles) && handles.length === 1) {
-            chosenKept = (await readsReviewedConnection(await issue(family, selection(), choice))) ?? held(false, kept);
-          } else {
+          } else if (handle === undefined || (listed.includes(instance) && listed.includes(handle))) {
+            // Both named among the owner's connections and not the same: two different connections.
             chosenKept = held(false, kept);
+          } else {
+            chosenKept = binding ? await readsWithinChosen(later, kept) : held(false, kept);
           }
         }
       } catch (error) {
