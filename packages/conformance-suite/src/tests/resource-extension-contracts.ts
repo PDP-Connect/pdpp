@@ -349,11 +349,12 @@ function publishedExtensions(
 }
 
 /**
- * A deployment that offers no Core-only configuration and itself publishes capabilities implements an extension, so
- * Core 2056's condition does not hold for it. Undefined when it offers one, or publishes none to show that.
+ * A deployment the kit declares to implement extensions, with no Core-only configuration and with published
+ * capabilities: Core 2056's condition does not hold for it. Publishing the member alone shows nothing, since a server
+ * with no extension that publishes it breaks the rule. Undefined otherwise.
  */
 async function extensionsPublished(target: ResourcesFamily): Promise<AssertionOutcome | undefined> {
-  if (target.openExtensionDeployment) {
+  if (!hasOwnExtensions(target)) {
     return;
   }
   const seen = new Observation("Resource metadata of the deployment under test", true);
@@ -373,7 +374,7 @@ async function extensionsPublished(target: ResourcesFamily): Promise<AssertionOu
     evidence: [
       {
         source: "Protected resource metadata",
-        observation: `The server publishes capabilities (${names.sort(compareCodePoints).join(", ")}), so it implements an extension.`,
+        observation: `The kit declares that the server implements extensions, and it publishes capabilities (${names.sort(compareCodePoints).join(", ")}).`,
       },
     ],
     exchanges: [metadata.evidence],

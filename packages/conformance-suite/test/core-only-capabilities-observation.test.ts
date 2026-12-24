@@ -49,3 +49,30 @@ test("capabilities on an independently established Core-only resource is a decid
   const result = await runFamilyAssertions(caseUnderTest, { families: { resources } });
   assert.equal(result[0]?.outcome, "fail", JSON.stringify(result));
 });
+
+test("publishing capabilities excuses the Core-only rule only where the kit declares extensions", async (t) => {
+  const caseUnderTest = FAMILY_CASES.resources?.find(
+    ({ caseId }) => caseId === "8.L2056a/core-only-metadata-omits-capabilities"
+  );
+  assert.ok(caseUnderTest);
+  let origin = "";
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ resource: origin, authorization_servers: [origin], capabilities: { "unexpected-capability": true } }));
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  origin = `http://127.0.0.1:${address.port}`;
+  const judge = async (stated: Partial<ResourcesFamily>) => {
+    const resources = { kind: "resources", queryBase: origin, resource: origin, ...stated } as unknown as ResourcesFamily;
+    return (await runFamilyAssertions(caseUnderTest, { families: { resources } }))[0];
+  };
+
+  // Publishing the member does not show that an extension is implemented: a server with none publishes it in breach.
+  const undeclared = await judge({});
+  assert.equal(undeclared?.outcome, "not-run", JSON.stringify(undeclared));
+  assert.equal((await judge({ implementsExtensions: true }))?.outcome, "not-applicable");
+});
