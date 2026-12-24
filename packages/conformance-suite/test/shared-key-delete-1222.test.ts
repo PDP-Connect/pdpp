@@ -9,10 +9,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import type { PdppResponse } from "../src/harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { LifecycleFixture, LifecycleGrantFixture, RevocationOptions } from "../src/harness/lifecycle-deployment.ts";
 import { interruptedFamilyDelete, packageDeleteIncludesEndedChild } from "../src/tests/lifecycle-durability.ts";
 
-type Defect = "skips-ended" | "moves-ending" | "says-done" | "half-ending" | "new-instruction" | "never-completes";
+type Defect = "skips-ended" | "moves-ending" | "says-done" | "half-ending" | "new-instruction" | "never-completes" | "no-retry-after" | "status-only";
 interface Held { ended?: number; erasure?: { id: string; at: number } }
 
 const DAY = 86_400_000;
@@ -48,7 +48,10 @@ function product(defect?: Defect) {
       armed = true;
     },
     observeChildWriteInterruption: async () => (failed ? { grantId: "b", precedingGrantId: null, instanceId: "1" } : null),
-    revokeToken: async () => {
+    revokeToken: async (_token: string, _hint: string, options?: RevocationOptions) => {
+      // A kit that returns only a status hands no headers over.
+      const headers = new Headers(armed && defect !== "no-retry-after" ? { "retry-after": "5" } : {});
+      if (defect !== "status-only") options?.observeHeaders?.(headers);
       if (armed) {
         armed = false;
         failed = true;
@@ -95,6 +98,10 @@ describe("a client's delete for a credential that covers two grants", { concurre
   it("is refused while one write fails, then completes without a change of what was recorded", async () => {
     const defects = [undefined, "says-done", "half-ending", "skips-ended", "moves-ending", "new-instruction", "never-completes"] as const;
     assert.deepEqual(await Promise.all(defects.map(interrupted)), ["pass", "fail", "fail", "fail", "fail", "fail", "fail"]);
+  });
+
+  it("needs Retry-After on that refusal, and stays undecided where the answer's headers are not handed over", async () => {
+    assert.deepEqual(await Promise.all([interrupted("no-retry-after"), interrupted("status-only")]), ["fail", "not-run"]);
   });
 
   it("is not run without a refresh token or a witness of the failed write", async () => {

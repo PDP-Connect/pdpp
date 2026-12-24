@@ -1792,9 +1792,17 @@ async function packageDisconnect(
   }
   if (typeof endpoint !== "string") {
     // Core 2781: a revocation of the refresh token conveys the owner's choice for every grant that its family or package covers.
-    return bundle.refreshToken && fixture.revokeToken
-      ? { status: await fixture.revokeToken(bundle.refreshToken, "refresh_token", { disposition: "delete" }) }
-      : null;
+    if (!(bundle.refreshToken && fixture.revokeToken)) {
+      return null;
+    }
+    let headers: Headers | undefined;
+    const status = await fixture.revokeToken(bundle.refreshToken, "refresh_token", {
+      disposition: "delete",
+      observeHeaders: (seen) => {
+        headers = seen;
+      },
+    });
+    return { status, ...(headers && { headers }) };
   }
   return await request(fixture.metadataUrl, endpoint, {
     method: "POST",
@@ -1929,6 +1937,9 @@ export async function interruptedFamilyDelete(
       ? inconclusive("The interrupted delete got no answer.")
       : fail(`The client's delete was answered HTTP ${interrupted.status}, not 503, although the write for one grant had failed.`);
   }
+  if (interrupted.headers && !interrupted.headers.get("retry-after")) {
+    return fail("The client's delete was answered HTTP 503 without Retry-After.");
+  }
   const firstEnding = (answer: WireObject) => time(answer.ended_at) === time(kept.ended_at);
   const between = [entry(await query(a), a), entry(await query(b), b)] as const;
   const erased = between.map((answer) => endedByAssessment(answer, "revoked", "erase"));
@@ -1957,7 +1968,9 @@ export async function interruptedFamilyDelete(
     answers.push(now);
     await pause(REAL_PAUSE_MS);
   }
-  return pass();
+  return interrupted.headers
+    ? pass()
+    : notRun(reason.control("lifecycleDeployment.open.revokeToken", "revokeToken handed over no headers, so Retry-After on the 503 was not read."));
 }
 
 const PARTIAL_RESULT_NEED = reason.control(

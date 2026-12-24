@@ -194,6 +194,8 @@ export interface RevocationOptions {
   readonly clientAuthentication?: "public" | "confidential";
   readonly disposition?: LifecycleDisposition;
   readonly reportedAt?: number;
+  /** `revokeToken` calls this with the answer's headers; a 503 is read there for Retry-After (Core 2783). */
+  readonly observeHeaders?: (headers: Headers) => void;
 }
 
 export interface LifecyclePackageFixture {

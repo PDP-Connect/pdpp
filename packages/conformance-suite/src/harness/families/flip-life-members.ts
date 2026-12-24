@@ -580,7 +580,9 @@ function protocolMembers(
       fields[extension.reportedAt] = new Date(options.reportedAt).toISOString();
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authenticate, fields)).status;
+      const reply = await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authenticate, fields);
+      options?.observeHeaders?.(reply.headers);
+      return reply.status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
