@@ -40,6 +40,18 @@ describe("cited source lines", () => {
     assert.deepEqual(result.resolved.get("views")?.lines, ["one", "two"]);
   });
 
+  it("resolves a line by words of it, wherever the line moves", () => {
+    const cite = (text: string, file: string) => checkCitations(declared(`repo:src/a.ts#text=${text}`), () => file);
+    for (const file of ["one\ntwo words\n", "new\n\none\n  two words;\r\nend\n"]) {
+      const result = cite("two words", file);
+      assert.deepEqual(result.problems, []);
+      assert.match(result.resolved.get("views")?.lines.join("|") ?? "", /^\s*two words;?$/u);
+    }
+    assert.match(cite("two words", "one\n").problems[0] ?? "", /0 lines of src\/a\.ts hold these words, not one/u);
+    assert.match(cite("two", "two\ntwo\n").problems[0] ?? "", /2 lines of src\/a\.ts hold these words, not one/u);
+    assert.match(checkCitations(declared("repo:src/none.ts#text=two"), repoFileReader(root)).problems[0] ?? "", /not a file of the product/u);
+  });
+
   it("fails a blank line, a line past the end and a missing file", () => {
     const read = repoFileReader(root);
     assert.match(checkCitations(declared("repo:src/a.ts#L3"), read).problems[0] ?? "", /line 3 is blank/u);

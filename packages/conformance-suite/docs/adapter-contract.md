@@ -1416,10 +1416,12 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 
 ### 7.2 Sources and intake checks
 
-Every answer and limit has a `source`: an `https://` URL, `repo:<path>#L<n>` (or `#L<n>-L<m>`) in the pinned product
-commit, or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A statement id is not a source. Intake:
+Every answer and limit has a `source`: an `https://` URL, a place in the pinned product commit (`repo:<path>#L<n>`,
+`#L<n>-L<m>`, or `repo:<path>#text=<words>` for the one line that holds these words), or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A statement id is not a source. Intake:
 
-- fetches each URL and reads each repository line; one that does not resolve, or a blank line, is a refusal. Every
+- fetches each URL and reads each repository line; one that does not resolve, or a blank line, is a refusal, and so are
+  words that no line or more than one line of the file holds. Cite words where the file changes often: a line number
+  goes wrong, without a warning, when a line above it is added. Every
   intake fetch (sources, `subjects`, `jwksUri` by the suite peer) is `https` only, carries no credential or cookie,
   refuses an address that resolves to a loopback, private, link-local or suite-owned network, follows at most three
   redirects and checks each hop the same way, and stops at 10 MiB or 10 s;

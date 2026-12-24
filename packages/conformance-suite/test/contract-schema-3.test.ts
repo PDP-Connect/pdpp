@@ -43,6 +43,14 @@ function errorsOf(part: Part, document: unknown): string[] {
   return check(value) ? [] : (check.errors ?? []).map((error) => `${part}${error.instancePath} ${error.message}`);
 }
 
+it("a source names lines by number or by words, and nothing vaguer", () => {
+  const source = ajv.compile({ $ref: `${String(read("../schema/adapter-declaration-3.schema.json").$id)}#/$defs/source` });
+  for (const good of ["repo:src/a.ts#L4", "repo:src/a.ts#L4-L9", "repo:src/a.ts#text=serve the blob bytes"]) assert.ok(source(good), good);
+  for (const bad of ["repo:src/a.ts", "repo:src/a.ts#", "repo:src/a.ts#text=", "repo:src/a.ts#text= ", "repo:../a.ts#text=x", "repo:src/a.ts#words"]) {
+    assert.ok(!source(bad), bad);
+  }
+});
+
 const KITS = ["server", "client", "publisher", "runtime"] as const;
 const NEGATIVE = new URL("../examples/adapter-3/negative/", import.meta.url);
 const negatives = readdirSync(NEGATIVE)
