@@ -2890,13 +2890,38 @@ const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure
 
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
-/** A device code presented again after its grant ended: a token contradicts the ending, a decoded OAuth error refuses it. */
-async function endedDeviceCodeDecision(redeem: () => Promise<{ readonly status: number; readonly body: unknown }>): Promise<Decision> {
+/** What the first exchange of a device code after its grant ended showed, or why that exchange could not be judged. */
+interface DevicePath {
+  readonly decision: Decision;
+  readonly why?: string;
+}
+
+/** RFC 8628 3.5: these ask the client to poll again, so they refuse nothing. */
+const DEVICE_CODE_WAITING = new Set(["authorization_pending", "slow_down"]);
+
+/**
+ * A device code first exchanged after its grant ended: a token contradicts the ending, a decoded OAuth error refuses it.
+ * `stillRuns` says the token's own reply shows a grant that has not ended, where the case could not know the end itself.
+ */
+async function endedDeviceCodeDecision(
+  redeem: () => Promise<{ readonly status: number; readonly body: unknown }>,
+  stillRuns: (body: Readonly<Record<string, unknown>>) => boolean = () => false
+): Promise<DevicePath> {
   const reply = await redeem().catch(() => undefined);
   const body = object(reply?.body);
-  if (text(body.access_token) || text(body.refresh_token)) return "fail";
-  return reply?.status === 400 && typeof body.error === "string" ? "pass" : "undecided";
+  if (text(body.access_token) || text(body.refresh_token)) {
+    return stillRuns(body)
+      ? { decision: "undecided", why: "the token reply shows a grant that has not ended yet" }
+      : { decision: "fail" };
+  }
+  const refused = reply?.status === 400 && typeof body.error === "string" && !DEVICE_CODE_WAITING.has(body.error);
+  return { decision: refused ? "pass" : "undecided" };
 }
+
+const grantEndsLater = (body: Readonly<Record<string, unknown>>) =>
+  (Array.isArray(body.authorization_details) ? body.authorization_details : []).some(
+    (detail) => Date.parse(String(object(object(detail).grant).expires_at)) > Date.now()
+  );
 
 /**
  * The AS-44c paths (Core 2560, 1818) beyond the refresh exchange and the lifecycle answer, probed after the grant ended:
@@ -2911,7 +2936,7 @@ async function endedGrantPathDecisions(
   clientId: string,
   granted: { readonly id: string },
   endedToken: string,
-  deviceEnded?: Decision
+  deviceEnded?: DevicePath
 ): Promise<{ readonly decision: Decision; readonly failed: readonly string[]; readonly open: readonly string[] }> {
   const paths: [string, Decision][] = [];
   const redelivery = await as.redeemAgain().catch(() => undefined);
@@ -2938,7 +2963,10 @@ async function endedGrantPathDecisions(
       device = "pass";
     }
   }
-  paths.push(["device-code exchange", deviceEnded ?? device]);
+  paths.push([
+    deviceEnded?.why ? `device-code exchange (${deviceEnded.why})` : "device-code exchange",
+    deviceEnded?.decision ?? device,
+  ]);
   let fanOut: Decision = "undecided";
   if (document) {
     fanOut = document.pdpp_package_disconnect_endpoint === undefined ? "pass" : "undecided";
@@ -2983,10 +3011,18 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
     : "undecided";
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const tokenOutcome: Decision = token.active === true ? "fail" : token.active === false ? "pass" : "undecided";
-  // The device flow issues its own grant, so it is ended and its device code presented again.
+  // The device flow issues its own grant: it is ended first, and only then is its device code exchanged.
   const device = await family.deviceGrant?.([family.ordinaryDetail], family.client.id).catch(() => undefined);
-  if (device) await end(device.grantId, "keep");
-  const deviceEnded = device ? await endedDeviceCodeDecision(device.redeem) : undefined;
+  let deviceEnded: DevicePath | undefined;
+  if (device?.grantId) {
+    await end(device.grantId, "keep");
+    deviceEnded = await endedDeviceCodeDecision(device.redeem);
+  } else if (device) {
+    deviceEnded = {
+      decision: "undecided",
+      why: "nothing names the grant of a device code before its first exchange: the flow does not, and the owner's grant list showed no single new grant",
+    };
+  }
   const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh, deviceEnded);
   const outcome = combines([refreshOutcome, lifecycleOutcome, tokenOutcome, others.decision]);
   const source = "Issuance, introspection and assessment paths after the owner ended the grant";
@@ -3015,6 +3051,7 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const expiryClient = family.expiryClient;
   if (!expiryClient) needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const as = await oauth(family, expiryClient ?? family.client);
+  const askedAt = Date.now();
   const granted = await issue(family, as, false, expiryClient ? undefined : { expiresAt: requestedGrantEnding() });
   const refresh = needed(
     granted.refresh,
@@ -3041,14 +3078,19 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
     : "undecided";
-  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id, family.expiryClientChoice?.()).catch(() => undefined) : undefined;
-  let deviceEnded: Decision | undefined;
-  // The exchange may not say how long the token lasts; the server's introspection of it does.
-  const exp = device?.accessToken ? tokenObservation(await family.introspect(device.accessToken).catch(() => undefined)).body.exp : undefined;
-  const endsAt = device?.expiresInSeconds === undefined ? (typeof exp === "number" ? exp * 1000 : undefined) : Date.now() + device.expiresInSeconds * 1000;
-  if (device && endsAt !== undefined && endsAt - Date.now() <= 90_000) {
-    await waitPastEnding(endsAt + 1000);
-    deviceEnded = await endedDeviceCodeDecision(device.redeem);
+  // The owner's chosen end is known exactly. Otherwise every grant of the short-lived client lasts no longer than the
+  // one above did from the moment it was asked for.
+  const choice = family.expiryClientChoice?.();
+  const device = expiryClient ? await family.deviceGrant?.([family.ordinaryDetail], expiryClient.id, choice).catch(() => undefined) : undefined;
+  let deviceEnded: DevicePath | undefined;
+  if (device) {
+    const endsAt = choice?.expiresAt === undefined ? Date.now() + (ending - askedAt) : Date.parse(choice.expiresAt);
+    if (endsAt - Date.now() <= 90_000) {
+      await waitPastEnding(endsAt + 1000);
+      deviceEnded = await endedDeviceCodeDecision(device.redeem, choice?.expiresAt === undefined ? grantEndsLater : undefined);
+    } else {
+      deviceEnded = { decision: "undecided", why: "the grant of the device code ends more than 90 seconds from now" };
+    }
   }
   const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh, deviceEnded);
   const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome, others.decision]);

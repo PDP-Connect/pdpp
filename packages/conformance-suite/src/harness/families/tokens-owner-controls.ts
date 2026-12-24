@@ -18,7 +18,11 @@ import type { OwnerErasureConfirmation, OwnerReceiptView, TokenLifecycleFamily }
 type Owned = Pick<
   TokenLifecycleFamily,
   "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"
-> & { readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined };
+> & {
+  readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
+  /** The identifiers of the grants the owner's list shows now; undefined when the list does not answer. */
+  readonly ownerGrantIds?: (() => Promise<readonly string[] | undefined>) | undefined;
+};
 
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -56,8 +60,8 @@ export function kitOwnerReads(run: KitRun, mintValues: () => Promise<TemplateVal
     return sent.reply;
   };
   const views = ownerLifecycleViewsOf(run);
-  /** The owner's grant list, decoded by the kit's own declaration of that view; the row for one grant, or undefined. */
-  const grantRow = async (grantId: string): Promise<Record<string, unknown> | undefined> => {
+  /** The rows of the owner's grant list, decoded by the kit's own declaration of that view; undefined when it does not answer. */
+  const grantRows = async (): Promise<Record<string, unknown>[] | undefined> => {
     const { ownerGrants } = routes;
     if (!ownerGrants) throw stop.control("ownerGrants", "The owner's grant list route (parameters.routes.ownerGrants)");
     const reply = await sendAsOwner(ownerGrants, {});
@@ -65,9 +69,12 @@ export function kitOwnerReads(run: KitRun, mintValues: () => Promise<TemplateVal
     const declaration = declarationFor(views, requestUrlOnWire(reply.evidence));
     if (!declaration) throw stop.control("ownerLifecycleView", "A declared decoder of the owner's grant list (parameters.ownerLifecycleView)");
     const grants = decodeOwnerView(declaration, reply.json).json.grants;
-    return (Array.isArray(grants) ? grants : []).map(object).find((row) => row.grantId === grantId);
+    return (Array.isArray(grants) ? grants : []).map(object);
   };
-  return { sendAsOwner, grantRow, views, mint, mintedContext };
+  /** The row of the owner's grant list for one grant, or undefined. */
+  const grantRow = async (grantId: string): Promise<Record<string, unknown> | undefined> =>
+    (await grantRows())?.find((row) => row.grantId === grantId);
+  return { sendAsOwner, grantRow, grantRows, views, mint, mintedContext };
 }
 
 export function kitTokenOwnerControls(
@@ -76,7 +83,11 @@ export function kitTokenOwnerControls(
   introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>
 ): Owned {
   const routes = run.parameters.routes ?? {};
-  const { sendAsOwner, grantRow, views, mint, mintedContext } = kitOwnerReads(run, mintValues);
+  const { sendAsOwner, grantRow, grantRows, views, mint, mintedContext } = kitOwnerReads(run, mintValues);
+  const ownerGrantIds: Owned["ownerGrantIds"] =
+    routes.ownerGrants && views.length > 0
+      ? async () => (await grantRows())?.flatMap(({ grantId }) => (typeof grantId === "string" ? [grantId] : []))
+      : undefined;
   const endGrants: NonNullable<Owned["controls"]>["endGrants"] = routes.grantsEnd
     ? async (grantIds, disposition) => {
         if (disposition !== "keep") {
@@ -144,5 +155,6 @@ export function kitTokenOwnerControls(
     ...(observeOwnerReceiptView && { observeOwnerReceiptView }),
     ...(observeOwnerErasureConfirmation && { observeOwnerErasureConfirmation }),
     ...(ownerIntrospectionScope && { ownerIntrospectionScope }),
+    ...(ownerGrantIds && { ownerGrantIds }),
   };
 }

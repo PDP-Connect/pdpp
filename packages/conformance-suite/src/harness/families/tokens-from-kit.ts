@@ -68,6 +68,7 @@ export interface KitTokensParts {
   readonly openOwnerLifecycleMovableClock?: TokenLifecycleFamily["openOwnerLifecycleMovableClock"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
   readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
+    readonly ownerGrantIds?: (() => Promise<readonly string[] | undefined>) | undefined;
     readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
   };
 }
@@ -153,7 +154,10 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       request: { method: "POST", url: authorizationUrl },
     });
   };
-  /** The device flow as the client and the owner play it: request, the owner's approval on the product's pages, exchange. */
+  /**
+   * The device flow up to the owner's approval on the product's pages; the exchange is left to the case. The grant is
+   * named only when the owner's grant list shows exactly one more grant after the approval than before it.
+   */
   const deviceGrant = async (run: KitRun, details: readonly unknown[], clientId: string, choice?: TokenOwnerChoice) => {
     const route = run.parameters.routes?.deviceAuthorization;
     if (!route) return undefined;
@@ -164,6 +168,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     );
     const { deviceCode, verificationUri } = returned;
     if (typeof deviceCode !== "string" || typeof verificationUri !== "string") return undefined;
+    const listed = () => parts.ownerControls?.ownerGrantIds?.().catch(() => undefined) ?? Promise.resolve(undefined);
+    const before = await listed();
     // An end date is the owner's to set on the review route; the device flow has no callback to come back to.
     if (choice?.expiresAt === undefined) await approve(verificationUri);
     else {
@@ -183,12 +189,9 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       });
       return { status: reply.status, body: reply.json };
     };
-    const first = await redeem();
-    const grantId = (first.body as { grant_id?: unknown } | undefined)?.grant_id;
-    const { expires_in: lifetime, access_token: accessToken } = (first.body ?? {}) as { expires_in?: unknown; access_token?: unknown };
-    return first.status === 200 && typeof grantId === "string"
-      ? { grantId, redeem, ...(typeof lifetime === "number" && { expiresInSeconds: lifetime }), ...(typeof accessToken === "string" && { accessToken }) }
-      : undefined;
+    const added = before && (await listed())?.filter((id) => !before.includes(id));
+    const [grantId] = added?.length === 1 ? added : [];
+    return { redeem, ...(grantId !== undefined && { grantId }) };
   };
   const detailOf = (stream: Readonly<Record<string, unknown>>) => ({
     type: DATA_ACCESS,
