@@ -20,6 +20,7 @@ import {
   CursorSchema,
   ErrorObjectSchema,
   FreshnessSchema,
+  LinksSchema,
   ListEnvelopeSchema,
   MetaSchema,
   OAuthErrorSchema,
@@ -1728,6 +1729,15 @@ const StreamMetadataResponseSchema = {
         },
         expand: { type: "array" },
         range_filters: { type: "object" },
+        search: {
+          additionalProperties: false,
+          description: "Fields the stream declares for lexical and semantic search.",
+          properties: {
+            lexical_fields: { items: { type: "string" }, type: "array" },
+            semantic_fields: { items: { type: "string" }, type: "array" },
+          },
+          type: "object",
+        },
       },
       type: "object",
     },
@@ -1754,11 +1764,23 @@ const SchemaResponseSchema = {
       required: ["token_kind", "scope"],
       type: "object",
     },
+    connector_count: {
+      description: "Number of connectors in this response. Sent with `view=compact`.",
+      minimum: 0,
+      type: "integer",
+    },
     connectors: {
       items: {
         additionalProperties: false,
         properties: {
           connector_id: { type: "string" },
+          connector_key: { description: "Same value as `connector_id`.", type: "string" },
+          granted_connections: {
+            description:
+              "Sent with `view=compact`: the connections shared by this connector's streams. A stream carries its own `granted_connections` only when its set differs.",
+            items: GrantedConnectionSchema,
+            type: "array",
+          },
           object: { const: "connector" },
           source: { additionalProperties: true, type: "object" },
           stream_count: { minimum: 0, type: "integer" },
@@ -1777,7 +1799,14 @@ const SchemaResponseSchema = {
       enum: ["compact"],
       type: "string",
     },
+    links: LinksSchema,
+    meta: MetaSchema,
     object: { const: "schema" },
+    stream_count: {
+      description: "Number of streams across all connectors in this response. Sent with `view=compact`.",
+      minimum: 0,
+      type: "integer",
+    },
   },
   required: ["object", "bearer", "connectors"],
   type: "object",
