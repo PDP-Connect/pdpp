@@ -1750,7 +1750,24 @@ const StreamMetadataResponseSchema = {
   type: "object",
 };
 
-const SchemaResponseSchema = {
+// `view=compact` omits a stream's `object` marker and a relation's
+// `child_parent_key_field`; `foreign_key` carries the same value.
+const CompactSchemaStreamSchema = {
+  ...StreamMetadataResponseSchema,
+  properties: {
+    ...StreamMetadataResponseSchema.properties,
+    expand_capabilities: {
+      ...StreamMetadataResponseSchema.properties.expand_capabilities,
+      items: {
+        ...StreamMetadataResponseSchema.properties.expand_capabilities.items,
+        required: ["name", "stream", "target_stream", "cardinality", "granted", "usable"],
+      },
+    },
+  },
+  required: ["name", "field_capabilities", "expand_capabilities"],
+};
+
+const schemaResponse = (streamSchema: Record<string, unknown>) => ({
   additionalProperties: false,
   properties: {
     bearer: {
@@ -1765,7 +1782,7 @@ const SchemaResponseSchema = {
       type: "object",
     },
     connector_count: {
-      description: "Number of connectors in this response. Sent with `view=compact`.",
+      description: "Number of connectors in this response. Sent for `view=compact` and for a scoped request.",
       minimum: 0,
       type: "integer",
     },
@@ -1785,7 +1802,7 @@ const SchemaResponseSchema = {
           source: { additionalProperties: true, type: "object" },
           stream_count: { minimum: 0, type: "integer" },
           streams: {
-            items: StreamMetadataResponseSchema,
+            items: streamSchema,
             type: "array",
           },
         },
@@ -1803,13 +1820,21 @@ const SchemaResponseSchema = {
     meta: MetaSchema,
     object: { const: "schema" },
     stream_count: {
-      description: "Number of streams across all connectors in this response. Sent with `view=compact`.",
+      description:
+        "Number of streams across all connectors in this response. Sent for `view=compact` and for a scoped request.",
       minimum: 0,
       type: "integer",
     },
   },
   required: ["object", "bearer", "connectors"],
   type: "object",
+});
+
+const SchemaResponseSchema = {
+  else: schemaResponse(StreamMetadataResponseSchema),
+  if: { properties: { detail: { const: "compact" } }, required: ["detail"] },
+  // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+  then: schemaResponse(CompactSchemaStreamSchema),
 };
 
 const SchemaQuerySchema = {

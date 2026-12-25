@@ -4,62 +4,108 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import {
+  projectSchemaCompactView,
+  projectSchemaStreamScope,
+} from "../../reference-operations-sandbox/src/operations/rs-schema-get/compact-view.ts";
 import { validateResponse } from "../src/index.ts";
 
-const connections = [{ connection_id: "cin_1", display_name: "Personal" }];
+const usable = { declared: true, usable: true };
+const unusable = { declared: false, usable: false };
+const connectorId = "https://registry.pdpp.org/connectors/gmail";
 
-const envelope = {
-  bearer: { scope: "owner", token_kind: "owner" },
-  links: { self: "/v1/schema" },
-  meta: { count: { kind: "none" }, warnings: [] },
-  object: "schema",
+const messages = {
+  cursor_field: "sent_at",
+  expand_capabilities: [
+    {
+      cardinality: "has_many",
+      child_parent_key_field: "message_id",
+      default_limit: 10,
+      foreign_key: "message_id",
+      granted: true,
+      max_limit: 50,
+      name: "attachments",
+      relation: "attachments",
+      stream: "attachments",
+      target_stream: "attachments",
+      usable: true,
+    },
+  ],
+  field_capabilities: {
+    subject: {
+      aggregation: {
+        count_distinct: unusable,
+        group_by: unusable,
+        group_by_time: unusable,
+        max: unusable,
+        min: unusable,
+        sum: unusable,
+      },
+      exact_filter: usable,
+      granted: true,
+      lexical_search: usable,
+      schema: { type: "string" },
+      semantic_search: unusable,
+    },
+  },
+  granted_connections: [{ connection_id: "cin_1", display_name: "Personal" }],
+  name: "messages",
+  object: "stream_metadata" as const,
+  primary_key: ["id"],
+  query: { search: { lexical_fields: ["subject"], semantic_fields: ["snippet"] } },
+  schema: { type: "object" },
 };
 
-const connector = {
-  connector_id: "https://registry.pdpp.org/connectors/gmail",
-  connector_key: "https://registry.pdpp.org/connectors/gmail",
-  object: "connector",
-  source: { id: "https://registry.pdpp.org/connectors/gmail", kind: "connector" },
-  stream_count: 1,
-};
-
-const stream = {
+const attachments = {
   expand_capabilities: [],
   field_capabilities: {},
-  name: "messages",
-  object: "stream_metadata",
-  query: { search: { lexical_fields: ["subject"], semantic_fields: ["snippet"] } },
+  granted_connections: [],
+  name: "attachments",
+  object: "stream_metadata" as const,
 };
 
 const full = {
-  ...envelope,
-  connectors: [{ ...connector, streams: [{ ...stream, granted_connections: connections }] }],
+  bearer: { scope: "owner", token_kind: "owner" },
+  connectors: [
+    {
+      connector_id: connectorId,
+      connector_key: connectorId,
+      object: "connector" as const,
+      source: { id: connectorId, kind: "connector" as const },
+      stream_count: 2,
+      streams: [messages, attachments],
+    },
+  ],
+  links: { self: "/v1/schema" },
+  meta: { count: { kind: "none" }, warnings: [] },
+  object: "schema" as const,
 };
 
-const compact = {
-  ...envelope,
-  connector_count: 1,
-  connectors: [{ ...connector, granted_connections: connections, streams: [stream] }],
-  detail: "compact",
-  links: { self: "/v1/schema?view=compact" },
-  stream_count: 1,
-};
+const compact = projectSchemaCompactView(full);
+const accepts = (body: unknown) => validateResponse("getSchema", { body, status: 200 }).ok;
 
-for (const [label, body] of Object.entries({ compact, full })) {
-  test(`getSchema accepts the ${label} schema response`, () => {
-    assert.deepEqual(validateResponse("getSchema", { body, status: 200 }), { ok: true, skipped: false });
-  });
-}
+test("getSchema accepts the full, scoped, and compact responses", () => {
+  assert.equal(accepts(full), true);
+  assert.equal(accepts(projectSchemaStreamScope(full, { stream: "messages" })), true);
+  assert.equal(accepts(compact), true);
+});
 
-test("getSchema still rejects undeclared members", () => {
+test("getSchema does not accept a compact stream in a full response", () => {
+  const { detail: _detail, ...unmarked } = compact;
+  assert.equal(accepts(unmarked), false);
+});
+
+test("getSchema rejects undeclared members", () => {
+  const [connector] = full.connectors;
   for (const body of [
     { ...full, undeclared: true },
-    { ...full, connectors: [{ ...full.connectors[0], undeclared: true }] },
+    { ...compact, undeclared: true },
+    { ...full, connectors: [{ ...connector, undeclared: true }] },
     {
       ...full,
-      connectors: [{ ...connector, streams: [{ ...stream, query: { search: { undeclared: [] } } }] }],
+      connectors: [{ ...connector, streams: [{ ...messages, query: { search: { undeclared: [] } } }] }],
     },
   ]) {
-    assert.equal(validateResponse("getSchema", { body, status: 200 }).ok, false);
+    assert.equal(accepts(body), false);
   }
 });
