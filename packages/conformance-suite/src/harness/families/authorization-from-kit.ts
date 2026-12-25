@@ -385,7 +385,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     let approvedCode: string | undefined;
     const displayFixture = parts.revisions?.displayFixtureSnapshot();
-    const visibleDisplay = shown === undefined ? undefined : observeFinalPage({
+    const visibleDisplay = shown === undefined || !displayFixture ? undefined : observeFinalPage({
       captures: opened.outcome.captures,
       url: opened.outcome.url,
       lastTask: opened.outcome.ran.at(-1)?.task,

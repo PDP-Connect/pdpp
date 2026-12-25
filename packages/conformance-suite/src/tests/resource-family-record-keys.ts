@@ -80,13 +80,17 @@ export const storedRecordKeys = defineCase("record-keys-used-exactly-as-stored",
         query: clientInstanceQuery(family, grant, instances.first),
       });
       const body = object(reply.json);
+      const listed = rows.some((row) => matchesStoredKey(row, id));
       seen.expectDecision(
-        resourceDecision(
-          reply,
-          () => matchesStoredKey(body, id),
-          "a decoded single-record reply",
-          body.object === "record"
-        ),
+        // 414 is the server's own limit on the path. For a key that its list serves, the record cannot be read by its key.
+        reply.status === 414 && listed
+          ? { decision: "decoded", matches: false, reply }
+          : resourceDecision(
+              reply,
+              () => matchesStoredKey(body, id),
+              "a decoded single-record reply",
+              body.object === "record"
+            ),
         `The single-record read preserved the ${keyForm(id)}.`,
         `The single-record read omitted or changed the ${keyForm(id)}.`
       );

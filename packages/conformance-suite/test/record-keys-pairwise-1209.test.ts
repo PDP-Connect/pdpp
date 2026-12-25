@@ -16,7 +16,7 @@ const CASE_ID = "4.6-5b/record-keys-used-exactly-as-stored";
 
 type FormFault = {
   key: string;
-  stage: "list" | "single" | "tombstone";
+  stage: "list" | "single" | "tombstone" | "too-long";
 };
 
 async function pairwiseRun(fault: boolean, formFault?: FormFault, noWrite = false) {
@@ -45,6 +45,12 @@ async function pairwiseRun(fault: boolean, formFault?: FormFault, noWrite = fals
       // The cast id is not this client's handle: a pairwise server matches no record.
       return new Response(JSON.stringify({ error: { code: "not_found" } }), {
         status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (formFault?.stage === "too-long" && url.pathname.endsWith(`/records/${encodeURIComponent(formFault.key)}`)) {
+      return new Response(JSON.stringify({ error: { type: "invalid_request_error", code: "uri_too_long" } }), {
+        status: 414,
         headers: { "content-type": "application/json" },
       });
     }
@@ -124,4 +130,10 @@ test("4.6-5b cannot pass without a fixture-control write", async () => {
   const result = await pairwiseRun(false, undefined, true);
   assert.equal(result?.outcome, "not-run", JSON.stringify(result));
   assert.match(JSON.stringify(result), /resources\.controls\.write/);
+});
+
+test("4.6-5b fails a server whose list serves a long key that it refuses to read by that key", async () => {
+  const result = await pairwiseRun(false, { key: LONG_RECORD_KEY, stage: "too-long" });
+  assert.equal(result?.outcome, "fail", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /single-record read omitted or changed the long record key/u);
 });

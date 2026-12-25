@@ -61,6 +61,8 @@ export function routeRefusal(member: string, what: string, reply: PdppResponse, 
 }
 
 const EMITTED = "2026-03-01T00:00:00Z";
+/** 414 is about the length of the path, so it says nothing on whether the product holds the record. */
+const URI_TOO_LONG = 414;
 
 /** The store control, and the step that puts every record a case changed back to the cast as it was seeded. */
 export interface KitResourceControls {
@@ -161,7 +163,8 @@ export function kitResourceControls(options: {
     if (named.status === 200 && object(named.json).instance_id === instanceId) severalInstances = true;
     return { reply: named, named: true };
   };
-  // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
+  // A product that cannot answer a detail read for one test record (a server error, a path it finds too long, or another
+  // record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.
   const listed = async (stream: string, id: string, instanceId: string, named: boolean): Promise<PdppResponse> => {
@@ -188,7 +191,7 @@ export function kitResourceControls(options: {
     const { reply: detail, named } = await readDetail(stream, id, instanceId);
     // A detail read that answers with a different record than the one asked for has not shown this record either.
     const answeredOther = detail.status === 200 && !isRecord(object(detail.json), id, instanceId, named);
-    if (detail.status < 500 && !answeredOther) return detail;
+    if (detail.status < 500 && detail.status !== URI_TOO_LONG && !answeredOther) return detail;
     return listed(stream, id, instanceId, named);
   };
 
