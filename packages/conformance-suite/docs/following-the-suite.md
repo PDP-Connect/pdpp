@@ -39,3 +39,22 @@ The runner needs Node 22 or later; use the hosted runner's installed Node or a r
 `pin-file` holds the pin as `KEY=commit` lines. `also-in` names other files that state the same commit, such as the kit's parameters; the action replaces it there in the same commit, and stops if one of them states another.
 
 For a manual preview set `dry-run: "true"` in a reviewed workflow run. No writes or dispatches occur; the preview shows changed pin lines without unrelated file contents. The fixed branch is `conformance/follow-suite`. Add the product's new recorded result to it when the reasons are clear; from then on the action leaves the branch alone until its pull request is merged or closed. Delete the branch after a merge. The action also makes no change when the pinned commit is not an ancestor of the current suite. A maintainer reviews the linked suite commits and test results, resolves actual product gaps, and decides whether to merge. An automated PR is not evidence that the product meets the new suite. If workflow dispatch fails, investigate the named file and rerun; an existing follower PR can be retried without creating a duplicate.
+
+## Migration: owner ending notice and review envelope names
+
+When following a pin that introduces these parameters, add the selector to the kit's `parameters.json` wherever its page uses an `open` command. Previously no parameter was supplied; for a page with the former test ids, add:
+
+```json
+"endingNotice": "[data-testid^=\"pdpp-grants-failed-\"], [data-testid^=\"pdpp-grants-declined-\"]"
+```
+
+Use the product's own equivalent selector rather than copying these ids to unrelated pages. The parameter names the existing failed/declined ending region, not the action's outcome or expected evidence.
+
+For an existing `approvalArtifactFormat`, change exactly the matching line:
+
+| Old parameter line | New parameter line |
+| --- | --- |
+| `"approvalArtifactFormat": "consent-review-model-v1"` | `"approvalArtifactFormat": "digest-data-policy-v1"` |
+| `"approvalArtifactFormat": "reference-approval-review-v1"` | `"approvalArtifactFormat": "versioned-single-review-envelope-v1"` |
+
+The same independent envelope, request binding, digest, display and semantic checks remain. `synthetic-approval-review` is unchanged. Update the pin and the corresponding kit parameters in the same reviewed change; old names are not aliases.

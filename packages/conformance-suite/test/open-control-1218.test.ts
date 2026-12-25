@@ -26,7 +26,7 @@ const LATE = `<button data-testid="show" type="button">Show</button><script>setT
 const OPEN_ALREADY = `<ul data-testid="list">grants</ul><button data-testid="show" type="button" onclick="document.body.append('DONE')">Show</button>`;
 
 describe("the open page command", { skip: !browserInstalled }, () => {
-  async function play(html: string, commands: readonly PageCommand[]): Promise<{ result: string; body: string }> {
+  async function play(html: string, commands: readonly PageCommand[], endingNotice: string | null = '[data-testid="ending-state"]'): Promise<{ result: string; body: string }> {
     const server = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(html));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -35,7 +35,7 @@ describe("the open page command", { skip: !browserInstalled }, () => {
       await browser.page.navigate(origin);
       let result = "ran";
       try {
-        await runCommands(browser.page, commands, new Set([origin]), {}, { source: "src1" });
+        await runCommands(browser.page, commands, new Set([origin]), {}, { source: "src1" }, {}, undefined, undefined, undefined, endingNotice ?? undefined);
       } catch (error) {
         result = (error as Error).message;
       }
@@ -57,6 +57,19 @@ describe("the open page command", { skip: !browserInstalled }, () => {
     assert.equal(result, "ran");
     assert.equal(body.endsWith("DONE"), false);
   });
+
+  it("reports missing endingNotice without pressing a control", async () => {
+    const { result, body } = await play(OPEN_ALREADY, [OPEN], null);
+    assert.match(result, /Missing kit input: endingNotice/u);
+    assert.equal(body.endsWith("DONE"), false);
+  });
+
+  it("reads the declared ending region rather than a product selector", async () => {
+    const html = '<div data-testid="custom-ending"><button onclick="document.body.insertAdjacentHTML(\'beforeend\', \'<ul data-testid=list>grants</ul>\')">Try again</button></div>';
+    const { result, body } = await play(html, [OPEN], '[data-testid="custom-ending"]');
+    assert.equal(result, "ran");
+    assert.match(body, /data-testid="list"/u);
+  });
 });
 
 describe("the parameters schema takes the open command", () => {
@@ -64,7 +77,7 @@ describe("the parameters schema takes the open command", () => {
   ajv.addSchema(read("../schema/adapter-io-3.schema.json"));
   const valid = ajv.compile(read("../schema/adapter-parameters-3.schema.json"));
   const base = read("../examples/adapter-3/server/parameters.json");
-  const accepts = (command: unknown) => valid({ ...base, pages: [...(base.pages as Json[]).filter(({ task }) => task !== "narrow"), { task: "narrow", match: "{request}/consent*", commands: [command, ["click", "css", "#go"]] }] });
+  const accepts = (command: unknown) => valid({ ...base, endingNotice: '[data-testid="ending-state"]', pages: [...(base.pages as Json[]).filter(({ task }) => task !== "narrow"), { task: "narrow", match: "{request}/consent*", commands: [command, ["click", "css", "#go"]] }] });
   it("accepts the command and refuses a missing target", () => {
     assert.equal(accepts(OPEN), true, JSON.stringify(valid.errors));
     assert.equal(accepts(["open", "css", "#r"]), false);
@@ -76,7 +89,7 @@ describe("a display task may open a closed list", () => {
   ajv.addSchema(read("../schema/adapter-io-3.schema.json"));
   const valid = ajv.compile(read("../schema/adapter-parameters-3.schema.json"));
   const base = read("../examples/adapter-3/server/parameters.json");
-  const accepts = (commands: unknown[]) => valid({ ...base, pages: [...(base.pages as Json[]).filter(({ task }) => task !== "history"), { task: "history", match: "{app}/apps*", commands }] });
+  const accepts = (commands: unknown[]) => valid({ ...base, endingNotice: '[data-testid="ending-state"]', pages: [...(base.pages as Json[]).filter(({ task }) => task !== "history"), { task: "history", match: "{app}/apps*", commands }] });
   it("takes open and still refuses a click", () => {
     assert.equal(accepts([OPEN, ["capture", "x", "#x", "text"]]), true, JSON.stringify(valid.errors));
     assert.equal(accepts([["click", "css", "#go"], ["capture", "x", "#x", "text"]]), false);

@@ -117,6 +117,7 @@ export async function signOwnerIn(options: {
   readonly address: string;
   readonly identity: KitIdentity | undefined;
   readonly origins: ReadonlySet<string>;
+  readonly endingNotice?: string;
   readonly page: BrowserPage;
   readonly policy?: Partial<SigningPolicy>;
   readonly script: BrowserScript;
@@ -144,7 +145,7 @@ export async function signOwnerIn(options: {
   const installed = signer === undefined ? undefined : await installOwnerSigner({ origins, page, signer, ...(policy && { policy }) });
   let outcome: Awaited<ReturnType<typeof signInOwner>>;
   try {
-    outcome = await signInOwner({ origins, page, script, secrets, startUrl: start, values });
+    outcome = await signInOwner({ origins, page, script, secrets, startUrl: start, values, ...(options.endingNotice !== undefined && { endingNotice: options.endingNotice }) });
   } catch (error) {
     await installed?.stop();
     throw error;

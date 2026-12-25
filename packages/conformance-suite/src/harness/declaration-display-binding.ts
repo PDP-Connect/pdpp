@@ -23,6 +23,8 @@ export type VisibleDeclarationValue = DeclarationLabel & {
   readonly field?: string;
   readonly preset?: string;
   readonly view?: string;
+  /** For a plain string: the declaration's `display.default_language`, which Core 858 makes its language. */
+  readonly defaultLanguage?: string;
 };
 
 interface DisplayValueRead {
@@ -122,17 +124,38 @@ function eligible({ binding, renderedHtml }: DeclarationDisplayFrame): EligibleD
   };
 }
 
-function same(left: DeclarationLabel, right: DeclarationLabel | undefined): boolean {
-  return right !== undefined && left.member === right.member && left.text === right.text && left.language === right.language;
+/** A plain string may be recorded with the declaration's default language or with none; no other language is its own (Core 858). */
+function sameLanguage(shown: VisibleDeclarationValue, recorded: string | null): boolean {
+  if (shown.language === recorded) return true;
+  return shown.language === null && recorded !== null && shown.defaultLanguage?.toLowerCase() === recorded.toLowerCase();
+}
+
+function same(left: VisibleDeclarationValue, right: DeclarationLabel | undefined): boolean {
+  return right !== undefined && left.member === right.member && left.text === right.text && sameLanguage(left, right.language);
+}
+
+/**
+ * Whether a record binds every shown value. A shown text that the record holds only under another id (`streams[0]…`, a
+ * JSON pointer) is undecided: the suite cannot tell which value that row names. A text the record holds nowhere differs.
+ */
+function binds(visible: EligibleDisplayFrame["visible"], recorded: ReadonlyMap<string, DeclarationLabel>): "bound" | "differs" | "other-id" {
+  const texts = new Set([...recorded.values()].map((row) => row.text));
+  let otherId = false;
+  for (const value of visible.values()) {
+    const row = recorded.get(value.member);
+    if (row === undefined && texts.has(value.text)) otherId = true;
+    else if (!same(value, row)) return "differs";
+  }
+  return otherId ? "other-id" : "bound";
 }
 
 function intermediate(frame: EligibleDisplayFrame): DeclarationDisplayVerdict {
-  if (frame.approved !== null && [...frame.visible.values()].some((value) => !same(value, frame.approved?.get(value.member))))
-    return "approved-value-differs";
+  const approved = frame.approved && binds(frame.visible, frame.approved);
+  const retained = frame.retained && binds(frame.visible, frame.retained);
+  if (approved === "differs") return "approved-value-differs";
   if (frame.retainedRevision !== null && frame.revision !== frame.retainedRevision) return "retained-revision-differs";
-  if (frame.retained !== null && [...frame.visible.values()].some((value) => !same(value, frame.retained?.get(value.member))))
-    return "retained-value-differs";
-  return frame.approved === null || frame.retained === null ? "page-or-record-unobserved" : "bound";
+  if (retained === "differs") return "retained-value-differs";
+  return approved === "bound" && retained === "bound" ? "bound" : "page-or-record-unobserved";
 }
 
 function target(frame: EligibleDisplayFrame, change: DeclarationDisplayValueChange, stream: string): VisibleDeclarationValue | undefined {

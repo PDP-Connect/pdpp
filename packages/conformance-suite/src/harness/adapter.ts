@@ -455,8 +455,8 @@ export interface StagedApproval {
    * is reserved for the suite fixture that models final claims presentation.
    */
   readonly approvalArtifactFormat?:
-    | "reference-approval-review-v1"
-    | "consent-review-model-v1"
+    | "versioned-single-review-envelope-v1"
+    | "digest-data-policy-v1"
     | "synthetic-approval-review";
   /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;

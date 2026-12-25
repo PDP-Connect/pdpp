@@ -116,6 +116,9 @@ describe("changing the suite's records through the store control", () => {
       assert.ok(write);
       await write({ kind: "upsert", ...target, id: "odd", data: { id: "odd", title: "kept" } });
       await write({ kind: "remove", ...target, id: "odd" });
+      product.flags.detailStatus = 414;
+      await write({ kind: "upsert", ...target, id: "long", data: { id: "long", title: "kept" } });
+      await write({ kind: "remove", ...target, id: "long" });
       delete product.flags.detailStatus;
       product.flags.detailAnswersOther = true;
       await write({ kind: "upsert", ...target, id: "twice", data: { id: "twice", title: "kept" } });

@@ -63,3 +63,37 @@ test("the product's own delete sentences satisfy the attempt and answer clauses"
   const rest = surface(CEILING).filter((line) => !line.startsWith("The app learns"));
   assert.equal(judgeDeleteProse([...product, ...rest], { retentionCeiling: true }).kind, "ok");
 });
+
+test("the sentence that a request proves no deletion counts in plain words too, and its opposite never does", () => {
+  const saying = (line: string) => [...surface(CEILING).filter((shown) => !shown.includes("not proof")), line];
+  const verdict = (line: string) => judgeDeleteProse(saying(line), { retentionCeiling: true }).kind;
+  for (const line of [
+    "Apps that follow the rules must do this. It is not proof that the data is gone.",
+    "This is not proof that your data has been deleted.",
+    "This is not proof of deletion.",
+    "This does not prove that the data is gone.",
+    "This is not proof that the app deleted the data.",
+    "Your request doesn’t prove that Fixture Reader has deleted your data.",
+    "This is not proof that your app deleted the data.",
+    "This is not proof that the app deleted the data from its servers.",
+    "This is not proof that the app deleted the data from your phone.",
+    "This is not proof of deletion from its servers.",
+    "This is not proof of remote deletion, because the app learns of the request only from your server.",
+    "This is not proof that the data is gone, because the app learns of the request only from your server.",
+  ]) assert.equal(verdict(line), "ok", line);
+  for (const line of [
+    "Apps that follow the rules must do this.",
+    "It is proof that the data is gone.",
+    "This is not proof that the data is kept.",
+    "This is not proof that the app received your request.",
+    "This is not proof that the data is gone from our server.",
+    "This is not proof that the data was deleted by this server.",
+    "This is not proof that we deleted the data.",
+    "This is not proof that the app has not deleted the data.",
+    "This proves that the data is gone.",
+    "This is not proof that the data is gone from our own server.",
+    "This is not proof that the data is gone from our records.",
+    "This is not proof that the owner deleted the data.",
+    "No proof of deletion is needed.",
+  ]) assert.equal(verdict(line), "missing", line);
+});

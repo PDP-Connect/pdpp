@@ -382,7 +382,7 @@ export class OwnerPages {
         return { kind: "stuck", reason: `The "${name}" page opened an address its declared match does not name.`, url: withoutQuery(here), writes: watch.writes };
       }
       try {
-        await runCommands(page, task.commands, origins, {}, values, captured);
+        await runCommands(page, task.commands, origins, {}, values, captured, undefined, undefined, undefined, this.#run.parameters.endingNotice);
       } catch (error) {
         await watch.settle();
         signerRecord = await signer?.stop();

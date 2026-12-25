@@ -262,6 +262,8 @@ const boundAt = (value: string) => new Date(/[zZ]|[+-]\d{2}:?\d{2}$/u.test(value
 /** What the suite saw of the owner's pages: each page as shown just before a task ran on it, and after a decision. */
 export interface PageCapture {
   readonly html: string;
+  /** Actual visible words from the same browser snapshot, if the browser could read them. */
+  readonly visible?: string;
   readonly phase: "before" | "after";
   readonly task: string;
   readonly url: string;
@@ -391,22 +393,21 @@ function fill(
 }
 
 /**
- * The test ids the page does show that begin like the ones a missing selector names ("pdpp-grants-"), so a stop says what the
- * page offered in place of the control. Empty when the selector names no test id or the page cannot be read.
+ * The test ids the page does show that begin like the ones a missing selector names, so a stop says what the
+ * page offered in place of the control. The declared ending region is also read, even for a selector without a test-id prefix.
  */
-async function nearbyControls(page: BrowserPage, selector: string): Promise<string> {
+async function nearbyControls(page: BrowserPage, selector: string, endingNotice?: string): Promise<string> {
   const named = /data-testid\^?="([A-Za-z0-9_]+-[A-Za-z0-9_]+-)/u.exec(selector)?.[1];
-  if (named === undefined) return "";
-  const shown = await page
+  const shown = named === undefined ? [] : await page
     .evaluate<string[]>(`Array.from(document.querySelectorAll('[data-testid^="${named}"]')).slice(0, 12).map((el) => el.getAttribute("data-testid"))`)
     .catch(() => []);
-  const states = await page
+  const states = endingNotice === undefined ? [] : await page
     .evaluate<string[]>(
-      `Array.from(document.querySelectorAll('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')).map((el) => el.getAttribute("data-testid") + ": " + (el.textContent ?? "").trim().slice(0, 200))`
+      `Array.from(document.querySelectorAll(${JSON.stringify(endingNotice)})).map((el) => el.getAttribute("data-testid") + ": " + (el.textContent ?? "").trim().slice(0, 200))`
     )
     .catch(() => []);
   const stateText = states.length === 0 ? "" : ` The page states: ${states.join(" | ")}.`;
-  return (shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`) + stateText;
+  return (named === undefined ? "" : shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`) + stateText;
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
@@ -500,7 +501,8 @@ async function runCommand(
   settled = false,
   beforeClick?: () => Promise<DecisionWitness>,
   refusalNotice?: string,
-  change: PageChange = { at: Date.now() }
+  change: PageChange = { at: Date.now() },
+  endingNotice?: string
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -529,19 +531,20 @@ async function runCommand(
     return;
   }
   if (command[0] === "open") {
+    if (endingNotice === undefined) throw new SuiteStepError("Missing kit input: endingNotice is required for an open page command.");
     const [, by, control, target] = command;
     const targetFound = finder(by, fillSelector(target, values));
     const controlFound = finder(by, fillSelector(control, values));
     const deadline = Date.now() + OPEN_MS;
-    const failedFound = `document.querySelector('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')`;
+    const failedFound = finder("css", endingNotice);
     let retries = 0;
     let lastPress = 0;
     while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
-      if (Date.now() > deadline) throw new SuiteStepError("The page did not show the declared target after the owner pressed the declared control.", ` Selectors: ${target}; ${control}.${await nearbyControls(page, target)}`);
+      if (Date.now() > deadline) throw new SuiteStepError("The page did not show the declared target after the owner pressed the declared control.", ` Selectors: ${target}; ${control}.${await nearbyControls(page, target, endingNotice)}`);
       const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
       if (failed) {
         // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
-        if (retries >= OPEN_RETRIES) throw new SuiteStepError(`The page stayed in its failed state after ${OPEN_RETRIES} tries.`, await nearbyControls(page, target));
+        if (retries >= OPEN_RETRIES) throw new SuiteStepError(`The page stayed in its failed state after ${OPEN_RETRIES} tries.`, await nearbyControls(page, target, endingNotice));
         await new Promise((resolve) => setTimeout(resolve, 3_000));
         retries += 1;
         await page.evaluate(`(() => { const box = ${failedFound}; const button = box?.querySelector("button") ?? box?.closest("[role=alert], div")?.querySelector("button"); button?.click(); })()`);
@@ -573,7 +576,7 @@ async function runCommand(
     }
     if (Date.now() >= deadline) {
       if (optional) return;
-      throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector)}`);
+      throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector, endingNotice)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
     waited = true;
@@ -671,6 +674,7 @@ export async function runCommands(
   beforeFinalClick?: () => Promise<DecisionWitness>,
   decisionReturned?: () => boolean,
   refusalNotice?: string,
+  endingNotice?: string,
 ): Promise<boolean> {
   // An unsplit script must never play any part of a choice marked for a separate final review.
   if (containsFinalReviewMarker(commands)) {
@@ -698,7 +702,7 @@ export async function runCommands(
       );
     }
     const startedAt = Date.now();
-    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice, change);
+    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined, refusalNotice, change, endingNotice);
     if (final >= 0 && index < final) assertPending();
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
@@ -751,6 +755,8 @@ async function playOwnerInner(options: {
   readonly page: BrowserPage;
   /** Where the product's pages state a refusal, when the kit says: a control the page then lacks is not waited for. */
   readonly refusalNotice?: string;
+  /** Declared failed or declined ending region for an open command. */
+  readonly endingNotice?: string;
   /** Only the independent owner-entry observation opts into terminal document status. */
   readonly documentRefusalOrigin?: string;
   readonly returned: () => boolean;
@@ -888,6 +894,7 @@ async function playOwnerInner(options: {
           : undefined,
         task.task === decision && decisionEvidence ? returned : undefined,
         options.refusalNotice,
+        options.endingNotice,
       );
     } catch (error) {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);
@@ -906,7 +913,15 @@ async function playOwnerInner(options: {
     }
     if (DISPLAY_TASKS.has(task.task)) {
       // A display task waits for the page to show what it shows; the page as shown then is what the owner reviews.
-      captures.push({ url: await page.url().catch(() => url), task: task.task, phase: "after", html: await page.html().catch(() => "") });
+      const address = await page.url().catch(() => url);
+      const snapshot = task.task === "show" ? await page.evaluate<{ readonly html: string; readonly visible: string }>(
+        "({ html: document.documentElement.outerHTML, visible: document.body?.innerText ?? '' })"
+      ).catch(() => undefined) : undefined;
+      const complete = snapshot && typeof snapshot.html === "string" && typeof snapshot.visible === "string" &&
+        await page.url().catch(() => "") === address;
+      captures.push({ url: address, task: task.task, phase: "after", ...(complete
+        ? { html: snapshot.html, visible: snapshot.visible }
+        : { html: await page.html().catch(() => "") }) });
     }
     if (task.task === decision) {
       // The page the owner is left on after the decision, so a later reader sees what the product showed in answer.
@@ -950,7 +965,7 @@ export async function stageOwnerFinalReview(
     const { watchWrites } = await import("./flip-pages-owner-browser.ts");
     const watch = watchWrites(page, origins);
     try {
-      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned, options.refusalNotice);
+      await runCommands(page, commands, origins, secrets, values, {}, beforeLastClick, returned, options.refusalNotice, options.endingNotice);
     } finally {
       await watch.settle().catch(() => undefined);
       watch.stop();
@@ -1044,6 +1059,7 @@ export async function stageOwnerFinalReview(
  */
 export async function signInOwner(options: {
   readonly origins: ReadonlySet<string>;
+  readonly endingNotice?: string;
   readonly page: BrowserPage;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
@@ -1070,7 +1086,7 @@ export async function signInOwner(options: {
   const before = await page.cookieHeader(url).catch(() => "");
   ran.push({ address: addressOf(url), task: task.task, commands: task.commands });
   try {
-    await runCommands(page, task.commands, origins, secrets, values);
+    await runCommands(page, task.commands, origins, secrets, values, {}, undefined, undefined, undefined, options.endingNotice);
   } catch (error) {
     return result(false, publishedFailure(error));
   }
