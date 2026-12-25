@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNPROVEN_DELETION } from "../harness/unproven-deletion.ts";
+
 /**
  * Core 1652: what an AS must say on the surface where the owner chooses `delete`, judged on the words shown.
  * A statement that is missing fails the case (Core 1652 requires it); so does one that says the opposite.
@@ -25,7 +27,7 @@ const REQUIRED: readonly (readonly [string, RegExp])[] = [
   ["that an attempt is not a received request", /\b(?:try|attempt) is not (?:a |an )?(?:received (?:request|instruction)|answer)\b/iu],
   ["that there is no maximum delivery delay", /no maximum (?:delivery )?delay/iu],
   ["what happens if the AS never answers again", /never answers again|stops? answering/iu],
-  ["that these are duties, not proof of remote deletion", /not proof of (?:remote )?deletion/iu],
+  ["that these are duties, not proof of remote deletion", UNPROVEN_DELETION],
 ];
 
 // Statements that deny a duty the delete surface must state (Core 1652).

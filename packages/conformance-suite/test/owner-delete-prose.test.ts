@@ -63,3 +63,19 @@ test("the product's own delete sentences satisfy the attempt and answer clauses"
   const rest = surface(CEILING).filter((line) => !line.startsWith("The app learns"));
   assert.equal(judgeDeleteProse([...product, ...rest], { retentionCeiling: true }).kind, "ok");
 });
+
+test("the sentence that a request proves no deletion counts in plain words too, and its opposite never does", () => {
+  const saying = (line: string) => [...surface(CEILING).filter((shown) => !shown.includes("not proof")), line];
+  const verdict = (line: string) => judgeDeleteProse(saying(line), { retentionCeiling: true }).kind;
+  for (const line of [
+    "Apps that follow the rules must do this. It is not proof that the data is gone.",
+    "This is not proof that your data has been deleted.",
+    "This is not proof of deletion.",
+  ]) assert.equal(verdict(line), "ok", line);
+  for (const line of [
+    "Apps that follow the rules must do this.",
+    "It is proof that the data is gone.",
+    "This is not proof that the data is kept.",
+    "This is not proof that the app received your request.",
+  ]) assert.equal(verdict(line), "missing", line);
+});

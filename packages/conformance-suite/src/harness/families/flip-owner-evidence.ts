@@ -12,6 +12,7 @@ import { requestCore, requestUrlOnWire } from "../http.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import { baseValues, connectionOf, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute } from "../kit/route-template.ts";
+import { UNPROVEN_DELETION } from "../unproven-deletion.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
@@ -148,7 +149,6 @@ export function ownerReceiptViewFromKit(run: KitRun): ((grantId: string) => Prom
 }
 
 const DUTIES = /\b(?:must|should|are to|is to) (?:stop using|delete)\b/iu;
-const UNPROVEN = /\bnot proof (?:of )?(?:remote )?deletion\b/iu;
 
 /** The statements the owner is shown after choosing delete, read for the two things Core asks the confirmation to separate. */
 export function ownerErasureConfirmationFromKit(run: KitRun): ((grantId: string) => Promise<OwnerErasureConfirmation | null>) | undefined {
@@ -159,7 +159,7 @@ export function ownerErasureConfirmationFromKit(run: KitRun): ((grantId: string)
     const row = await rowOf(run, grantId);
     const statements = Array.isArray(row?.statements) ? row.statements.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
     if (statements.length === 0) return null;
-    return { clientDutiesShown: statements.some(statesDuty), remoteDeletionUnproven: statements.some((line) => UNPROVEN.test(line)) };
+    return { clientDutiesShown: statements.some(statesDuty), remoteDeletionUnproven: statements.some((line) => UNPROVEN_DELETION.test(line)) };
   };
 }
 
