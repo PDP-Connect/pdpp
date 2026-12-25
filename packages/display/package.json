@@ -14,9 +14,9 @@
     "verify": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {
-    "@types/node": "^26.6.7",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   },
   "license": "Apache-2.0"
 }

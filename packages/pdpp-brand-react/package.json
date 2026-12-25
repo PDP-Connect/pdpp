@@ -18,25 +18,25 @@
     "verify": "pnpm typecheck && pnpm check && pnpm test"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
+    "@base-ui/react": "^1.10.0",
     "@pdpp/brand": "workspace:*",
     "@pdpp/display": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@testing-library/user-event": "^14.6.13",
+    "@testing-library/user-event": "^14.6.15",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.7",
-    "@types/react": "^19.3.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "jsdom": "31.0.1",
+    "jsdom": "31.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "ultracite": "8.3.1"
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "ultracite": "8.4.0"
   },
   "peerDependencies": {
     "next": "16.4.6",
