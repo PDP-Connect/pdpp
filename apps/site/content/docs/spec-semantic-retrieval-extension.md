@@ -237,7 +237,7 @@ v1 constraints:
 
 `semantic_fields` is **independent** from `lexical_fields`: a field listed in one is not automatically listed in the other. A stream may declare one, the other, both, or neither.
 
-A stream that does not participate in semantic retrieval simply omits `semantic_fields`. Searches that include that stream contribute zero semantic hits from it.
+A client-token response omits `query.search` for every stream, because Core Section 8 keeps current query capabilities out of client-token stream metadata. A stream that does not participate in semantic retrieval simply omits `semantic_fields`. Searches that include that stream contribute zero semantic hits from it.
 
 ## Pagination
 
