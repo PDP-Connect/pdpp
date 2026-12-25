@@ -182,7 +182,7 @@ export interface KitParameters {
   /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
   readonly disclosure?: DisclosureDeclaration;
   /** The format of the review the review route's `artifact` return holds. */
-  readonly approvalArtifactFormat?: "consent-review-model-v1" | "reference-approval-review-v1" | "synthetic-approval-review";
+  readonly approvalArtifactFormat?: "digest-data-policy-v1" | "versioned-single-review-envelope-v1" | "synthetic-approval-review";
   /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
   readonly disclosureTemplate?: DisclosureTemplate;
   /**
@@ -263,6 +263,8 @@ export interface KitParameters {
   readonly sourceLevelViews?: boolean;
   /** A selector for the owner's refusal notice. It is UI evidence, not a wire response. */
   readonly refusalNotice?: string;
+  /** A selector for the owner's failed or declined ending region, required for an open command. */
+  readonly endingNotice?: string;
   readonly refusalCodeAttribute?: string;
   readonly refusalStageAttribute?: string;
   readonly refusalKindAttribute?: string;
@@ -626,6 +628,9 @@ export function validateKit(run: KitRun): void {
     if (unknown !== undefined) {
       throw kitFault(where, `${where} name "${unknown.slice(0, 40)}", which the contract does not define (it defines ${list.join(", ")}).`);
     }
+  }
+  if (run.parameters.endingNotice === undefined && pages.some(({ commands }) => commands.some(([action]) => action === "open"))) {
+    throw kitFault("endingNotice", 'A page task uses the "open" command, so the kit must name the page\'s failed or declined region.');
   }
   for (const [actor, identity] of Object.entries(identities)) {
     if (identity?.signIn === "signer" && run.signer === undefined) {

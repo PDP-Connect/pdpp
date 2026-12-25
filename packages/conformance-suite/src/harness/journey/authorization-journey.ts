@@ -366,6 +366,7 @@ export class AuthorizationJourney {
       origins,
       page,
       script: run.parameters.pages ?? [],
+      ...(run.parameters.endingNotice !== undefined && { endingNotice: run.parameters.endingNotice }),
       secrets: run.secrets,
       signInAddress,
       ...(run.signer && { signer: run.signer }),
@@ -613,6 +614,7 @@ export class AuthorizationJourney {
       page,
       returned,
       ...(this.run.parameters.refusalNotice !== undefined && { refusalNotice: this.run.parameters.refusalNotice }),
+      ...(this.run.parameters.endingNotice !== undefined && { endingNotice: this.run.parameters.endingNotice }),
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
       ...(startUrl !== undefined && { startUrl }),
@@ -920,6 +922,7 @@ export class AuthorizationJourney {
       page,
       returned: () => arrivalForRequest() !== undefined,
       ...(run.parameters.refusalNotice !== undefined && { refusalNotice: run.parameters.refusalNotice }),
+      ...(run.parameters.endingNotice !== undefined && { endingNotice: run.parameters.endingNotice }),
       ...(decision !== "deny" && {
         decisionEvidence: {
           streams: selection.map(({ name }) => name),

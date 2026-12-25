@@ -13,6 +13,7 @@ import { callRoute, type RouteContext, type RouteTemplate, type TemplateValues }
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { mintSourceCredential } from "../seed/source-connection.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
+import { UNPROVEN_DELETION } from "../unproven-deletion.ts";
 import type { OwnerErasureConfirmation, OwnerReceiptView, TokenLifecycleFamily } from "./tokens.ts";
 
 type Owned = Pick<
@@ -154,7 +155,7 @@ export function kitTokenOwnerControls(
           if (lines.length === 0) return null;
           return {
             clientDutiesShown: lines.some((line) => /\b(?:the app|it) must (?:stop using|delete)\b/iu.test(line)),
-            remoteDeletionUnproven: lines.some((line) => /\bnot proof of remote deletion\b/iu.test(line)),
+            remoteDeletionUnproven: lines.some((line) => UNPROVEN_DELETION.test(line)),
           };
         }
       : undefined;
