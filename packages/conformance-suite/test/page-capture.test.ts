@@ -141,6 +141,7 @@ describe("starting the owner on the declared address", () => {
       pressing: () => undefined, loadedSincePress: () => false, waitForLoadAfterPress: async () => undefined, waitForLoad: async () => {},
       url: async () => url,
       html: async () => "<html></html>",
+      evaluate: async () => ({ html: "<html></html>", visible: "" }),
       // The page's network events, which the owner reads for its own writes; this page sends none.
       onEvent: () => () => {},
       send: async () => undefined,

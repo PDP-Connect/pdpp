@@ -3056,7 +3056,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           typeof accepted.digest !== "string" || !accepted.digest || published.has(accepted.version))
           return missingDisplayFrame();
         published.add(accepted.version);
-        return await decidingRun(async () => {
+        const approveAndRead = async (): Promise<DeclarationDisplayFrame> => {
           const request = await client.direct([selection()], { ui_locales: "en" });
           const review = await reviewFrom(family, request, {});
           if (!review.declarationDisplayBinding) return missingDisplayFrame();
@@ -3065,7 +3065,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           if (!code) return missingDisplayFrame();
           if (review.retainedDisplay) await client.redeem(code).catch(() => undefined);
           return readDeclarationDisplayFrame(review);
-        }).catch(() => missingDisplayFrame());
+        };
+        return await decidingRun(approveAndRead).catch(() => missingDisplayFrame());
       };
       const changes: (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
         [{ kind: "stream-label", text: "Fixture records" }, { kind: "stream-label", text: "Fixture entries" }],
