@@ -134,23 +134,19 @@ function same(left: VisibleDeclarationValue, right: DeclarationLabel | undefined
   return right !== undefined && left.member === right.member && left.text === right.text && sameLanguage(left, right.language);
 }
 
-/** The value ids that docs/adapter-contract.md names under `displayValues`. */
-const DOCUMENTED_ID =
-  /^(?:display\.name|streams\[.+\]\.(?:description|display\.(?:label|detail|fields\[.+\]\.(?:label|meaning))|views\[.+\]\.label)|selection_presets\[.+\]\.label)$/u;
-
 /**
- * Whether a record binds every shown value. A shown value without a row is an omission only when the record uses the
- * documented ids: under ids of the product's own, the suite cannot tell which row is meant, and the reading is undecided.
+ * Whether a record binds every shown value. A shown text that the record holds only under another id (`streams[0]…`, a
+ * JSON pointer) is undecided: the suite cannot tell which value that row names. A text the record holds nowhere differs.
  */
-function binds(visible: EligibleDisplayFrame["visible"], recorded: ReadonlyMap<string, DeclarationLabel>): "bound" | "differs" | "unknown-ids" {
-  const foreign = [...recorded.keys()].some((member) => !DOCUMENTED_ID.test(member));
-  let unknown = false;
+function binds(visible: EligibleDisplayFrame["visible"], recorded: ReadonlyMap<string, DeclarationLabel>): "bound" | "differs" | "other-id" {
+  const texts = new Set([...recorded.values()].map((row) => row.text));
+  let otherId = false;
   for (const value of visible.values()) {
     const row = recorded.get(value.member);
-    if (row === undefined && foreign) unknown = true;
+    if (row === undefined && texts.has(value.text)) otherId = true;
     else if (!same(value, row)) return "differs";
   }
-  return unknown ? "unknown-ids" : "bound";
+  return otherId ? "other-id" : "bound";
 }
 
 function intermediate(frame: EligibleDisplayFrame): DeclarationDisplayVerdict {

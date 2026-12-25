@@ -78,13 +78,13 @@ test("a page that shows a value in capitals or cut short is no inventory, never 
   assert.equal(observeDisplayFixture(changed(from), "Fixture library\nLoading…\nFixture records and Fixture records")?.length, 2);
 });
 
-const verdictFor = (declared: string | undefined, recorded: { member?: string; language?: string | null; omit?: boolean }) => {
+const verdictFor = (declared: string | undefined, recorded: { member?: string; language?: string | null; omit?: boolean; text?: string }) => {
   const at = (change: typeof from | typeof to, revision: string): DeclarationDisplayFrame => {
     const document = changed(change);
     if (declared !== undefined) (document.display as Record<string, unknown>).default_language = declared;
     const name = { member: "display.name", language: "en", text: "Fixture library" };
     const values = recorded.omit ? [name]
-      : [name, { member: recorded.member ?? "streams[fixture_items].display.label", language: recorded.language ?? null, text: change.text }];
+      : [name, { member: recorded.member ?? "streams[fixture_items].display.label", language: recorded.language ?? null, text: recorded.text ?? change.text }];
     const html = `<h1>Fixture library</h1><p>${change.text}</p>`;
     return { renderedHtml: html, binding: pairedDisplayObservation({ approved: true, revision, html,
       visible: observeDisplayFixture(document, `Fixture library\n${change.text}`), approvedValues: values, retained: { revision, values } }) };
@@ -100,9 +100,11 @@ test("a plain label may be recorded with the declaration's default language, and
   assert.equal(verdictFor(undefined, { language: "fr" }), "approved-value-differs", "Core 858: the server must not assume a language");
 });
 
-test("a record under the product's own ids stays undecided; one that leaves the shown value out differs", () => {
-  assert.equal(verdictFor("fr", { member: "/streams/0/display/label" }), "page-or-record-unobserved");
+test("a shown text recorded under another id stays undecided; one the record holds nowhere differs, whatever the ids", () => {
+  for (const member of ["/streams/0/display/label", "streams[0].display.label", 'streams["fixture_items"].display.label'])
+    assert.equal(verdictFor("fr", { member }), "page-or-record-unobserved", member);
   assert.equal(verdictFor("fr", { omit: true }), "approved-value-differs");
+  assert.equal(verdictFor("fr", { member: "streams[0].display.label", text: "Fixture older words" }), "approved-value-differs");
 });
 
 test("only the settled final page of the reviewed declaration version is an observation", () => {
