@@ -5,8 +5,9 @@
 // registered in each requester identity state, and the owner's eligibility, made through the kit's own owner routes.
 // Each is left out when the parameters declare nothing for it, so a case that needs it stops naming the member.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { stop } from "../case-stop.ts";
+import { changeDisplayFixture, markDisplayFixture } from "../kit-display-observation.ts";
 import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
@@ -128,7 +129,8 @@ export type DeclarationVariant = Extract<OwnerEligibility, "declaration-acceptan
 
 export interface DeclarationRevisionMembers {
   readonly declarationSnapshot: () => object;
-  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName"> & {
+  readonly displayFixtureSnapshot: () => Record<string, unknown> | undefined;
+  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName" | "setDeclarationDisplayValue"> & {
     /** The fixture stream's display label as a language map, with the declaration's default language (AS-34). */
     readonly setLocalizedStreamLabel: (values: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
     /** The fixture stream's own description, as its declaration states it (the claims sink's page, AS-49/5.10-8). */
@@ -170,6 +172,7 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
   const first = selectionDescriptors().document;
   let current: Record<string, unknown> = first;
   let changed = false;
+  let displayFixture = false;
   let sent = 0;
   const run = randomUUID().slice(0, 8);
   const nextVersion = (kind: string) => `${kind}-${run}-${(sent += 1)}`;
@@ -220,6 +223,7 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
 
   return {
     declarationSnapshot: () => current,
+    displayFixtureSnapshot: () => displayFixture ? current : undefined,
     arrangeVariant: async (variant) => {
       changed = true;
       await publish("controls.setEligibility", variantDocument(variant));
@@ -258,7 +262,15 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
       setLocalizedDeclarationName: async (names, defaultLanguage) => {
         changed = true;
         const display = { ...object(current.display), name: { ...names }, default_language: defaultLanguage };
-        await publish("controls.setLocalizedDeclarationName", { ...current, declaration_version: nextVersion("selection-names"), display });
+        await publish("controls.setLocalizedDeclarationName", { ...markDisplayFixture(current), declaration_version: nextVersion("selection-names"), display });
+        displayFixture = true;
+      },
+      setDeclarationDisplayValue: async (change) => {
+        const version = nextVersion("selection-display");
+        const document = { ...changeDisplayFixture(current, change, SELECTION_FIXTURE.stream), declaration_version: version };
+        changed = true;
+        await publish("controls.setDeclarationDisplayValue", document);
+        return { version, digest: createHash("sha256").update(JSON.stringify(document), "utf8").digest("hex") };
       },
       setLocalizedStreamLabel: async (values, defaultLanguage) => {
         changed = true;
@@ -284,6 +296,7 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
       if (!changed) return;
       await publish("controls.publishNextDeclaration", { ...first, declaration_version: nextVersion("selection-base") });
       changed = false;
+      displayFixture = false;
     },
   };
 }

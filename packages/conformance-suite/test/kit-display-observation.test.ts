@@ -1,0 +1,70 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { judgeDeclarationDisplayBinding, type DeclarationDisplayFrame, type DeclarationDisplayValueChange } from "../src/harness/declaration-display-binding.ts";
+import { changeDisplayFixture, markDisplayFixture, observeDisplayFixture, pairedDisplayObservation } from "../src/harness/kit-display-observation.ts";
+
+const fixture = { display: { name: { en: "Fixture library", fr: "Bibliothèque" } }, streams: [{ name: "fixture_items", display: { label: "Records", detail: "Details", fields: { title: { label: "Title", meaning: "Meaning" } } }, description: "Description", schema: { properties: { title: { type: "string" } } }, views: [{ id: "main", label: "View" }] }], selection_presets: [{ id: "main", label: "Preset" }] };
+const marked = markDisplayFixture(fixture);
+const stream = "fixture_items";
+const from = { kind: "stream-label", text: "Fixture records" } as const;
+const to = { kind: "stream-label", text: "Fixture entries" } as const;
+const changed = (change: DeclarationDisplayValueChange) => changeDisplayFixture(marked, change, stream);
+
+test("name-only kit page is classified by actual words, not ordinary page copy or partial phrases", () => {
+  const seen = observeDisplayFixture(changed(from), "Review Fixture library; Fixture recordshift and Records are ordinary words");
+  assert.equal(seen?.length, 1);
+  assert.equal(seen?.[0]?.kind, "source-name");
+  const sameName = changeDisplayFixture(marked, { kind: "stream-label", text: "Fixture library" }, stream);
+  assert.equal(observeDisplayFixture(sameName, "Fixture library")?.length, 1);
+});
+
+test("kit page with the complete distinctive stream label observes that member independently", () => {
+  const seen = observeDisplayFixture(changed(to), "Fixture library\nFixture entries");
+  assert.equal(seen?.length, 2);
+  assert.equal(seen?.[1]?.member, "streams[fixture_items].display.label");
+  assert.equal(seen?.[1]?.text, "Fixture entries");
+});
+
+function frame(change: typeof from | typeof to, revision: string, stale = false): DeclarationDisplayFrame {
+  const name = { member: "display.name", language: "en", text: "Fixture library" };
+  const label = { member: "streams[fixture_items].display.label", language: null, text: change.text };
+  const html = `<h1>Fixture library</h1><p>${change.text}</p>`;
+  const visible = observeDisplayFixture(changed(change), `Fixture library\n${change.text}`);
+  // The stand-in supplies fictional separate response and readback arrays, not the observed inventory.
+  const actualApproval = [name, { ...label, text: stale ? from.text : change.text }];
+  const actualRetained = [name, label];
+  return { renderedHtml: html, binding: pairedDisplayObservation({ approved: true, revision, html, visible, approvedValues: actualApproval, retained: { revision, values: actualRetained } }) };
+}
+
+test("a changed visible label without bound approval evidence fails the defensive oracle", () => {
+  const baseline = frame(from, "first"), varied = frame(to, "second", true);
+  assert.equal(judgeDeclarationDisplayBinding([baseline], [{ baseline: { change: from, frame: baseline }, varied: { change: to, frame: varied } }], stream), "approved-value-differs");
+});
+
+test("independent review and retained observations bind both variants", () => {
+  const baseline = frame(from, "first"), varied = frame(to, "second");
+  assert.equal(judgeDeclarationDisplayBinding([baseline], [{ baseline: { change: from, frame: baseline }, varied: { change: to, frame: varied } }], stream), "bound");
+});
+
+test("unread page, missing name, ambiguous name, or missing current approval never establish a binding", () => {
+  assert.equal(observeDisplayFixture(changed(to), undefined), undefined);
+  assert.equal(observeDisplayFixture(changed(to), "Fixture entries"), undefined);
+  assert.equal(observeDisplayFixture(changed(to), "Fixture library Bibliothèque Fixture entries"), undefined);
+  assert.equal(pairedDisplayObservation({ approved: false, revision: "first", html: "<p>Fixture library</p>", visible: undefined, approvedValues: undefined, retained: null }), null);
+  const baseline = frame(from, "first"), absent = { binding: null, renderedHtml: undefined };
+  assert.equal(judgeDeclarationDisplayBinding([baseline], [{ baseline: { change: from, frame: baseline }, varied: { change: to, frame: absent } }], stream), "page-or-record-unobserved");
+});
+
+test("all declaration display selectors change one named member without changing the input", () => {
+  const variants: DeclarationDisplayValueChange[] = [from, { kind: "field-label", field: "title", text: "Fixture new title" }, { kind: "stream-description", text: "Fixture new description" }, { kind: "stream-detail", text: "Fixture new detail" }, { kind: "preset-label", preset: "main", text: "Fixture new preset" }, { kind: "view-label", view: "main", text: "Fixture new view" }, { kind: "meaning", field: "title", text: "Fixture new meaning" }];
+  for (const change of variants) {
+    const output = changed(change);
+    const found = observeDisplayFixture(output, `Fixture library\n${change.text}`);
+    assert.equal(found?.length, 2);
+    assert.equal(found?.[1]?.kind, change.kind);
+    assert.ok(!JSON.stringify(marked).includes(change.text));
+  }
+  assert.throws(() => changed({ kind: "field-label", field: "absent", text: "Fixture absent" }));
+});

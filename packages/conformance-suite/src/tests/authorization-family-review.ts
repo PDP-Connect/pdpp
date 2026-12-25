@@ -3061,9 +3061,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
           const review = await reviewFrom(family, request, {});
           if (!review.declarationDisplayBinding) return missingDisplayFrame();
           const finished = await review.finish("approve", review.revision);
-          return callback(finished, family.client)?.get("code")
-            ? readDeclarationDisplayFrame(review)
-            : missingDisplayFrame();
+          const code = callback(finished, family.client)?.get("code");
+          if (!code) return missingDisplayFrame();
+          if (review.retainedDisplay) await client.redeem(code).catch(() => undefined);
+          return readDeclarationDisplayFrame(review);
         }).catch(() => missingDisplayFrame());
       };
       const changes: (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
@@ -3137,6 +3138,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
         if (paired.has(key)) continue;
         paired.add(key);
         changes.push(pair);
+      }
+      // An independently complete inventory may demonstrate that a baseline pair has no shown value to measure.
+      // Do not omit any pair on an incomplete capture; it cannot establish absence.
+      if (localized.length > 0 && localized.every((frame) => frame.binding?.finalPage?.complete === true)) {
+        for (let index = 2; index >= 0; index--) {
+          const kind = changes[index]?.[0].kind;
+          if (![...shownValues.values()].some((value) => value.kind === kind && value.stream === FIXTURE.stream &&
+            (kind !== "field-label" || value.field === FIXTURE.minimum))) changes.splice(index, 1);
+        }
       }
       const pairs: DeclarationDisplayPair[] = [];
       // One suite source is revised between approvals. Do not parallelize A and B, or two pairs.

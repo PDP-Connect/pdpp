@@ -262,6 +262,8 @@ const boundAt = (value: string) => new Date(/[zZ]|[+-]\d{2}:?\d{2}$/u.test(value
 /** What the suite saw of the owner's pages: each page as shown just before a task ran on it, and after a decision. */
 export interface PageCapture {
   readonly html: string;
+  /** Actual visible words from the same browser snapshot, if the browser could read them. */
+  readonly visible?: string;
   readonly phase: "before" | "after";
   readonly task: string;
   readonly url: string;
@@ -906,7 +908,15 @@ async function playOwnerInner(options: {
     }
     if (DISPLAY_TASKS.has(task.task)) {
       // A display task waits for the page to show what it shows; the page as shown then is what the owner reviews.
-      captures.push({ url: await page.url().catch(() => url), task: task.task, phase: "after", html: await page.html().catch(() => "") });
+      const address = await page.url().catch(() => url);
+      const snapshot = task.task === "show" ? await page.evaluate<{ readonly html: string; readonly visible: string }>(
+        "({ html: document.documentElement.outerHTML, visible: document.body?.innerText ?? '' })"
+      ).catch(() => undefined) : undefined;
+      const complete = snapshot && typeof snapshot.html === "string" && typeof snapshot.visible === "string" &&
+        await page.url().catch(() => "") === address;
+      captures.push({ url: address, task: task.task, phase: "after", ...(complete
+        ? { html: snapshot.html, visible: snapshot.visible }
+        : { html: await page.html().catch(() => "") }) });
     }
     if (task.task === decision) {
       // The page the owner is left on after the decision, so a later reader sees what the product showed in answer.
