@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Core 6.3-2 claim binding for the consent review model (approvalArtifactFormat "consent-review-model-v1"):
+// Core 6.3-2 claim binding for the digest-bearing data/policy envelope (approvalArtifactFormat "digest-data-policy-v1"):
 // the rendered claims must be bound exactly and attributed to the requester the review names.
 
 import assert from "node:assert/strict";
@@ -35,7 +35,7 @@ class ReviewModelAdapter extends SelfTestAdapter {
     return {
       ...staged,
       requestClientId: "client-x",
-      approvalArtifactFormat: "consent-review-model-v1",
+      approvalArtifactFormat: "digest-data-policy-v1",
       ...(this.issuedRevision === undefined ? {} : { reviewRevision: this.issuedRevision }),
       approvalArtifact: async () => this.review,
     };

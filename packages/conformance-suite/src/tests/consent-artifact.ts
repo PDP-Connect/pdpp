@@ -223,7 +223,7 @@ function checkReferenceClaimBinding(
       evidence
     );
   }
-  // One assessed product hashes the whole artifact using JSON with recursively
+  // The versioned single-review envelope binds the whole artifact using JSON with recursively
   // sorted object keys. Bind both sibling fields through that digest.
   const canonical = JSON.stringify(review, (_key, value: unknown) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -688,11 +688,11 @@ export function artifactStreams(artifact: unknown, root = artifact): unknown {
 
 function selectedArtifactStreams(artifact: unknown, format: StagedApproval["approvalArtifactFormat"]): unknown {
   const root = reviewObject(artifact);
-  if (format === "consent-review-model-v1") {
+  if (format === "digest-data-policy-v1") {
     const data = reviewObject(root?.data);
     return data && Object.hasOwn(data, "streams") ? data.streams : artifactStreams(artifact);
   }
-  if (format === "reference-approval-review-v1") return artifactStreams(root?.approval_review, root);
+  if (format === "versioned-single-review-envelope-v1") return artifactStreams(root?.approval_review, root);
   return artifactStreams(artifact);
 }
 
@@ -734,9 +734,9 @@ function reviewLifecycleTerms(
 ): CaseVerdict | undefined {
   const root = reviewObject(artifact);
   const synthetic = staged.approvalArtifactFormat === "synthetic-approval-review";
-  const reference = staged.approvalArtifactFormat === "reference-approval-review-v1";
-  // The consent review model keeps retention under `policy` and its rows under `data`.
-  const model = staged.approvalArtifactFormat === "consent-review-model-v1";
+  const reference = staged.approvalArtifactFormat === "versioned-single-review-envelope-v1";
+  // The digest-bearing data/policy envelope keeps retention under `policy` and its rows under `data`.
+  const model = staged.approvalArtifactFormat === "digest-data-policy-v1";
   const review = reference ? reviewObject(root?.approval_review) : root;
   const unobserved =
     "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted.";
@@ -1211,7 +1211,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       }
       // Core 7.2-2 lists the resolved facts above; it does not list a required_fields floor. The consent review
       // model has no such member, so without an independently declared floor there is nothing to compare.
-      if (staged.staged.approvalArtifactFormat === "consent-review-model-v1" && !expectedFloor) {
+      if (staged.staged.approvalArtifactFormat === "digest-data-policy-v1" && !expectedFloor) {
         return pass(evidence);
       }
       if (!(approvalStream && expectedFloor)) {
@@ -1270,10 +1270,10 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      if (approvalArtifactFormat === "reference-approval-review-v1") {
+      if (approvalArtifactFormat === "versioned-single-review-envelope-v1") {
         return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
       }
-      if (approvalArtifactFormat === "consent-review-model-v1") {
+      if (approvalArtifactFormat === "digest-data-policy-v1") {
         return checkConsentReviewClaimBinding(staged.artifact, requestClientId, reviewRevision, evidence);
       }
 

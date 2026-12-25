@@ -1137,6 +1137,14 @@
         "pattern": "\\$\\{"
       }
     },
+    "endingNotice": {
+      "description": "A CSS selector for the failed or declined ending region on the owner page. Required when an open page command is used; the suite uses the declared region for bounded retry and diagnostic evidence.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "\\$\\{"
+      }
+    },
     "accessModeWords": {
       "description": "How the wording of the owner pages' `accessMode` region starts for each access mode, for a page that does not say \"Ongoing access\" or \"One-time access\" (for example {\"continuous\": [\"With no end date\"]}). Words that fit both modes state neither.",
       "type": "object",
@@ -3564,10 +3572,10 @@
       }
     },
     "approvalArtifactFormat": {
-      "description": "The format of the review the review route's `artifact` return holds (`$` when the whole reply is the artifact, as for `reference-approval-review-v1`), as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
+      "description": "The format of the review the review route's `artifact` return holds (`$` when the whole reply is the artifact, as for `versioned-single-review-envelope-v1`), as the product states it: `digest-data-policy-v1` (digest-bearing data/policy envelope with requester and client claims), `versioned-single-review-envelope-v1` (versioned single-review response with request binding and canonical revision digest) or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
       "enum": [
-        "consent-review-model-v1",
-        "reference-approval-review-v1",
+        "digest-data-policy-v1",
+        "versioned-single-review-envelope-v1",
         "synthetic-approval-review"
       ]
     },
