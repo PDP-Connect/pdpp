@@ -68,9 +68,11 @@ export function changeDisplayFixture(document: Doc, change: DeclarationDisplayVa
 
 function candidates(document: Doc): VisibleDeclarationValue[] {
   const result: VisibleDeclarationValue[] = [];
+  const defaultLanguage = object(document.display).default_language;
+  const plain = typeof defaultLanguage === "string" ? { defaultLanguage } : {};
   const add = (value: unknown, descriptor: Omit<VisibleDeclarationValue, "text" | "language">) => {
     for (const [language, text] of typeof value === "string" ? [[null, value]] as const : Object.entries(object(value))) {
-      if (typeof text === "string" && text.trim()) result.push({ ...descriptor, language, text });
+      if (typeof text === "string" && text.trim()) result.push({ ...descriptor, language, text, ...(language === null && plain) });
     }
   };
   add(object(document.display).name, { member: "display.name", kind: "source-name" });
@@ -90,10 +92,31 @@ function candidates(document: Doc): VisibleDeclarationValue[] {
   return result;
 }
 
-const whole = (text: string, value: string): boolean => {
+const wholePattern = (value: string, flags: string): RegExp => {
   const escaped = normalized(value).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(text);
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, flags);
 };
+const whole = (text: string, value: string): boolean => wholePattern(value, "u").test(text);
+
+/** The fewest letters of a shortened value that identify it: more than the word every fixture value begins with. */
+const SHORTENED_MIN = "Fixture ".length + 2;
+
+/**
+ * Whether the page shows a fixture value in another form than its own text: in other letter case (CSS `text-transform`
+ * reaches the visible text) or cut short. Such a page shows more than the values found whole, so it is no inventory.
+ */
+function showsAlteredValue(page: string, values: readonly VisibleDeclarationValue[], seen: readonly VisibleDeclarationValue[]): boolean {
+  const longestFirst = seen.map((entry) => entry.text).sort((a, b) => b.length - a.length);
+  const rest = longestFirst.reduce((text, value) => text.replace(wholePattern(value, "gu"), " \n "), page).toLowerCase();
+  if (rest.includes(fixturePrefix.toLowerCase())) return true;
+  const cut = rest.split(/\u2026|\.{3}/u).slice(0, -1).map((text) => text.replace(/ +$/u, ""));
+  return values.some((entry) => {
+    const value = normalized(entry.text).toLowerCase();
+    if (whole(rest, value)) return true;
+    for (let length = value.length - 1; length >= SHORTENED_MIN; length--) if (cut.some((text) => text.endsWith(value.slice(0, length)))) return true;
+    return false;
+  });
+}
 
 /** An inventory of distinctive whole values actually visible in the independently captured page text.
  * Missing, ambiguous, duplicate or ordinary non-fixture values never establish absence. The declaration
@@ -110,7 +133,44 @@ export function observeDisplayFixture(document: Doc | undefined, visibleText: st
   if (other.some((entry) => !entry.text.startsWith(fixturePrefix) && !entry.text.startsWith("Fixture "))) return undefined;
   const seen = [...names, ...other].filter((entry) => whole(page, entry.text));
   if (seen.filter((entry) => entry.kind === "source-name").length !== 1 || new Set(seen.map((entry) => entry.member)).size !== seen.length || new Set(seen.map((entry) => normalized(entry.text))).size !== seen.length) return undefined;
-  return seen;
+  return showsAlteredValue(page, other, seen) ? undefined : seen;
+}
+
+interface CapturedPage {
+  readonly task: string;
+  readonly phase: string;
+  readonly url: string;
+  readonly visible?: string;
+}
+
+/**
+ * What the settled final page shows of the fixture. Only the last `show` task's own page counts, read at the address where
+ * the owner now is, and only for the declaration version that the review names: another page or version is no observation.
+ */
+export function observeFinalPage(input: {
+  readonly captures: readonly CapturedPage[];
+  readonly url: string;
+  readonly lastTask: string | undefined;
+  readonly fixture: Doc | undefined;
+  readonly reviewedVersion: string | undefined;
+}): readonly VisibleDeclarationValue[] | undefined {
+  const [before, after] = input.captures.slice(-2);
+  const settled = before?.task === "show" && before.phase === "before" && before.url === input.url &&
+    after?.task === "show" && after.phase === "after" && after.url === input.url && input.lastTask === "show";
+  if (!settled || !input.fixture || input.reviewedVersion === undefined || input.fixture.declaration_version !== input.reviewedVersion) return undefined;
+  return observeDisplayFixture(input.fixture, after.visible);
+}
+
+/** The owner's record of exactly this grant. A record that names another grant, or no review revision, is none. */
+export function retainedDisplayRecord(
+  grantId: string | undefined,
+  record: Doc | undefined,
+  values: readonly DeclarationLabel[] | undefined
+): { readonly revision: string; readonly values: readonly DeclarationLabel[] | null } | null {
+  const revision = object(record?.evidence).review_digest;
+  if (!grantId || !record || typeof revision !== "string" || !revision) return null;
+  if (Object.hasOwn(record, "grant_id") && record.grant_id !== grantId) return null;
+  return { revision, values: values ?? null };
 }
 
 /** The product's independent review response and owner readback are not reconstructed from the known fixture. */

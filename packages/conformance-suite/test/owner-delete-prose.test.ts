@@ -71,11 +71,19 @@ test("the sentence that a request proves no deletion counts in plain words too, 
     "Apps that follow the rules must do this. It is not proof that the data is gone.",
     "This is not proof that your data has been deleted.",
     "This is not proof of deletion.",
+    "This does not prove that the data is gone.",
+    "This is not proof that the app deleted the data.",
+    "Your request doesn’t prove that Fixture Reader has deleted your data.",
   ]) assert.equal(verdict(line), "ok", line);
   for (const line of [
     "Apps that follow the rules must do this.",
     "It is proof that the data is gone.",
     "This is not proof that the data is kept.",
     "This is not proof that the app received your request.",
+    "This is not proof that the data is gone from our server.",
+    "This is not proof that the data was deleted by this server.",
+    "This is not proof that we deleted the data.",
+    "This is not proof that the app has not deleted the data.",
+    "This proves that the data is gone.",
   ]) assert.equal(verdict(line), "missing", line);
 });

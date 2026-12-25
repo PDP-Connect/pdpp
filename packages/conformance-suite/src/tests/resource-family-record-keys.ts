@@ -18,11 +18,14 @@ import {
 
 export const LONG_RECORD_KEY = `long-probe-${"a".repeat(110)}`;
 export const ENCODED_RECORD_KEY = "probe key é";
-const EXTENDED_KEYS = [LONG_RECORD_KEY, ENCODED_RECORD_KEY];
+/** Holds the three characters "%20" as text: a server that decodes a path twice looks for another key. */
+export const PERCENT_RECORD_KEY = "probe%20key";
+const EXTENDED_KEYS = [LONG_RECORD_KEY, ENCODED_RECORD_KEY, PERCENT_RECORD_KEY];
 const KEYS = ["Probe-Key", "probe-key", "probe-é", "probe-e\u0301", ...EXTENDED_KEYS];
 const keyForm = (id: string) => {
   if (id === LONG_RECORD_KEY) return "long record key";
   if (id === ENCODED_RECORD_KEY) return "percent-encoded record key";
+  if (id === PERCENT_RECORD_KEY) return "record key with a percent sign";
   return "stored key spelling";
 };
 

@@ -156,6 +156,18 @@ describe("starting the owner on the declared address", () => {
   it("re-navigates once when the first navigation has not committed off the blank page", async () => {
     assert.equal((await play(fakePage(true))).kind, "awaiting-decision");
   });
+  it("keeps the words of a page only when it stayed at one address while they were read", async () => {
+    const wordsOf = async (moves: boolean) => {
+      const page = fakePage(true) as unknown as Record<string, unknown>;
+      const { url } = page as { url: () => Promise<string> };
+      let reads = 0;
+      page.evaluate = async () => { reads += 1; return { html: "<html></html>", visible: "Fixture words" }; };
+      page.url = async () => (reads > 0 && moves ? `https://product.example/authorize/${reads}` : await url());
+      return (await play(page as unknown as BrowserPage)).captures.at(-1)?.visible;
+    };
+    assert.equal(await wordsOf(false), "Fixture words");
+    assert.equal(await wordsOf(true), undefined);
+  });
   it("broken twin: a page that stays blank still stops on the null origin", async () => {
     const outcome = await play(fakePage(false));
     assert.equal(outcome.kind, "stuck");

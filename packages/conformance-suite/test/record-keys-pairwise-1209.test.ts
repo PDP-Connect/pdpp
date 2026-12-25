@@ -9,7 +9,7 @@ import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { ENCODED_RECORD_KEY, LONG_RECORD_KEY } from "../src/tests/resource-family-record-keys.ts";
+import { ENCODED_RECORD_KEY, LONG_RECORD_KEY, PERCENT_RECORD_KEY } from "../src/tests/resource-family-record-keys.ts";
 
 const PAIRWISE = "pwi_client-pairwise-handle";
 const CASE_ID = "4.6-5b/record-keys-used-exactly-as-stored";
@@ -109,6 +109,7 @@ test("4.6-5b still fails a pairwise server that alters a seeded key", async () =
 for (const [label, key] of [
   ["long record key", LONG_RECORD_KEY],
   ["percent-encoded record key", ENCODED_RECORD_KEY],
+  ["record key with a percent sign", PERCENT_RECORD_KEY],
 ] as const) {
   for (const stage of ["list", "single", "tombstone"] as const) {
     test(`4.6-5b fails only the ${label} altered in the ${stage}`, async () => {

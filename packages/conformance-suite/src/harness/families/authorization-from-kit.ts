@@ -47,7 +47,7 @@ import { declarationFetchFromKit, declarationPointerProbeFromKit } from "./decla
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
-import { observeDisplayFixture, pairedDisplayObservation } from "../kit-display-observation.ts";
+import { observeFinalPage, pairedDisplayObservation, retainedDisplayRecord } from "../kit-display-observation.ts";
 
 /** The address a decision route answered, as the client receives it: the route may leave the client's state off, so the request's own is put on (arrivalFromRoute). */
 function withClientState(address: string, state: string): string {
@@ -385,15 +385,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     let approvedCode: string | undefined;
     const displayFixture = parts.revisions?.displayFixtureSnapshot();
-    const lastCapture = opened.outcome.captures.at(-1);
-    const previousCapture = opened.outcome.captures.at(-2);
-    // Only the final settled show task and revision of this disposable fixture may establish its visible vocabulary.
-    const currentPage = shown !== undefined && lastCapture?.task === "show" && lastCapture.phase === "after" &&
-      lastCapture.url === opened.outcome.url && previousCapture?.task === "show" && previousCapture.phase === "before" &&
-      previousCapture.url === opened.outcome.url && opened.outcome.ran.at(-1)?.task === "show";
-    const visibleDisplay = currentPage && displayFixture && displayFixture.declaration_version === read?.declarationVersion
-      ? observeDisplayFixture(displayFixture, lastCapture?.visible)
-      : undefined;
+    const visibleDisplay = shown === undefined ? undefined : observeFinalPage({
+      captures: opened.outcome.captures,
+      url: opened.outcome.url,
+      lastTask: opened.outcome.ran.at(-1)?.task,
+      fixture: displayFixture,
+      reviewedVersion: read?.declarationVersion,
+    });
     // The read's revision and its values are observed together; for these plain requests approval must acknowledge that exact digest.
     const declarationDisplayBinding = async () => {
       if (!visibleDisplay || !approvedCode || !digest || !read?.displayValues) return null;
@@ -401,10 +399,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // A redeemed code provides the exact grant; never substitute another grant with a similar page or digest.
       const kept = grantId ? await readRetained(grantId, read.sourceAlias).catch(() => null) : null;
       const record = kept?.record;
-      const retainedRevision = record ? text(plainObject(record.evidence).review_digest) : undefined;
-      const retained = record && grantId && retainedRevision && (!Object.hasOwn(record, "grant_id") || record.grant_id === grantId)
-        ? { revision: retainedRevision, values: retainedDisplayOf(record, kept?.earlier) ?? null }
-        : null;
+      const retained = retainedDisplayRecord(grantId ?? undefined, record, record && retainedDisplayOf(record, kept?.earlier));
       return pairedDisplayObservation({ approved: true, revision: digest, html: shown, visible: visibleDisplay,
         approvedValues: displayValuesOf(read.displayValues), retained });
     };

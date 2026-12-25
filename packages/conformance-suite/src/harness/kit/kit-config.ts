@@ -629,6 +629,9 @@ export function validateKit(run: KitRun): void {
       throw kitFault(where, `${where} name "${unknown.slice(0, 40)}", which the contract does not define (it defines ${list.join(", ")}).`);
     }
   }
+  if (run.parameters.endingNotice === undefined && pages.some(({ commands }) => commands.some(([action]) => action === "open"))) {
+    throw kitFault("endingNotice", 'A page task uses the "open" command, so the kit must name the page\'s failed or declined region.');
+  }
   for (const [actor, identity] of Object.entries(identities)) {
     if (identity?.signIn === "signer" && run.signer === undefined) {
       throw kitFault("identities", `identity "${actor}" signs in with an injected signer, and the run carries none.`);
