@@ -13,11 +13,11 @@ const title = "hello @someone [click](https://example.invalid) `code` <b>tag</b>
 const bot = {login:"github-actions[bot]", type:"Bot"};
 
 function fixture({ text = `# keep me\r\nPIN=${old}\r\nOTHER=preserved\nSPEC=${old}\n`, newest = latest,
-  divergent = false, human = false, kit = `{"suite":"${old}"}`, dispatchStatus = 204 } = {}) {
-  let remote = null, pr = null;
+  divergent = false, human = false, kit = `{"suite":"${old}"}`, dispatchStatus = 204, pulls = 200, issues = 200 } = {}) {
+  let remote = null, pr = null, issue = null;
   const writes = [], logs = [], warnings = [], summaries = [];
   const json = (object, status = 200) => new Response(JSON.stringify(object), {status});
-  const state = { newest, get remote() {return remote;}, get pr() {return pr;} };
+  const state = { newest, get remote() {return remote;}, get pr() {return pr;}, get issue() {return issue;}, set issue(value) {issue=value;}, set dispatchStatus(value) {dispatchStatus=value;} };
   const fetchImpl = async (value, opts) => {
     const url = new URL(value), path = decodeURIComponent(url.pathname), q = url.searchParams;
     const method = opts.method, body = opts.body ? JSON.parse(opts.body) : undefined;
@@ -53,6 +53,16 @@ function fixture({ text = `# keep me\r\nPIN=${old}\r\nOTHER=preserved\nSPEC=${ol
         kit:input.fileChanges.additions[1] ? Buffer.from(input.fileChanges.additions[1].contents,"base64").toString() : remote.kit};
       return json({data:{createCommitOnBranch:{commit:{oid:remote.oid}}}});
     }
+    if (path === product + "/pulls" && method === "POST" && pulls !== 200) {
+      return json({message:pulls === 403 ? "GitHub Actions is not permitted to create or approve pull requests." : "other"}, pulls);
+    }
+    if (path.startsWith(product + "/issues") && issues !== 200) return json({message:"Resource not accessible by integration"}, issues);
+    if (path === product + "/issues" && method === "GET") {
+      assert.equal(q.get("creator"), bot.login);
+      return json([{number:3,title:"chore(conformance): measure with the current conformance suite",pull_request:{}}, ...(issue ? [issue] : [])]);
+    }
+    if (path === product + "/issues" && method === "POST") { issue = {...body, number:8}; return json(issue); }
+    if (path === product + "/issues/8" && method === "PATCH") { issue = {...issue, ...body}; return json(issue); }
     if (path === product + "/pulls" && method === "POST") { pr={...body,number:5,base:{ref:body.base}}; return json(pr); }
     if (path === product + "/pulls/5" && method === "PATCH") { pr={...pr,...body}; return json(pr); }
     if (path.includes("/actions/workflows/")) {
@@ -118,4 +128,29 @@ test("k: a branch left over from a merged pull request starts again from the def
   const f=fixture();await f.run();f.closePr();f.state.newest=newer;await f.run();
   assert.equal(f.writes.filter(w=>w.method==="PATCH"&&w.path.includes("/git/refs/")).length,1);
   assert.ok(f.state.remote.content.includes(newer));assert.ok(f.state.pr);
+});
+test("l: where a workflow may not open a pull request, one issue offers it and the check still starts",async()=>{
+  const f=fixture({pulls:403});assert.equal((await f.run({DISPATCH:"one.yml"})).status,"updated");
+  assert.equal(f.state.pr,null);
+  const url=new URL(/\((https:\/\/github\.com\/[^)]+)\)/.exec(f.state.issue.body)[1]);
+  assert.equal(url.pathname,"/"+repository+"/compare/main...conformance/follow-suite");
+  assert.equal(url.searchParams.get("body"),"Closes #8");assert.equal(url.searchParams.get("title"),f.state.issue.title);
+  assert.ok(f.state.issue.body.includes(latest));
+  assert.equal(f.writes.filter(w=>w.path.includes("/dispatches")).length,1);
+  const before=f.writes.length;assert.equal((await f.run({DISPATCH:"one.yml"})).status,"offered");assert.equal(f.writes.length,before);
+  f.state.newest=newer;await f.run();
+  assert.ok(f.state.issue.body.includes(newer));assert.ok(f.state.remote.content.includes(newer));
+  assert.equal(f.writes.filter(w=>w.path===product+"/issues").length,1);
+});
+test("m: without the right to open an issue the run fails and says what to do; another refusal is not hidden",async()=>{
+  await assert.rejects(fixture({pulls:403,issues:403}).run(),/neither a pull request nor an issue.*issues: write/);
+  const other=fixture({pulls:422});await assert.rejects(other.run(),/POST .*pulls failed \(422\)/);assert.equal(other.state.issue,null);
+});
+test("n: a run that stopped before its issue was finished is finished by the next one",async()=>{
+  const f=fixture({pulls:403,dispatchStatus:500});await assert.rejects(f.run({DISPATCH:"one.yml"}),/Failed to dispatch/);
+  assert.equal(f.state.issue,null);
+  f.state.dispatchStatus=204;await f.run({DISPATCH:"one.yml"});assert.match(f.state.issue.body,/open its pull request/);
+  f.state.issue={...f.state.issue,body:"Move the conformance suite to "+latest};
+  assert.equal((await f.run()).status,"updated");assert.match(f.state.issue.body,/open its pull request/);
+  assert.equal(f.writes.filter(w=>w.path===product+"/issues").length,1);
 });
