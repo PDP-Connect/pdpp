@@ -157,7 +157,7 @@ const delta = {
   missingCitations: missingCitations(lockedText, candidateText),
   unquotedLeadInItems: leadInGaps(
     candidateText,
-    CLAUSE_MATRIX.map((clause) => clause.text)
+    CLAUSE_MATRIX.map((clause) => ({ section: clauseSection(clause.clauseId), text: clause.text }))
   ),
   section9: {
     items: compareRows(originalSection9.items, proposedSection9.items),
