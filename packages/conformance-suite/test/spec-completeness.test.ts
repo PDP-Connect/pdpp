@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import type { ClauseEntry } from "../src/requirements/matrix.ts";
-import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseSection } from "../src/requirements/matrix.ts";
 import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import {
   everyKeywordQuoted,
@@ -31,7 +31,8 @@ const PATTERN_BETA_ITEM = /beta item/u;
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SPEC = readFileSync(join(REPO_ROOT, "packages/conformance-suite/spec/spec-core.md"), "utf8");
-const CLAUSE_TEXTS = CLAUSE_MATRIX.map((clause) => clause.text);
+const clauseQuote = (clause: ClauseEntry) => ({ section: clauseSection(clause.clauseId), text: clause.text });
+const CLAUSE_QUOTES = CLAUSE_MATRIX.map(clauseQuote);
 const CONFORMANCE_SECTION = "9";
 const ROLE_PREFIXES = ["AS", "RS", "CL"] as const;
 
@@ -185,26 +186,51 @@ ${sentence}`,
 });
 
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {
-  const gaps = leadInGaps(SPEC, CLAUSE_TEXTS);
+  const gaps = leadInGaps(SPEC, CLAUSE_QUOTES);
   assert.deepEqual(gaps, [], `List items governed by a MUST lead-in but missing from the matrix:\n${gaps.join("\n")}`);
 });
 
 test("a clause that keeps the MUST lead-in but elides a list item fails the lead-in check", () => {
   const elided = CLAUSE_MATRIX.map((clause) =>
-    clause.clauseId === "8.15-5" ? clause.text.replace(" [...] `Cache-Control: private, no-store`", "") : clause.text
+    clauseQuote(
+      clause.clauseId === "8.15-5"
+        ? { ...clause, text: clause.text.replace(" [...] `Cache-Control: private, no-store`", "") }
+        : clause
+    )
   );
-  assert.notEqual(elided.join("\n"), CLAUSE_TEXTS.join("\n"), "the doctored clause must differ");
+  assert.notDeepEqual(elided, CLAUSE_QUOTES, "the doctored clause must differ");
   const gaps = leadInGaps(SPEC, elided);
   assert.ok(
     gaps.some((gap) => gap.includes("Cache-Control: private, no-store")),
     `expected the dropped item to be reported, got: ${gaps.join(" | ")}`
   );
   // The sentence-level check alone cannot see it: the MUST keyword is still quoted.
-  assert.ok(everyKeywordQuoted("Direct response MUST include:", elided));
+  assert.ok(
+    everyKeywordQuoted(
+      "Direct response MUST include:",
+      elided.filter((clause) => clause.section === "8").map((clause) => clause.text)
+    )
+  );
 });
 
 describe("lead-in scan handles the list layouts Markdown allows", () => {
-  const gapsFor = (spec: string, clause: string) => leadInGaps(spec, [clause]);
+  const gapsFor = (spec: string, text: string) => leadInGaps(spec, [{ section: "5", text }]);
+
+  it("does not cover an identical lead-in and item in another section", () => {
+    const spec = "## 4. X\n\nThe response MUST include:\n\n- alpha item\n\n## 5. Y\n\nThe response MUST include:\n\n- alpha item\n";
+    const text = "The response MUST include: [...] alpha item";
+    assert.deepEqual(
+      scanLeadIns(spec).map((leadIn) => leadIn.section),
+      ["4", "5"]
+    );
+    assert.deepEqual(leadInGaps(spec, [{ section: "4", text }]), [
+      'L11: "alpha item" (governed by L9: The response MUST include:)',
+    ]);
+    assert.deepEqual(leadInGaps(spec, [{ section: "5", text }]), [
+      'L5: "alpha item" (governed by L3: The response MUST include:)',
+    ]);
+    assert.deepEqual(leadInGaps(spec, [{ section: "4", text }, { section: "5", text }]), []);
+  });
 
   it("binds a list separated from its lead-in by a blank line", () => {
     const spec = "## 5. X\n\nThe response MUST include:\n\n- alpha item\n- beta item\n";

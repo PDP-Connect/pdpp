@@ -735,6 +735,7 @@ export interface SpecLeadIn {
   readonly items: readonly { readonly line: number; readonly text: string }[];
   readonly leadIn: string;
   readonly line: number;
+  readonly section: string;
 }
 
 /**
@@ -767,20 +768,26 @@ export function scanLeadIns(specText: string): readonly SpecLeadIn[] {
     }
     const items = governedRun(units, index);
     if (items.length > 0) {
-      found.push({ line: leadIn.line, leadIn: leadIn.text, items });
+      found.push({ line: leadIn.line, leadIn: leadIn.text, items, section: unit.section });
     }
   }
   return found;
 }
 
 /**
- * Lead-in items no clause quotes. Candidate clauses are those that quote the
- * lead-in's own keyword; each item must appear verbatim in one of them.
+ * Lead-in items no clause quotes. Candidate clauses must belong to the
+ * lead-in's section and quote its own keyword; each item must appear verbatim
+ * in one of them. Generic lead-ins in other sections cannot cover this list.
  */
-export function leadInGaps(specText: string, clauseTexts: readonly string[]): readonly string[] {
+export function leadInGaps(
+  specText: string,
+  clauses: readonly { readonly section: string; readonly text: string }[]
+): readonly string[] {
   const gaps: string[] = [];
-  for (const { line, leadIn, items } of scanLeadIns(specText)) {
-    const candidates = clauseTexts.filter((text) => everyKeywordQuoted(leadIn, [text])).map(normalizeSpecText);
+  for (const { line, leadIn, items, section } of scanLeadIns(specText)) {
+    const candidates = clauses
+      .filter((clause) => clause.section === section && everyKeywordQuoted(leadIn, [clause.text]))
+      .map((clause) => normalizeSpecText(clause.text));
     for (const item of items) {
       if (!candidates.some((text) => text.includes(item.text))) {
         gaps.push(`L${item.line}: "${item.text}" (governed by L${line}: ${leadIn})`);

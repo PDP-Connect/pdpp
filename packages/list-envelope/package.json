@@ -9,6 +9,7 @@
   },
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx \"src/**/*.test.ts\""
+    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx \"src/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
   }
 }
