@@ -56,7 +56,7 @@ A resource server that exposes this profile MUST publish a `capabilities.lexical
 | `max_limit` | integer | The maximum `limit` the server accepts. |
 | `score` | object | OPTIONAL. A server MUST advertise score support here before emitting scores on results. When present with `supported: true`, it MUST identify the score `kind` and the ordering direction (`order`), and results carry a typed `score` object (§3). Score values are implementation-relative unless a later revision defines portable calibration; clients MUST NOT compare values across servers or implementation changes. |
 
-A server that does not implement this profile MUST either omit `capabilities.lexical_retrieval` or include it with `supported: false`. Per-stream searchable fields are discovered separately, through `query.search.lexical_fields` in each stream's metadata at `GET /v1/streams/{stream}`; a stream that does not participate omits `query.search` entirely.
+A server that does not implement this profile MUST either omit `capabilities.lexical_retrieval` or include it with `supported: false`. Per-stream searchable fields are discovered separately, through `query.search.lexical_fields` in each stream's metadata at `GET /v1/streams/{stream}`; a stream that does not participate omits `query.search` entirely. A client-token response omits `query.search` for every stream, because Core Section 8 keeps current query capabilities out of client-token stream metadata.
 
 ## 3. Interface
 
