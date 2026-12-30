@@ -81,6 +81,15 @@ test("search result items carry connection_id and display_name on lexical/semant
   }
 });
 
+// Core Section 4: "A client-token response MUST NOT include `emitted_at`; an owner-token response includes it."
+test("search result items describe emitted_at and do not require it", () => {
+  for (const id of ["searchRecordsLexical", "searchRecordsSemantic", "searchRecordsHybrid"]) {
+    const item = responseSchema(id)?.properties?.data?.items;
+    assert.ok(item?.properties?.emitted_at, `${id} hit must declare emitted_at`);
+    assert.ok(!item.required?.includes("emitted_at"), `${id} hit must not require emitted_at`);
+  }
+});
+
 test("getRecord and getBlob declare a typed ambiguous_connection 409 envelope", () => {
   for (const id of ["getRecord", "getBlob"]) {
     const op = findOperation(id);
